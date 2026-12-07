@@ -1,0 +1,318 @@
+-- Mesbo PostgreSQL starting schema.
+-- Apply once to a new PostgreSQL 13+ database. Application secrets do not
+-- belong in this schema. Current product and gift uploads are stored inline.
+
+BEGIN;
+
+CREATE TYPE auth_provider AS ENUM ('google', 'phone');
+CREATE TYPE account_role AS ENUM ('customer', 'admin', 'delivery');
+CREATE TYPE order_status AS ENUM ('placed', 'processing', 'shipped', 'delivered');
+CREATE TYPE cart_status AS ENUM ('active', 'converted', 'abandoned');
+CREATE TYPE gift_media_type AS ENUM ('video', 'audio');
+
+CREATE TABLE app_users (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  display_name text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE user_roles (
+  user_id uuid NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  role account_role NOT NULL DEFAULT 'customer',
+  granted_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, role)
+);
+
+CREATE TABLE auth_identities (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  provider auth_provider NOT NULL,
+  provider_subject text NOT NULL,
+  email text,
+  phone_e164 text,
+  phone_verified_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (provider, provider_subject),
+  CHECK (provider <> 'phone' OR phone_e164 IS NOT NULL)
+);
+
+CREATE INDEX auth_identities_user_id_idx ON auth_identities(user_id);
+
+CREATE TABLE customer_profiles (
+  user_id uuid PRIMARY KEY REFERENCES app_users(id) ON DELETE RESTRICT,
+  email text,
+  phone_e164 text,
+  phone_verified_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX customer_profiles_phone_unique_idx
+  ON customer_profiles(phone_e164) WHERE phone_e164 IS NOT NULL;
+
+CREATE TABLE delivery_profiles (
+  user_id uuid PRIMARY KEY REFERENCES app_users(id) ON DELETE CASCADE,
+  phone_e164 text NOT NULL UNIQUE,
+  phone_verified_at timestamptz,
+  active boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE phone_verifications (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  phone_e164 text NOT NULL,
+  purpose text NOT NULL CHECK (purpose IN ('signup', 'profile', 'delivery')),
+  code_hash text NOT NULL,
+  user_id uuid REFERENCES app_users(id) ON DELETE CASCADE,
+  order_id uuid,
+  expires_at timestamptz NOT NULL,
+  attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  consumed_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (
+    (purpose = 'delivery' AND order_id IS NOT NULL AND user_id IS NOT NULL) OR
+    (purpose <> 'delivery' AND order_id IS NULL)
+  )
+);
+
+CREATE INDEX phone_verifications_active_idx
+  ON phone_verifications(phone_e164, purpose, created_at DESC)
+  WHERE consumed_at IS NULL;
+
+CREATE TABLE categories (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL,
+  slug text NOT NULL UNIQUE,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE products (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  category_id uuid NOT NULL REFERENCES categories(id) ON DELETE RESTRICT,
+  name text NOT NULL,
+  description text NOT NULL,
+  price numeric(12, 2) NOT NULL CHECK (price > 0),
+  stock_quantity integer NOT NULL DEFAULT 0 CHECK (stock_quantity >= 0),
+  background_color char(7) NOT NULL DEFAULT '#e8e9df'
+    CHECK (background_color ~ '^#[0-9A-Fa-f]{6}$'),
+  tag text,
+  is_active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX products_category_active_idx ON products(category_id, is_active);
+
+CREATE TABLE product_color_options (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  product_id uuid NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  swatch_hex char(7) NOT NULL CHECK (swatch_hex ~ '^#[0-9A-Fa-f]{6}$'),
+  position integer NOT NULL DEFAULT 0 CHECK (position >= 0),
+  UNIQUE (product_id, name),
+  UNIQUE (id, product_id)
+);
+
+CREATE TABLE product_size_options (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  product_id uuid NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  position integer NOT NULL DEFAULT 0 CHECK (position >= 0),
+  UNIQUE (product_id, name)
+);
+
+CREATE TABLE product_images (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  product_id uuid NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  color_option_id uuid,
+  image_url text,
+  storage_key text,
+  alt_text text NOT NULL DEFAULT '',
+  position integer NOT NULL DEFAULT 0 CHECK (position >= 0),
+  is_primary boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (num_nonnulls(image_url, storage_key) = 1),
+  FOREIGN KEY (color_option_id, product_id)
+    REFERENCES product_color_options(id, product_id) ON DELETE CASCADE
+);
+
+CREATE INDEX product_images_gallery_idx
+  ON product_images(product_id, color_option_id, position);
+CREATE UNIQUE INDEX product_images_one_base_primary_idx
+  ON product_images(product_id) WHERE color_option_id IS NULL AND is_primary;
+CREATE UNIQUE INDEX product_images_one_color_primary_idx
+  ON product_images(color_option_id) WHERE color_option_id IS NOT NULL AND is_primary;
+
+CREATE TABLE carts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
+  guest_token_hash text,
+  status cart_status NOT NULL DEFAULT 'active',
+  currency char(3) NOT NULL DEFAULT 'USD',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (user_id IS NOT NULL OR guest_token_hash IS NOT NULL)
+);
+
+CREATE UNIQUE INDEX carts_one_active_per_user_idx
+  ON carts(user_id) WHERE status = 'active' AND user_id IS NOT NULL;
+CREATE UNIQUE INDEX carts_one_active_per_guest_idx
+  ON carts(guest_token_hash) WHERE status = 'active' AND guest_token_hash IS NOT NULL;
+
+CREATE TABLE cart_items (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  cart_id uuid NOT NULL REFERENCES carts(id) ON DELETE CASCADE,
+  product_id uuid NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  selection_key text NOT NULL DEFAULT '',
+  selected_options jsonb NOT NULL DEFAULT '{}'::jsonb
+    CHECK (jsonb_typeof(selected_options) = 'object'),
+  quantity integer NOT NULL CHECK (quantity > 0),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (cart_id, product_id, selection_key)
+);
+
+CREATE TABLE orders (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  customer_id uuid NOT NULL REFERENCES customer_profiles(user_id) ON DELETE RESTRICT,
+  delivery_person_id uuid REFERENCES delivery_profiles(user_id) ON DELETE SET NULL,
+  order_number text NOT NULL UNIQUE,
+  status order_status NOT NULL DEFAULT 'placed',
+  tracking_number text,
+  currency char(3) NOT NULL DEFAULT 'USD',
+  subtotal numeric(12, 2) NOT NULL CHECK (subtotal >= 0),
+  placed_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE phone_verifications
+  ADD CONSTRAINT phone_verifications_order_fk
+  FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE;
+
+CREATE INDEX orders_customer_placed_idx ON orders(customer_id, placed_at DESC);
+CREATE INDEX orders_status_placed_idx ON orders(status, placed_at DESC);
+
+CREATE TABLE order_deliveries (
+  order_id uuid PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+  recipient_name text NOT NULL,
+  phone text NOT NULL,
+  address_line_1 text NOT NULL,
+  address_line_2 text,
+  city text NOT NULL,
+  region text NOT NULL,
+  postal_code text NOT NULL,
+  country text NOT NULL
+);
+
+CREATE TABLE order_items (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id uuid NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  product_id uuid REFERENCES products(id) ON DELETE SET NULL,
+  product_name text NOT NULL,
+  unit_price numeric(12, 2) NOT NULL CHECK (unit_price > 0),
+  quantity integer NOT NULL CHECK (quantity > 0),
+  image_reference text NOT NULL,
+  selected_options jsonb NOT NULL DEFAULT '{}'::jsonb
+    CHECK (jsonb_typeof(selected_options) = 'object'),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX order_items_order_id_idx ON order_items(order_id);
+
+CREATE TABLE user_notifications (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  recipient_user_id uuid REFERENCES app_users(id) ON DELETE CASCADE,
+  recipient_role account_role,
+  order_id uuid NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  event_type text NOT NULL CHECK (event_type IN ('delivery_completed')),
+  message text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  read_at timestamptz,
+  CHECK (
+    (recipient_user_id IS NOT NULL AND recipient_role IS NULL) OR
+    (recipient_user_id IS NULL AND recipient_role IS NOT NULL)
+  )
+);
+
+CREATE INDEX user_notifications_user_unread_idx
+  ON user_notifications(recipient_user_id, created_at DESC)
+  WHERE read_at IS NULL;
+CREATE INDEX user_notifications_role_unread_idx
+  ON user_notifications(recipient_role, created_at DESC)
+  WHERE read_at IS NULL;
+
+CREATE TABLE order_status_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id uuid NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  previous_status order_status,
+  status order_status NOT NULL,
+  tracking_number text,
+  note text,
+  changed_by uuid REFERENCES app_users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX order_status_events_order_created_idx
+  ON order_status_events(order_id, created_at);
+
+-- A required unique order reference prevents stand-alone gift uploads and
+-- limits the current checkout flow to one message per order.
+CREATE TABLE gifts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id uuid NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
+  recipient_user_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
+  recipient_name text NOT NULL,
+  note text NOT NULL DEFAULT '',
+  password_hash text NOT NULL,
+  unlock_at timestamptz NOT NULL,
+  media_type gift_media_type NOT NULL,
+  media_content_type text NOT NULL,
+  media_file_name text NOT NULL,
+  media_storage_key text NOT NULL,
+  media_data_base64 text NOT NULL,
+  media_size_bytes bigint NOT NULL CHECK (media_size_bytes > 0),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX gifts_recipient_unlock_idx ON gifts(recipient_user_id, unlock_at);
+
+CREATE TABLE gift_unlock_attempts (
+  gift_id uuid NOT NULL REFERENCES gifts(id) ON DELETE CASCADE,
+  user_id uuid NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  attempted_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX gift_unlock_attempts_recent_idx
+  ON gift_unlock_attempts(gift_id, user_id, attempted_at DESC);
+
+CREATE FUNCTION set_updated_at()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  NEW.updated_at = now();
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER app_users_set_updated_at
+  BEFORE UPDATE ON app_users
+  FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE TRIGGER customer_profiles_set_updated_at
+  BEFORE UPDATE ON customer_profiles
+  FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE TRIGGER products_set_updated_at
+  BEFORE UPDATE ON products
+  FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE TRIGGER carts_set_updated_at
+  BEFORE UPDATE ON carts
+  FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE TRIGGER cart_items_set_updated_at
+  BEFORE UPDATE ON cart_items
+  FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE TRIGGER orders_set_updated_at
+  BEFORE UPDATE ON orders
+  FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+COMMIT;

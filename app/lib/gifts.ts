@@ -1,0 +1,38 @@
+export type GiftRecord = {
+  id: string;
+  recipient: string;
+  note: string;
+  password: string;
+  unlockAt: string;
+  mediaName: string;
+  mediaType: "video" | "audio";
+  mediaData: string;
+};
+
+export const giftStorageKey = "little-moments-gifts";
+
+export function isGiftRecord(value: unknown): value is GiftRecord {
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.id === "string" &&
+    typeof record.recipient === "string" &&
+    typeof record.note === "string" &&
+    typeof record.password === "string" &&
+    typeof record.unlockAt === "string" &&
+    Number.isFinite(Date.parse(record.unlockAt)) &&
+    typeof record.mediaName === "string" &&
+    (record.mediaType === "video" || record.mediaType === "audio") &&
+    typeof record.mediaData === "string"
+  );
+}
+
+export function readGifts(): GiftRecord[] {
+  const stored = window.localStorage.getItem(giftStorageKey);
+  if (!stored) return [];
+  const parsed: unknown = JSON.parse(stored);
+  if (!Array.isArray(parsed) || !parsed.every(isGiftRecord)) {
+    throw new Error("Saved gifts have an invalid format.");
+  }
+  return parsed;
+}

@@ -1,0 +1,366 @@
+import { randomBytes, randomUUID, scrypt as scryptCallback } from "node:crypto";
+import { promisify } from "node:util";
+import { NextResponse } from "next/server";
+import { auth } from "../../../auth";
+import { isGiftRecord } from "../../lib/gifts";
+import { getDb } from "../../lib/server/db";
+import { normalizePhone } from "../../lib/server/accounts";
+import type { ShopOrder } from "../../lib/shop";
+
+const scrypt = promisify(scryptCallback);
+
+type OrderRequest = {
+  items?: unknown;
+  delivery?: unknown;
+  gift?: unknown;
+};
+
+type RequestedItem = {
+  productId: string;
+  quantity: number;
+  options: Record<string, string>;
+};
+
+type DeliveryInput = {
+  recipientName: string;
+  phone: string;
+  addressLine1: string;
+  addressLine2: string;
+  city: string;
+  region: string;
+  postalCode: string;
+  country: string;
+};
+
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) &&
+    Object.values(value).every((item) => typeof item === "string");
+}
+
+function parseItems(value: unknown): RequestedItem[] | null {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 50) return null;
+  const items: RequestedItem[] = [];
+  for (const item of value) {
+    if (typeof item !== "object" || item === null) return null;
+    const record = item as Record<string, unknown>;
+    if (
+      typeof record.productId !== "string" ||
+      !/^[0-9a-f-]{36}$/i.test(record.productId) ||
+      typeof record.quantity !== "number" ||
+      !Number.isInteger(record.quantity) ||
+      record.quantity < 1 ||
+      !isStringRecord(record.options)
+    ) {
+      return null;
+    }
+    items.push({
+      productId: record.productId,
+      quantity: record.quantity,
+      options: record.options,
+    });
+  }
+  return items;
+}
+
+function parseDelivery(value: unknown): DeliveryInput | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const keys: (keyof DeliveryInput)[] = [
+    "recipientName", "phone", "addressLine1", "addressLine2",
+    "city", "region", "postalCode", "country",
+  ];
+  if (!keys.every((key) => typeof record[key] === "string")) return null;
+  const delivery = Object.fromEntries(
+    keys.map((key) => [key, String(record[key]).trim()]),
+  ) as DeliveryInput;
+  if (
+    !delivery.recipientName ||
+    !delivery.addressLine1 ||
+    !delivery.city ||
+    !delivery.region ||
+    !delivery.postalCode ||
+    !delivery.country
+  ) return null;
+  try {
+    delivery.phone = normalizePhone(delivery.phone);
+  } catch {
+    return null;
+  }
+  return delivery;
+}
+
+async function hashGiftPassword(password: string): Promise<string> {
+  const salt = randomBytes(16);
+  const derived = await scrypt(password, salt, 64) as Buffer;
+  return `${salt.toString("hex")}:${derived.toString("hex")}`;
+}
+
+export async function GET() {
+  const session = await auth();
+  if (!session?.user?.id) {
+    return NextResponse.json({ error: "Sign in to view orders." }, { status: 401 });
+  }
+
+  const isAdmin = session.user.roles.includes("admin");
+  const isDriver = session.user.roles.includes("delivery");
+  const filter = isAdmin
+    ? ""
+    : isDriver
+      ? `WHERE orders.delivery_person_id = $1
+           AND EXISTS (
+             SELECT 1 FROM delivery_profiles
+              WHERE delivery_profiles.user_id = orders.delivery_person_id
+                AND delivery_profiles.active = true
+           )`
+      : "WHERE orders.customer_id = $1";
+  try {
+    const orderResult = await getDb().query(
+      `SELECT orders.id::text, orders.order_number, orders.status, orders.placed_at,
+              orders.tracking_number, orders.customer_id::text, users.display_name,
+              orders.delivery_person_id::text AS delivery_person_id,
+              profiles.email, profiles.phone_e164,
+              COALESCE((
+                SELECT auth_identities.provider::text
+                  FROM auth_identities
+                 WHERE auth_identities.user_id = orders.customer_id
+                 ORDER BY CASE WHEN auth_identities.provider = 'google' THEN 0 ELSE 1 END
+                 LIMIT 1
+              ), 'phone') AS provider,
+              deliveries.recipient_name, deliveries.phone AS recipient_phone,
+              deliveries.address_line_1, deliveries.address_line_2, deliveries.city,
+              deliveries.region, deliveries.postal_code, deliveries.country,
+              gifts.id::text AS gift_id
+         FROM orders
+         JOIN app_users users ON users.id = orders.customer_id
+         JOIN customer_profiles profiles ON profiles.user_id = orders.customer_id
+         LEFT JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
+         LEFT JOIN gifts ON gifts.order_id = orders.id
+         ${filter}
+        ORDER BY orders.placed_at DESC`,
+      isAdmin ? [] : [session.user.id],
+    );
+    if (orderResult.rows.length === 0) return NextResponse.json([]);
+
+    const orderIds = orderResult.rows.map((row) => row.id);
+    const itemResult = await getDb().query(
+      `SELECT order_id::text, product_id::text AS id, product_name AS name,
+              unit_price::float8 AS price, quantity, image_reference AS image,
+              selected_options AS options
+         FROM order_items WHERE order_id = ANY($1::uuid[]) ORDER BY created_at`,
+      [orderIds],
+    );
+    const itemsByOrder = new Map<string, ShopOrder["items"]>();
+    for (const item of itemResult.rows) {
+      const current = itemsByOrder.get(item.order_id) || [];
+      current.push({
+        id: item.id || "",
+        name: item.name,
+        price: Number(item.price),
+        quantity: Number(item.quantity),
+        image: item.image,
+        options: item.options,
+      });
+      itemsByOrder.set(item.order_id, current);
+    }
+    const orders: ShopOrder[] = orderResult.rows.map((row) => ({
+      id: row.id,
+      orderNumber: row.order_number,
+      placedAt: new Date(row.placed_at).toISOString(),
+      customer: {
+        id: row.customer_id,
+        name: row.display_name,
+        ...(row.email ? { email: row.email } : {}),
+        ...(row.phone_e164 ? { phone: row.phone_e164 } : {}),
+        provider: row.provider,
+      },
+      ...(row.recipient_name ? {
+        delivery: {
+          recipientName: row.recipient_name,
+          phone: row.recipient_phone,
+          addressLine1: row.address_line_1,
+          addressLine2: row.address_line_2 || "",
+          city: row.city,
+          region: row.region,
+          postalCode: row.postal_code,
+          country: row.country,
+        },
+      } : {}),
+      ...(row.gift_id ? { giftId: row.gift_id } : {}),
+      ...(row.delivery_person_id ? { deliveryPersonId: row.delivery_person_id } : {}),
+      items: itemsByOrder.get(row.id) || [],
+      status: `${row.status[0].toUpperCase()}${row.status.slice(1)}` as ShopOrder["status"],
+      trackingNumber: row.tracking_number || "",
+    }));
+    return NextResponse.json(orders);
+  } catch {
+    return NextResponse.json({ error: "Orders could not be loaded." }, { status: 500 });
+  }
+}
+
+export async function POST(request: Request) {
+  const session = await auth();
+  if (
+    !session?.user?.id ||
+    !session.user.phoneVerified ||
+    !session.user.roles.includes("customer")
+  ) {
+    return NextResponse.json(
+      { error: "Sign in with a verified customer account before placing an order." },
+      { status: 401 },
+    );
+  }
+
+  let body: OrderRequest;
+  try {
+    body = (await request.json()) as OrderRequest;
+  } catch {
+    return NextResponse.json({ error: "Order details must be valid JSON." }, { status: 400 });
+  }
+  const items = parseItems(body.items);
+  const delivery = parseDelivery(body.delivery);
+  const gift = body.gift === undefined ? null : body.gift;
+  if (!items || !delivery || (gift !== null && !isGiftRecord(gift))) {
+    return NextResponse.json(
+      { error: "Check your bag, recipient details, and attached gift message." },
+      { status: 400 },
+    );
+  }
+  if (gift && gift.mediaData.length > 2_800_000) {
+    return NextResponse.json({ error: "The attached video or audio is too large." }, { status: 413 });
+  }
+  const giftContentType = gift?.mediaData.match(/^data:((?:video|audio)\/[a-z0-9.+-]+);base64,/i)?.[1];
+  if (gift && !giftContentType?.toLowerCase().startsWith(`${gift.mediaType}/`)) {
+    return NextResponse.json({ error: "The attached gift media format is invalid." }, { status: 400 });
+  }
+
+  const quantities = new Map<string, number>();
+  for (const item of items) {
+    quantities.set(item.productId, (quantities.get(item.productId) || 0) + item.quantity);
+  }
+  const client = await getDb().connect();
+  let orderId = "";
+  let giftId: string | undefined;
+  let orderNumber = "";
+  try {
+    await client.query("BEGIN");
+    const productResult = await client.query(
+      `SELECT products.id::text, products.name, products.price::float8 AS price,
+              products.stock_quantity, products.is_active,
+              (SELECT image_url FROM product_images
+                WHERE product_id = products.id AND color_option_id IS NULL
+                ORDER BY is_primary DESC, position LIMIT 1) AS image
+         FROM products
+        WHERE products.id = ANY($1::uuid[])
+        FOR UPDATE`,
+      [[...quantities.keys()]],
+    );
+    const products = new Map(productResult.rows.map((product) => [product.id, product]));
+    for (const [productId, quantity] of quantities) {
+      const product = products.get(productId);
+      if (!product || !product.is_active) {
+        await client.query("ROLLBACK");
+        return NextResponse.json({ error: "A gift in your bag is no longer available." }, { status: 409 });
+      }
+      if (quantity > product.stock_quantity) {
+        await client.query("ROLLBACK");
+        return NextResponse.json(
+          { error: product.stock_quantity === 0
+            ? `${product.name} has sold out.`
+            : `Only ${product.stock_quantity} ${product.name} remain in stock.` },
+          { status: 409 },
+        );
+      }
+    }
+
+    for (const item of items) {
+      const product = products.get(item.productId);
+      if (!product) continue;
+      if (item.options.Color) {
+        const color = await client.query(
+          "SELECT 1 FROM product_color_options WHERE product_id = $1 AND name = $2",
+          [item.productId, item.options.Color],
+        );
+        if (!color.rowCount) {
+          await client.query("ROLLBACK");
+          return NextResponse.json({ error: `${product.name} color selection is unavailable.` }, { status: 400 });
+        }
+      }
+      if (item.options.Size) {
+        const size = await client.query(
+          "SELECT 1 FROM product_size_options WHERE product_id = $1 AND name = $2",
+          [item.productId, item.options.Size],
+        );
+        if (!size.rowCount) {
+          await client.query("ROLLBACK");
+          return NextResponse.json({ error: `${product.name} size selection is unavailable.` }, { status: 400 });
+        }
+      }
+    }
+
+    const subtotal = items.reduce((sum, item) => {
+      const product = products.get(item.productId);
+      return sum + (product ? Number(product.price) * item.quantity : 0);
+    }, 0);
+    orderId = randomUUID();
+    giftId = gift ? randomUUID() : undefined;
+    orderNumber = `MB-${Date.now().toString().slice(-8)}-${randomBytes(2).toString("hex").toUpperCase()}`;
+    await client.query(
+      `INSERT INTO orders (id, customer_id, order_number, status, subtotal)
+       VALUES ($1, $2, $3, 'placed', $4)`,
+      [orderId, session.user.id, orderNumber, subtotal],
+    );
+    await client.query(
+      `INSERT INTO order_deliveries
+         (order_id, recipient_name, phone, address_line_1, address_line_2, city, region, postal_code, country)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [
+        orderId, delivery.recipientName, delivery.phone, delivery.addressLine1,
+        delivery.addressLine2, delivery.city, delivery.region, delivery.postalCode,
+        delivery.country,
+      ],
+    );
+    for (const item of items) {
+      const product = products.get(item.productId);
+      if (!product) continue;
+      await client.query(
+        `INSERT INTO order_items
+           (order_id, product_id, product_name, unit_price, quantity, image_reference, selected_options)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          orderId, item.productId, product.name, product.price, item.quantity,
+          product.image || "", JSON.stringify(item.options),
+        ],
+      );
+    }
+    for (const [productId, quantity] of quantities) {
+      await client.query(
+        "UPDATE products SET stock_quantity = stock_quantity - $2 WHERE id = $1",
+        [productId, quantity],
+      );
+    }
+    if (gift && giftId) {
+      const passwordHash = await hashGiftPassword(gift.password);
+      const mediaBase64 = gift.mediaData.split(",", 2)[1] || "";
+      const mediaSize = Buffer.from(mediaBase64, "base64").length;
+      if (!mediaSize) throw new Error("Attached media data is invalid.");
+      await client.query(
+        `INSERT INTO gifts
+           (id, order_id, recipient_name, note, password_hash, unlock_at, media_type, media_content_type,
+            media_file_name, media_storage_key, media_data_base64, media_size_bytes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+        [
+          giftId, orderId, delivery.recipientName, gift.note, passwordHash,
+          gift.unlockAt, gift.mediaType, giftContentType, gift.mediaName, `postgres:${giftId}`,
+          mediaBase64, mediaSize,
+        ],
+      );
+    }
+    await client.query("COMMIT");
+    return NextResponse.json({ id: orderId, orderNumber, giftId }, { status: 201 });
+  } catch {
+    await client.query("ROLLBACK");
+    return NextResponse.json({ error: "The order and inventory update could not be saved." }, { status: 500 });
+  } finally {
+    client.release();
+  }
+}

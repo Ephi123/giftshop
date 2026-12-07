@@ -1,0 +1,25 @@
+import { NextResponse } from "next/server";
+import { getDb } from "../../../lib/server/db";
+import { mapProductRecord, productSelectQuery } from "../../../lib/server/products";
+
+export async function GET(
+  _request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const { id } = await context.params;
+  if (!/^[0-9a-f-]{36}$/i.test(id)) {
+    return NextResponse.json({ error: "Product not found." }, { status: 404 });
+  }
+  try {
+    const result = await getDb().query(
+      `${productSelectQuery} WHERE p.id = $1 AND p.is_active = true`,
+      [id],
+    );
+    if (!result.rows[0]) {
+      return NextResponse.json({ error: "Product not found." }, { status: 404 });
+    }
+    return NextResponse.json(mapProductRecord(result.rows[0] as Record<string, unknown>));
+  } catch {
+    return NextResponse.json({ error: "The product could not be loaded." }, { status: 500 });
+  }
+}

@@ -1,0 +1,441 @@
+export type Product = {
+  id: string;
+  createdAt?: string;
+  name: string;
+  category: string;
+  price: number;
+  description: string;
+  image: string;
+  color: string;
+  tag?: string;
+  stockQuantity?: number;
+  gallery?: string[];
+  colors?: ProductColor[];
+  sizes?: string[];
+};
+
+export type ProductColor = {
+  name: string;
+  hex: string;
+  images?: string[];
+};
+
+export type CartEntry = {
+  productId: string;
+  quantity: number;
+  options: Record<string, string>;
+};
+
+export type CartState = Record<string, CartEntry>;
+
+export type CustomerAccount = {
+  id: string;
+  name: string;
+  email?: string;
+  phone?: string;
+  provider: "google-demo" | "phone-demo" | "google" | "phone";
+};
+
+export type OrderStatus = "Placed" | "Processing" | "Shipped" | "Delivered";
+
+export type DeliveryAddress = {
+  recipientName: string;
+  phone: string;
+  addressLine1: string;
+  addressLine2: string;
+  city: string;
+  region: string;
+  postalCode: string;
+  country: string;
+};
+
+export type OrderItem = {
+  id: string;
+  name: string;
+  price: number;
+  quantity: number;
+  image: string;
+  options?: Record<string, string>;
+};
+
+export type ShopOrder = {
+  id: string;
+  orderNumber: string;
+  placedAt: string;
+  customer: CustomerAccount;
+  delivery?: DeliveryAddress;
+  giftId?: string;
+  deliveryPersonId?: string;
+  items: OrderItem[];
+  status: OrderStatus;
+  trackingNumber: string;
+};
+
+export const productsStorageKey = "little-moments-products";
+export const cartStorageKey = "little-moments-cart";
+export const ordersStorageKey = "little-moments-orders";
+export const customerStorageKey = "little-moments-customer";
+
+export const defaultProducts: Product[] = [
+  {
+    id: "sunny-blooms",
+    stockQuantity: 16,
+    name: "The Sunny Day Bunch",
+    category: "Flowers",
+    price: 42,
+    description: "Seasonal stems, wrapped by hand.",
+    image:
+      "https://images.unsplash.com/photo-1490750967868-88aa4486c946?auto=format&fit=crop&w=800&q=85",
+    color: "#f6e8df",
+    tag: "Bestseller",
+    gallery: [
+      "https://images.unsplash.com/photo-1494972308805-463bc619d34e?auto=format&fit=crop&w=1000&q=85",
+      "https://images.unsplash.com/photo-1525310072745-f49212b5ac6d?auto=format&fit=crop&w=1000&q=85",
+    ],
+    colors: [
+      { name: "Highland green", hex: "#59724f" },
+      { name: "Sunrise", hex: "#d59b46" },
+      { name: "Garden mix", hex: "#c98478" },
+    ],
+    sizes: ["Petite", "Classic", "Grande"],
+  },
+  {
+    id: "little-rituals",
+    stockQuantity: 12,
+    name: "Little Rituals Candle",
+    category: "For the home",
+    price: 28,
+    description: "A soft, slow-burning Sunday scent.",
+    image:
+      "https://images.unsplash.com/photo-1603006905003-be475563bc59?auto=format&fit=crop&w=800&q=85",
+    color: "#e8e9df",
+    gallery: [
+      "https://images.unsplash.com/photo-1608571423902-eed4a5ad8108?auto=format&fit=crop&w=1000&q=85",
+    ],
+    colors: [
+      { name: "Limestone", hex: "#d9d3c7" },
+      { name: "Clay", hex: "#b76c50" },
+      { name: "Forest", hex: "#425e4a" },
+    ],
+    sizes: ["Small", "Standard"],
+  },
+  {
+    id: "good-morning",
+    stockQuantity: 20,
+    name: "Good Morning Mug",
+    category: "For the home",
+    price: 24,
+    description: "Hand-thrown stoneware for daily comforts.",
+    image:
+      "https://images.unsplash.com/photo-1514228742587-6b1558fcca3d?auto=format&fit=crop&w=800&q=85",
+    color: "#eee2d1",
+    tag: "Small joy",
+    gallery: [
+      "https://images.unsplash.com/photo-1577937927133-66ef06acdf18?auto=format&fit=crop&w=1000&q=85",
+    ],
+    colors: [
+      { name: "Oat", hex: "#d7c8ac" },
+      { name: "Forest", hex: "#52694e" },
+      { name: "Terracotta", hex: "#b86f55" },
+    ],
+    sizes: ["12 oz"],
+  },
+  {
+    id: "soft-landing",
+    stockQuantity: 9,
+    name: "Soft Landing Throw",
+    category: "For the home",
+    price: 68,
+    description: "A little extra cozy for their favorite chair.",
+    image:
+      "https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=800&q=85",
+    color: "#e6e9e3",
+    gallery: [
+      "https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?auto=format&fit=crop&w=1000&q=85",
+    ],
+    colors: [
+      { name: "Meadow", hex: "#77866b" },
+      { name: "Honey", hex: "#c19554" },
+      { name: "Spice", hex: "#a65c4c" },
+    ],
+    sizes: ["Throw", "Oversized"],
+  },
+  {
+    id: "sweet-note",
+    stockQuantity: 14,
+    name: "The Sweet Note Box",
+    category: "Treats",
+    price: 36,
+    description: "Small-batch chocolates for a big-day feeling.",
+    image:
+      "https://images.unsplash.com/photo-1548907040-4d42faa8c8b2?auto=format&fit=crop&w=800&q=85",
+    color: "#f1e1dc",
+    tag: "Made nearby",
+    gallery: [
+      "https://images.unsplash.com/photo-1481391319762-47dff72954d9?auto=format&fit=crop&w=1000&q=85",
+    ],
+    sizes: ["Box of 6", "Box of 12"],
+  },
+  {
+    id: "weekend-pages",
+    stockQuantity: 18,
+    name: "Weekend Pages Journal",
+    category: "Little keepsakes",
+    price: 22,
+    description: "For lists, daydreams, and everything in between.",
+    image:
+      "https://images.unsplash.com/photo-1531346878377-a5be20888e57?auto=format&fit=crop&w=800&q=85",
+    color: "#ebe5d8",
+    gallery: [
+      "https://images.unsplash.com/photo-1517842645767-c639042777db?auto=format&fit=crop&w=1000&q=85",
+    ],
+    colors: [
+      { name: "Sand", hex: "#d6c3a3" },
+      { name: "Ink", hex: "#45544b" },
+      { name: "Rust", hex: "#a65c4c" },
+    ],
+    sizes: ["A5"],
+  },
+];
+
+export function isProduct(value: unknown): value is Product {
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.id === "string" &&
+    (record.createdAt === undefined ||
+      (typeof record.createdAt === "string" && Number.isFinite(Date.parse(record.createdAt)))) &&
+    typeof record.name === "string" &&
+    typeof record.category === "string" &&
+    typeof record.price === "number" &&
+    Number.isFinite(record.price) &&
+    record.price > 0 &&
+    typeof record.description === "string" &&
+    typeof record.image === "string" &&
+    typeof record.color === "string" &&
+    (record.tag === undefined || typeof record.tag === "string") &&
+    (record.stockQuantity === undefined ||
+      (typeof record.stockQuantity === "number" &&
+        Number.isInteger(record.stockQuantity) &&
+        record.stockQuantity >= 0)) &&
+    (record.gallery === undefined ||
+      (Array.isArray(record.gallery) && record.gallery.every((image) => typeof image === "string"))) &&
+    (record.colors === undefined ||
+      (Array.isArray(record.colors) &&
+        record.colors.every((color) => {
+          if (typeof color !== "object" || color === null) return false;
+          const option = color as Record<string, unknown>;
+          return (
+            typeof option.name === "string" &&
+            typeof option.hex === "string" &&
+            (option.images === undefined ||
+              (Array.isArray(option.images) &&
+                option.images.every((image) => typeof image === "string")))
+          );
+        }))) &&
+    (record.sizes === undefined ||
+      (Array.isArray(record.sizes) && record.sizes.every((size) => typeof size === "string")))
+  );
+}
+
+export function isCustomerAccount(value: unknown): value is CustomerAccount {
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.id === "string" &&
+    typeof record.name === "string" &&
+    (record.email === undefined || typeof record.email === "string") &&
+    (record.phone === undefined || typeof record.phone === "string") &&
+    (typeof record.email === "string" || typeof record.phone === "string") &&
+    (record.provider === "google-demo" ||
+      record.provider === "phone-demo" ||
+      record.provider === "google" ||
+      record.provider === "phone")
+  );
+}
+
+export function isStringRecord(value: unknown): value is Record<string, string> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  return Object.values(value).every((item) => typeof item === "string");
+}
+
+export function isShopOrder(value: unknown): value is ShopOrder {
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.id === "string" &&
+    typeof record.orderNumber === "string" &&
+    typeof record.placedAt === "string" &&
+    Number.isFinite(Date.parse(record.placedAt)) &&
+    isCustomerAccount(record.customer) &&
+    (record.delivery === undefined || isDeliveryAddress(record.delivery)) &&
+    (record.giftId === undefined || typeof record.giftId === "string") &&
+    (record.deliveryPersonId === undefined || typeof record.deliveryPersonId === "string") &&
+    Array.isArray(record.items) &&
+    record.items.every((item) => {
+      if (typeof item !== "object" || item === null) return false;
+      const line = item as Record<string, unknown>;
+      return (
+        typeof line.id === "string" &&
+        typeof line.name === "string" &&
+        typeof line.price === "number" &&
+        Number.isFinite(line.price) &&
+        line.price > 0 &&
+        typeof line.quantity === "number" &&
+        Number.isInteger(line.quantity) &&
+        line.quantity > 0 &&
+        typeof line.image === "string" &&
+        (line.options === undefined || isStringRecord(line.options))
+      );
+    }) &&
+    (record.status === "Placed" ||
+      record.status === "Processing" ||
+      record.status === "Shipped" ||
+      record.status === "Delivered") &&
+    typeof record.trackingNumber === "string"
+  );
+}
+
+function isDeliveryAddress(value: unknown): value is DeliveryAddress {
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.recipientName === "string" &&
+    typeof record.phone === "string" &&
+    typeof record.addressLine1 === "string" &&
+    typeof record.addressLine2 === "string" &&
+    typeof record.city === "string" &&
+    typeof record.region === "string" &&
+    typeof record.postalCode === "string" &&
+    typeof record.country === "string"
+  );
+}
+
+function readArray<T>(
+  key: string,
+  isItem: (value: unknown) => value is T,
+): T[] {
+  const stored = window.localStorage.getItem(key);
+  if (!stored) return [];
+  const parsed: unknown = JSON.parse(stored);
+  if (!Array.isArray(parsed) || !parsed.every(isItem)) {
+    throw new Error(`Saved data for "${key}" has an invalid format.`);
+  }
+  return parsed;
+}
+
+export function readProducts(): Product[] {
+  const stored = window.localStorage.getItem(productsStorageKey);
+  if (!stored) return defaultProducts;
+  return readArray(productsStorageKey, isProduct);
+}
+
+export function getProductStock(product: Product): number {
+  return product.stockQuantity ?? 20;
+}
+
+export function sortProductsByNewest(products: Product[]): Product[] {
+  return products.slice().sort((a, b) => {
+    const aCreatedAt = a.createdAt ? Date.parse(a.createdAt) : 0;
+    const bCreatedAt = b.createdAt ? Date.parse(b.createdAt) : 0;
+    return bCreatedAt - aCreatedAt;
+  });
+}
+
+export function readOrders(): ShopOrder[] {
+  return readArray(ordersStorageKey, isShopOrder);
+}
+
+export function readCustomer(): CustomerAccount | null {
+  const stored = window.localStorage.getItem(customerStorageKey);
+  if (!stored) return null;
+  const parsed: unknown = JSON.parse(stored);
+  if (!isCustomerAccount(parsed)) {
+    throw new Error("Saved customer account has an invalid format.");
+  }
+  return parsed;
+}
+
+export function readCart(): CartState {
+  const stored = window.localStorage.getItem(cartStorageKey);
+  if (!stored) return {};
+  const parsed: unknown = JSON.parse(stored);
+  const cart = normalizeCart(parsed);
+  if (!cart) {
+    throw new Error("Saved cart has an invalid format.");
+  }
+  return cart;
+}
+
+function normalizeCart(value: unknown): CartState | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const entries = Object.entries(value);
+  const cart: CartState = {};
+  for (const [key, entry] of entries) {
+    if (typeof entry === "number" && Number.isInteger(entry) && entry > 0) {
+      cart[key] = { productId: key, quantity: entry, options: {} };
+      continue;
+    }
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return null;
+    const line = entry as Record<string, unknown>;
+    if (
+      typeof line.productId !== "string" ||
+      typeof line.quantity !== "number" ||
+      !Number.isInteger(line.quantity) ||
+      line.quantity <= 0 ||
+      !isStringRecord(line.options)
+    ) {
+      return null;
+    }
+    cart[key] = {
+      productId: line.productId,
+      quantity: line.quantity,
+      options: line.options,
+    };
+  }
+  return cart;
+}
+
+export function defaultProductOptions(product: Product): Record<string, string> {
+  const options: Record<string, string> = {};
+  if (product.colors?.length) options.Color = product.colors[0].name;
+  if (product.sizes?.length) options.Size = product.sizes[0];
+  return options;
+}
+
+export function productImageForOptions(product: Product, options: Record<string, string>): string {
+  const selectedColor = product.colors?.find((color) => color.name === options.Color);
+  return selectedColor?.images?.[0] || product.image;
+}
+
+export class ProductStockLimitError extends Error {}
+
+export function addProductToCart(
+  cart: CartState,
+  product: Product,
+  options: Record<string, string>,
+  quantity = 1,
+): CartState {
+  const key = `${encodeURIComponent(product.id)}::${Object.entries(options)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(value)}`)
+    .join("&")}`;
+  const current = cart[key];
+  const alreadyInCart = Object.values(cart)
+    .filter((entry) => entry.productId === product.id)
+    .reduce((total, entry) => total + entry.quantity, 0);
+  const remaining = getProductStock(product) - alreadyInCart;
+  if (quantity <= 0 || !Number.isInteger(quantity) || quantity > remaining) {
+    throw new ProductStockLimitError(
+      remaining <= 0 ? `${product.name} is sold out.` : `Only ${remaining} ${product.name} left in stock.`,
+    );
+  }
+  return {
+    ...cart,
+    [key]: {
+      productId: product.id,
+      quantity: (current?.quantity || 0) + quantity,
+      options,
+    },
+  };
+}
