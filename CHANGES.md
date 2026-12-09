@@ -1,3 +1,41 @@
+# Changes — Chapa payments in ETB or USD (NBE rate)
+
+- **Chapa hosted checkout.** With `CHAPA_SECRET_KEY` set, placing an order
+  opens Chapa's payment page. The order is confirmed only when Chapa's verify
+  API reports a successful payment of the exact amount and currency.
+- **Birr in Ethiopia, dollars abroad.** The buyer's country comes from the
+  host's geo header (Cloudflare, Vercel, CloudFront, App Engine or a custom
+  one). Ethiopia → ETB; elsewhere → USD = birr price ÷ NBE USD buying rate,
+  rounded up to the cent. Prices across the shop, the bag and checkout show
+  in the buyer's currency, with the NBE rate and date at checkout.
+- **NBE rate service.** Reads NBE's daily indicative rates feed (the data
+  behind nbe.gov.et/exchange), goes back to the last working day on weekends
+  and holidays, stores rates in `exchange_rates`, falls back to the last saved
+  rate if NBE is down, and to birr if there is none.
+- **After payment:** admin notification (with the amount paid), gift
+  recipient SMS, gift message unlocked, order visible to the driver.
+- **Return page** `/checkout/complete`: confirms with Chapa and shows "Payment
+  received" (with confetti), "didn't go through → Try paying again", or
+  "order expired".
+- **Unpaid orders** are held 2 hours with "Pay now" in My orders, then
+  cancelled with stock returned (checked with Chapa first).
+- **Security:** callbacks and webhooks never mark an order paid by
+  themselves; the webhook signature is checked with `CHAPA_WEBHOOK_SECRET`.
+- Admin shows each order's payment ("Paid $… with Chapa · NBE rate …",
+  "Waiting for payment", "cancelled"). The product price field says ETB.
+- `NEXT_PUBLIC_CURRENCY` is no longer used: catalog prices are birr.
+- Migration 010: payment columns on orders, `payment_attempts`,
+  `exchange_rates`, `gifts.notify_recipient`. Existing orders become ETB.
+
+Tested against local stand-ins for Chapa and NBE (this sandbox can't reach
+them), with PostgreSQL 16 and headless Chrome: 26 checks passed (ETB buyer
+with gift, USD buyer, amount = birr ÷ NBE rate, forged callback refused, wrong
+amount refused, webhook signature, cancel then pay again, unpaid order expiry
+and stock return), plus weekend rate, NBE outage with saved rate, NBE outage
+with no rate, and no geo header. Migration 010 tested on an existing database.
+
+---
+
 # Changes — gift photo and unwrapping animation for the recipient
 
 - Unlocking a gift message now also returns the order's product names and

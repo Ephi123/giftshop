@@ -95,7 +95,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
          JOIN orders ON orders.id = gifts.order_id
          JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
          JOIN app_users senders ON senders.id = orders.customer_id
-        WHERE gifts.id = $1`,
+        WHERE gifts.id = $1 AND orders.payment_status IN ('paid', 'unpaid')`,
       [id],
     );
     const gift = result.rows[0];

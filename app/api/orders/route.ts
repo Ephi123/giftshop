@@ -4,9 +4,18 @@ import { NextResponse } from "next/server";
 import { requireRoles } from "../../lib/server/access";
 import { isGiftRecord } from "../../lib/gifts";
 import { formatGiftCode } from "../../lib/giftCode";
-import { publicSiteUrl } from "../../lib/giftLink";
 import { newGiftCode } from "../../lib/server/giftCode";
-import { sendSms } from "../../lib/server/sms";
+import { chapaConfigured } from "../../lib/server/chapa";
+import { pricingFor } from "../../lib/server/pricing";
+import {
+  addOrderPlacedNotification,
+  cancelPendingOrder,
+  notifyGiftRecipient,
+  releaseStalePendingOrders,
+  siteOrigin,
+  startChapaPayment,
+} from "../../lib/server/payments";
+import { convertFromEtb } from "../../lib/money";
 import { ensureSchema, getDb } from "../../lib/server/db";
 import { normalizePhone } from "../../lib/server/accounts";
 import { firstError, hasErrors, limits, validateDelivery, validateGiftMessage } from "../../lib/validation";
@@ -91,7 +100,7 @@ async function hashGiftPassword(password: string): Promise<string> {
   return `${salt.toString("hex")}:${derived.toString("hex")}`;
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   const access = await requireRoles("admin", "delivery", "customer");
   if (!access.ok) return access.response;
   const { session } = access;
@@ -101,6 +110,7 @@ export async function GET() {
   if (isDriver) {
     filters.push(
       `orders.delivery_person_id = $1
+       AND orders.payment_status IN ('paid', 'unpaid')
        AND EXISTS (
          SELECT 1 FROM delivery_profiles
           WHERE delivery_profiles.user_id = orders.delivery_person_id
@@ -114,8 +124,13 @@ export async function GET() {
   const filter = isAdmin ? "" : `WHERE (${filters.join(" OR ")})`;
   try {
     await ensureSchema();
+    // Cancel unpaid Chapa orders past their 2-hour hold (checked with Chapa first).
+    await releaseStalePendingOrders(siteOrigin(request)).catch(() => undefined);
     const orderResult = await getDb().query(
       `SELECT orders.id::text, orders.order_number, orders.status, orders.placed_at,
+              orders.payment_status, orders.currency, orders.amount_due::float8 AS amount_due,
+              orders.subtotal::float8 AS subtotal, orders.exchange_rate::float8 AS exchange_rate,
+              to_char(orders.exchange_rate_date, 'YYYY-MM-DD') AS exchange_rate_date, orders.paid_at,
               orders.tracking_number, orders.customer_id::text, users.display_name,
               orders.delivery_person_id::text AS delivery_person_id,
               profiles.email, profiles.phone_e164,
@@ -229,6 +244,12 @@ export async function GET() {
       items: itemsByOrder.get(row.id) || [],
       status: `${row.status[0].toUpperCase()}${row.status.slice(1)}` as ShopOrder["status"],
       trackingNumber: row.tracking_number || "",
+      paymentStatus: row.payment_status,
+      currency: row.currency === "USD" ? "USD" : "ETB",
+      amountDue: Number(row.amount_due ?? row.subtotal),
+      ...(row.exchange_rate ? { exchangeRate: Number(row.exchange_rate) } : {}),
+      ...(row.exchange_rate_date ? { exchangeRateDate: row.exchange_rate_date } : {}),
+      ...(row.paid_at ? { paidAt: new Date(row.paid_at).toISOString() } : {}),
     }));
     return NextResponse.json(orders);
   } catch {
@@ -292,11 +313,17 @@ export async function POST(request: Request) {
     quantities.set(item.productId, (quantities.get(item.productId) || 0) + item.quantity);
   }
   await ensureSchema();
+  const origin = siteOrigin(request);
+  // Free up stock held by orders that were never paid (checked with Chapa first).
+  void releaseStalePendingOrders(origin).catch(() => undefined);
+  const payOnline = chapaConfigured();
+  const pricing = await pricingFor(request.headers);
   const client = await getDb().connect();
   let orderId = "";
   let giftId: string | undefined;
   let giftCode: string | undefined;
   let orderNumber = "";
+  let subtotalEtb = 0;
   try {
     await client.query("BEGIN");
     const productResult = await client.query(
@@ -357,13 +384,23 @@ export async function POST(request: Request) {
       const product = products.get(item.productId);
       return sum + (product ? Number(product.price) * item.quantity : 0);
     }, 0);
+    subtotalEtb = subtotal;
     orderId = randomUUID();
     giftId = gift ? randomUUID() : undefined;
     orderNumber = `MB-${Date.now().toString().slice(-8)}-${randomBytes(2).toString("hex").toUpperCase()}`;
     await client.query(
-      `INSERT INTO orders (id, customer_id, order_number, status, subtotal)
-       VALUES ($1, $2, $3, 'placed', $4)`,
-      [orderId, session.user.id, orderNumber, subtotal],
+      `INSERT INTO orders (id, customer_id, order_number, status, subtotal, currency, amount_due,
+                           exchange_rate, exchange_rate_date, buyer_country, payment_status)
+       VALUES ($1, $2, $3, 'placed', $4, $5, $6, $7, $8, $9, $10)`,
+      [
+        orderId, session.user.id, orderNumber, subtotal,
+        payOnline ? pricing.currency : "ETB",
+        payOnline ? convertFromEtb(subtotal, pricing) : subtotal,
+        payOnline ? pricing.etbPerUsd : null,
+        payOnline ? pricing.rateDate : null,
+        pricing.country,
+        payOnline ? "pending" : "unpaid",
+      ],
     );
     await client.query(
       `INSERT INTO order_deliveries
@@ -409,31 +446,18 @@ export async function POST(request: Request) {
       await client.query(
         `INSERT INTO gifts
            (id, order_id, recipient_name, note, password_hash, unlock_at, media_type, media_content_type,
-            media_file_name, media_storage_key, media_data_base64, media_size_bytes, message_code)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+            media_file_name, media_storage_key, media_data_base64, media_size_bytes, message_code, notify_recipient)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
         [
           giftId, orderId, delivery.recipientName, gift.note, passwordHash,
           gift.unlockAt, gift.mediaType, giftContentType, gift.mediaName, `postgres:${giftId}`,
-          mediaBase64, mediaSize, giftCode,
+          mediaBase64, mediaSize, giftCode, gift.notifyRecipient !== false,
         ],
       );
     }
-    // A notification must never block an order: isolate it in a savepoint.
-    await client.query("SAVEPOINT order_notification");
-    try {
-      await client.query(
-        `INSERT INTO user_notifications (recipient_role, order_id, event_type, message)
-         VALUES ('admin', $1, 'order_placed', $2)`,
-        [
-          orderId,
-          `New order ${orderNumber} for ${delivery.recipientName} in ${delivery.city}${gift ? " — includes a gift message QR to print" : ""}.`,
-        ],
-      );
-      await client.query("RELEASE SAVEPOINT order_notification");
-    } catch (notificationError) {
-      await client.query("ROLLBACK TO SAVEPOINT order_notification");
-      console.error("[mesbo] New-order notification skipped:", notificationError instanceof Error ? notificationError.message : notificationError);
-    }
+    // Without online payment the admin hears about the order now; with Chapa,
+    // once it is paid.
+    if (!payOnline) await addOrderPlacedNotification(client, orderId, false);
     await client.query("COMMIT");
   } catch (orderError) {
     await client.query("ROLLBACK");
@@ -443,27 +467,27 @@ export async function POST(request: Request) {
     client.release();
   }
 
-  // Tell the recipient a gift is on its way, with the message code and the
-  // scanner link. Sent after the order is saved; an SMS failure never undoes it.
-  let recipientNotified = false;
-  if (gift && giftId && giftCode && gift.notifyRecipient !== false) {
-    const sender = (session.user.name || "").trim().split(/\s+/)[0] || "Someone";
-    const recipient = delivery.recipientName.trim().split(/\s+/)[0] || "there";
-    const site = publicSiteUrl(process.env.AUTH_URL || new URL(request.url).origin);
+  if (payOnline) {
     try {
-      await sendSms(
-        delivery.phone,
-        `Mesbo: Hi ${recipient}, ${sender} is sending you a gift with a private message. It will arrive soon. ` +
-        `Your message code: ${formatGiftCode(giftCode)}. When it arrives, scan its QR code here: ${site}/scan`,
+      const checkoutUrl = await startChapaPayment(orderId, pricing, origin);
+      return NextResponse.json(
+        { id: orderId, orderNumber, giftId, paymentRequired: true, checkoutUrl, currency: pricing.currency, amountDue: convertFromEtb(Number(subtotalEtb), pricing) },
+        { status: 201 },
       );
-      await getDb().query("UPDATE gifts SET recipient_notified_at = now() WHERE id = $1", [giftId]);
-      recipientNotified = true;
-    } catch (smsError) {
-      console.error("[mesbo] Gift-coming SMS failed:", smsError instanceof Error ? smsError.message : smsError);
+    } catch (paymentError) {
+      console.error("[mesbo] Starting Chapa payment failed:", paymentError instanceof Error ? paymentError.message : paymentError);
+      await cancelPendingOrder(orderId).catch(() => undefined);
+      return NextResponse.json(
+        { error: "We couldn't open the payment page. Your order wasn't placed and nothing was charged. Please try again in a moment." },
+        { status: 502 },
+      );
     }
   }
+
+  // No online payment configured: the order stands as placed, unpaid.
+  const recipientNotified = gift && gift.notifyRecipient !== false ? await notifyGiftRecipient(orderId, origin) : false;
   return NextResponse.json(
-    { id: orderId, orderNumber, giftId, ...(giftCode ? { messageCode: formatGiftCode(giftCode), recipientNotified } : {}) },
+    { id: orderId, orderNumber, giftId, paymentRequired: false, ...(giftCode ? { messageCode: formatGiftCode(giftCode), recipientNotified } : {}) },
     { status: 201 },
   );
 }

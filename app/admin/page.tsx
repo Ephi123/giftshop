@@ -1,5 +1,6 @@
 "use client";
 
+import { formatMoney } from "../lib/money";
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { useSession } from "next-auth/react";
@@ -884,7 +885,7 @@ export default function AdminPage() {
                   <FieldError idPrefix="product" name="category" message={productForm.errors.category} />
                   <datalist id="product-categories">{Array.from(new Set(products.map((product) => product.category))).map((category) => <option value={category} key={category} />)}</datalist>
                 </label>
-                <label className="field-label">Price
+                <label className="field-label">Price (ETB, birr)
                   <input type="number" inputMode="decimal" min="0.01" step="0.01" value={draft.price} onChange={(event) => setDraft({ ...draft, price: event.target.value })} {...productForm.field("price", "product")} />
                   <FieldError idPrefix="product" name="price" message={productForm.errors.price} />
                 </label>
@@ -1221,6 +1222,15 @@ export default function AdminPage() {
                       <div><p className="eyebrow">Order received</p><h2>{order.orderNumber}</h2><span>{new Date(order.placedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</span></div>
                       <span className={`status-pill status-${order.status.toLowerCase()}`}>{order.status}</span>
                     </div>
+                    {order.paymentStatus && (
+                      <p className={`admin-payment payment-${order.paymentStatus}`}>
+                        {order.paymentStatus === "paid"
+                          ? <>✓ Paid {formatMoney(order.amountDue ?? 0, order.currency || "ETB")} with Chapa{order.currency === "USD" && order.exchangeRate ? ` · NBE rate ${order.exchangeRate} ETB/USD` : ""}{order.paidAt ? ` · ${new Date(order.paidAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : ""}</>
+                          : order.paymentStatus === "pending" ? "Waiting for Chapa payment. Don't send yet."
+                          : order.paymentStatus === "cancelled" ? "Payment never completed. Order cancelled and stock returned."
+                          : "Not paid online (cash on delivery)."}
+                      </p>
+                    )}
                     <div className="admin-customer"><b>{order.customer.name}</b><span>{order.customer.email || order.customer.phone}</span></div>
                     {order.delivery && (
                       <div className="admin-delivery-details">

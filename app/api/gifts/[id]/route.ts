@@ -56,7 +56,7 @@ async function findRecipientGift(id: string) {
        JOIN orders ON orders.id = gifts.order_id
        JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
        JOIN app_users senders ON senders.id = orders.customer_id
-      WHERE gifts.id = $1 AND deliveries.phone = $2`,
+      WHERE gifts.id = $1 AND deliveries.phone = $2 AND orders.payment_status IN ('paid', 'unpaid')`,
     [id, phone],
   );
   const gift = result.rows[0];
