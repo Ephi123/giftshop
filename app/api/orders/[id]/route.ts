@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireRoles } from "../../../lib/server/access";
 import { getDb } from "../../../lib/server/db";
+import { firstError, hasErrors, validateOrderUpdate } from "../../../lib/validation";
 
 type UpdateBody = {
   status?: unknown;
@@ -38,6 +39,14 @@ export async function PATCH(
         !/^[0-9a-f-]{36}$/i.test(body.deliveryPersonId)))
   ) {
     return NextResponse.json({ error: "Choose a valid delivery status, tracking number, and driver." }, { status: 400 });
+  }
+  const updateErrors = validateOrderUpdate({
+    status: body.status,
+    driverId: typeof body.deliveryPersonId === "string" ? body.deliveryPersonId : "",
+    trackingNumber: body.trackingNumber,
+  });
+  if (hasErrors(updateErrors)) {
+    return NextResponse.json({ error: firstError(updateErrors) }, { status: 400 });
   }
 
   const client = await getDb().connect();

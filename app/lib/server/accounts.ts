@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import type { PoolClient } from "pg";
 import { getDb } from "./db";
 import { sendSms } from "./sms";
+import { toE164Phone, validatePersonName } from "../validation";
 
 const scrypt = promisify(scryptCallback);
 
@@ -53,7 +54,7 @@ export async function registerEmailAccount(
 ) {
   const name = nameValue.trim();
   const email = normalizeEmail(emailValue);
-  if (!name || name.length > 70) throw new Error("Enter your name (up to 70 characters).");
+  if (validatePersonName(name)) throw new Error("Enter your name (2–70 characters, including letters).");
   if (password.length < 12 || password.length > 128) {
     throw new Error("Choose a password between 12 and 128 characters.");
   }
@@ -149,7 +150,12 @@ export async function authenticateEmailAccount(loginValue: string, password: str
          JOIN customer_profiles profiles ON profiles.user_id = users.id
         WHERE identity.provider = 'email_password'
           AND users.account_status = 'active'
-          AND identity.provider_subject = $1`,
+          AND (
+            identity.provider_subject = $1
+            -- Phone sign-in also works for accounts whose password identity is keyed by email.
+            OR (profiles.phone_e164 = $1 AND profiles.phone_verified_at IS NOT NULL)
+          )
+        LIMIT 1`,
       [login],
     );
     const account = identity.rows[0];
@@ -268,7 +274,7 @@ export async function createDeliveryAccount(
   const name = nameValue.trim();
   const email = normalizeEmail(emailValue);
   const phone = normalizePhone(phoneValue);
-  if (!name || name.length > 70) throw new Error("Enter a name up to 70 characters.");
+  if (validatePersonName(name)) throw new Error("Enter a name of 2–70 characters, including letters.");
   if (password.length < 12 || password.length > 128) {
     throw new Error("Choose a temporary password between 12 and 128 characters.");
   }
@@ -320,9 +326,9 @@ export async function createDeliveryAccount(
 }
 
 export function normalizePhone(value: string): string {
-  const phone = value.replace(/[\s()-]/g, "");
-  if (!/^\+[1-9]\d{6,14}$/.test(phone)) {
-    throw new Error("Enter a phone number with country code, such as +251912345678.");
+  const phone = toE164Phone(value);
+  if (!phone) {
+    throw new Error("Enter a valid phone number, such as 0912 345 678 or +251 912 345 678.");
   }
   return phone;
 }
@@ -347,7 +353,7 @@ export async function sendPhoneVerification(
   userId?: string,
 ): Promise<{ verificationId: string; demoCode?: string }> {
   const phone = normalizePhone(phoneValue);
-  if (!name.trim()) throw new Error("Enter your full name.");
+  if (validatePersonName(name)) throw new Error("Enter your full name (2–70 characters, including letters).");
   if (purpose === "profile" && !userId) {
     throw new Error("Sign in before verifying your account phone.");
   }

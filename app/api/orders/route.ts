@@ -5,6 +5,7 @@ import { requireRoles } from "../../lib/server/access";
 import { isGiftRecord } from "../../lib/gifts";
 import { getDb } from "../../lib/server/db";
 import { normalizePhone } from "../../lib/server/accounts";
+import { firstError, hasErrors, limits, validateDelivery, validateGiftMessage } from "../../lib/validation";
 import type { ShopOrder } from "../../lib/shop";
 
 const scrypt = promisify(scryptCallback);
@@ -62,31 +63,22 @@ function parseItems(value: unknown): RequestedItem[] | null {
   return items;
 }
 
-function parseDelivery(value: unknown): DeliveryInput | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+function parseDelivery(value: unknown): { delivery: DeliveryInput } | { error: string } {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { error: "Add the recipient's delivery details." };
+  }
   const record = value as Record<string, unknown>;
   const keys: (keyof DeliveryInput)[] = [
     "recipientName", "phone", "addressLine1", "addressLine2",
     "city", "region", "postalCode", "country",
   ];
-  if (!keys.every((key) => typeof record[key] === "string")) return null;
   const delivery = Object.fromEntries(
-    keys.map((key) => [key, String(record[key]).trim()]),
+    keys.map((key) => [key, typeof record[key] === "string" ? String(record[key]).trim() : ""]),
   ) as DeliveryInput;
-  if (
-    !delivery.recipientName ||
-    !delivery.addressLine1 ||
-    !delivery.city ||
-    !delivery.region ||
-    !delivery.postalCode ||
-    !delivery.country
-  ) return null;
-  try {
-    delivery.phone = normalizePhone(delivery.phone);
-  } catch {
-    return null;
-  }
-  return delivery;
+  const errors = validateDelivery(delivery);
+  if (hasErrors(errors)) return { error: firstError(errors) };
+  delivery.phone = normalizePhone(delivery.phone);
+  return { delivery };
 }
 
 async function hashGiftPassword(password: string): Promise<string> {
@@ -134,7 +126,8 @@ export async function GET() {
               deliveries.region, deliveries.postal_code, deliveries.country,
               gifts.id::text AS gift_id, gifts.recipient_name AS gift_recipient_name,
               gifts.note AS gift_note, gifts.unlock_at AS gift_unlock_at,
-              gifts.media_type AS gift_media_type, gifts.media_file_name AS gift_media_name
+              gifts.media_type AS gift_media_type, gifts.media_file_name AS gift_media_name,
+              gifts.opened_at AS gift_opened_at
          FROM orders
          JOIN app_users users ON users.id = orders.customer_id
          JOIN customer_profiles profiles ON profiles.user_id = orders.customer_id
@@ -191,6 +184,7 @@ export async function GET() {
         },
       } : {}),
       ...(row.gift_id ? { giftId: row.gift_id } : {}),
+      ...(row.gift_opened_at ? { giftOpenedAt: new Date(row.gift_opened_at).toISOString() } : {}),
       ...(row.gift_id && session.user.roles.includes("customer") ? {
         gift: {
           id: row.gift_id,
@@ -230,16 +224,33 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Order details must be valid JSON." }, { status: 400 });
   }
   const items = parseItems(body.items);
-  const delivery = parseDelivery(body.delivery);
-  const gift = body.gift === undefined ? null : body.gift;
-  if (!items || !delivery || (gift !== null && !isGiftRecord(gift))) {
-    return NextResponse.json(
-      { error: "Check your bag, recipient details, and attached gift message." },
-      { status: 400 },
-    );
+  if (!items) {
+    return NextResponse.json({ error: "Your bag is empty or contains an invalid item." }, { status: 400 });
   }
-  if (gift && gift.mediaData.length > 2_800_000) {
-    return NextResponse.json({ error: "The attached video or audio is too large." }, { status: 413 });
+  const parsedDelivery = parseDelivery(body.delivery);
+  if ("error" in parsedDelivery) {
+    return NextResponse.json({ error: parsedDelivery.error }, { status: 400 });
+  }
+  const { delivery } = parsedDelivery;
+  const gift = body.gift === undefined || body.gift === null ? null : body.gift;
+  if (gift !== null && !isGiftRecord(gift)) {
+    return NextResponse.json({ error: "The attached gift message is incomplete." }, { status: 400 });
+  }
+  if (gift && gift.mediaData.length > Math.ceil(limits.giftMediaBytes * 1.37) + 200) {
+    return NextResponse.json({ error: "The attached video or audio is larger than 2 MB." }, { status: 413 });
+  }
+  if (gift) {
+    const giftErrors = validateGiftMessage({
+      note: gift.note,
+      password: gift.password,
+      unlockAt: gift.unlockAt,
+      requireMedia: false,
+    });
+    if (hasErrors(giftErrors)) {
+      return NextResponse.json({ error: firstError(giftErrors) }, { status: 400 });
+    }
+    gift.note = gift.note.trim();
+    gift.mediaName = gift.mediaName.replace(/[^\p{L}\p{N} ._()-]/gu, "_").slice(0, 120) || "gift-message";
   }
   const giftContentType = gift?.mediaData.match(/^data:((?:video|audio)\/[a-z0-9.+-]+);base64,/i)?.[1];
   if (gift && !giftContentType?.toLowerCase().startsWith(`${gift.mediaType}/`)) {
@@ -355,7 +366,7 @@ export async function POST(request: Request) {
       const passwordHash = await hashGiftPassword(gift.password);
       const mediaBase64 = gift.mediaData.split(",", 2)[1] || "";
       const mediaSize = Buffer.from(mediaBase64, "base64").length;
-      if (!mediaSize) throw new Error("Attached media data is invalid.");
+      if (!mediaSize || mediaSize > limits.giftMediaBytes) throw new Error("Attached media data is invalid.");
       await client.query(
         `INSERT INTO gifts
            (id, order_id, recipient_name, note, password_hash, unlock_at, media_type, media_content_type,
@@ -368,6 +379,14 @@ export async function POST(request: Request) {
         ],
       );
     }
+    await client.query(
+      `INSERT INTO user_notifications (recipient_role, order_id, event_type, message)
+       VALUES ('admin', $1, 'order_placed', $2)`,
+      [
+        orderId,
+        `New order ${orderNumber} for ${delivery.recipientName} in ${delivery.city}${gift ? " — includes a gift message QR to print" : ""}.`,
+      ],
+    );
     await client.query("COMMIT");
     return NextResponse.json({ id: orderId, orderNumber, giftId }, { status: 201 });
   } catch {

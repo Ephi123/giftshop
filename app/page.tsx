@@ -4,10 +4,14 @@ import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import type { GiftRecord } from "./lib/gifts";
 import ProfileMenu from "./components/ProfileMenu";
+import VoiceRecorder from "./components/VoiceRecorder";
+import { CharacterCount, FieldError, FieldHint, SubmitButton, readApiError, useFormValidation } from "./components/form";
+import { limits, validateDelivery, validateGiftMessage } from "./lib/validation";
 import {
   cartStorageKey,
   addProductToCart,
   defaultProductOptions,
+  formatPrice,
   getProductStock,
   productImageForOptions,
   ProductStockLimitError,
@@ -15,17 +19,34 @@ import {
   sortProductsByNewest,
 } from "./lib/shop";
 import type { CartState, CustomerAccount, DeliveryAddress, Product } from "./lib/shop";
-const maxMediaBytes = 2 * 1024 * 1024;
 const emptyDelivery: DeliveryAddress = {
   recipientName: "",
   phone: "",
   addressLine1: "",
   addressLine2: "",
-  city: "",
+  city: "Addis Ababa",
   region: "",
   postalCode: "",
-  country: "",
+  country: "Ethiopia",
 };
+
+function unlockPreset(kind: "soon" | "tomorrow" | "weekend"): string {
+  const date = new Date();
+  if (kind === "soon") return localDateTimeValue(new Date(date.getTime() + 10 * 60_000));
+  if (kind === "tomorrow") {
+    date.setDate(date.getDate() + 1);
+    date.setHours(9, 0, 0, 0);
+    return localDateTimeValue(date);
+  }
+  const daysToSaturday = (6 - date.getDay() + 7) % 7 || 7;
+  date.setDate(date.getDate() + daysToSaturday);
+  date.setHours(10, 0, 0, 0);
+  return localDateTimeValue(date);
+}
+
+function formatBytes(bytes: number): string {
+  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
 
 function localDateTimeValue(date: Date) {
   const adjusted = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
@@ -55,6 +76,15 @@ export default function Home() {
   const [checkoutError, setCheckoutError] = useState("");
   const [formError, setFormError] = useState("");
   const [notice, setNotice] = useState("");
+  const [placingOrder, setPlacingOrder] = useState(false);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [mediaPreview, setMediaPreview] = useState("");
+  const [showGiftPassword, setShowGiftPassword] = useState(false);
+  const deliveryForm = useFormValidation(delivery, validateDelivery);
+  const giftForm = useFormValidation(
+    { note, password, unlockAt, media: mediaFile ? { type: mediaFile.type, size: mediaFile.size } : null },
+    (values) => validateGiftMessage({ ...values, unlockAt: values.unlockAt ? new Date(values.unlockAt).toISOString() : "" }),
+  );
   const customer: CustomerAccount | null = session?.user?.id && session.user.phoneVerified
     ? {
         id: session.user.id,
@@ -79,7 +109,8 @@ export default function Home() {
         if (!Array.isArray(result)) throw new Error("The gift catalog response was invalid.");
         setProducts(result as Product[]);
       })
-      .catch(() => setNotice("The gift catalog couldn't be loaded. Please try again later."));
+      .catch(() => setNotice("The gift catalog couldn't be loaded. Please try again later."))
+      .finally(() => setCatalogLoading(false));
 
     const url = new URL(window.location.href);
     if (url.searchParams.get("checkout") === "1") setCartOpen(true);
@@ -94,6 +125,39 @@ export default function Home() {
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
   }, []);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 5200);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  useEffect(() => {
+    if (!mediaFile) {
+      setMediaPreview("");
+      return;
+    }
+    const url = URL.createObjectURL(mediaFile);
+    setMediaPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [mediaFile]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (composerOpen) closeComposer();
+      else if (checkoutOpen) closeCheckout();
+      else if (cartOpen) setCartOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  useEffect(() => {
+    const locked = cartOpen || checkoutOpen || composerOpen;
+    document.body.style.overflow = locked ? "hidden" : "";
+    return () => { document.body.style.overflow = ""; };
+  }, [cartOpen, checkoutOpen, composerOpen]);
 
   const visibleProducts = useMemo(
     () => {
@@ -140,10 +204,7 @@ export default function Home() {
       const latestProduct = response.ok ? (await response.json() as Product) : null;
       if (!latestProduct) throw new Error("This product is no longer available.");
       const next = addProductToCart(cart, latestProduct, options);
-      if (persistCart(next)) {
-        setNotice(`${product.name} added to your bag`);
-        window.setTimeout(() => setNotice(""), 2400);
-      }
+      if (persistCart(next)) setNotice(`${product.name} added to your bag`);
     } catch (error) {
       setNotice(error instanceof ProductStockLimitError ? error.message : "The product couldn't be added to your bag.");
     }
@@ -207,13 +268,21 @@ export default function Home() {
 
   function placeOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setCheckoutError("");
     if (!customer) {
       setCheckoutError("Sign in to your account before placing an order.");
       return;
     }
-    const currentCartEntries = Object.entries(cart);
-    if (!currentCartEntries.length) {
+    if (!Object.keys(cart).length) {
       setCheckoutError("Your bag is empty. Add a gift before checking out.");
+      return;
+    }
+    if (!deliveryForm.check(event)) {
+      setCheckoutError("Please fix the highlighted details.");
+      return;
+    }
+    if (checkoutGift && Date.parse(checkoutGift.unlockAt) < Date.now() - 60_000) {
+      setCheckoutError("Your message's unlock time has passed. Remove it and attach it again with a new time.");
       return;
     }
     void submitOrder();
@@ -221,6 +290,7 @@ export default function Home() {
 
   async function submitOrder() {
     setCheckoutError("");
+    setPlacingOrder(true);
     try {
       const response = await fetch("/api/orders", {
         method: "POST",
@@ -231,30 +301,14 @@ export default function Home() {
             quantity: line.quantity,
             options: line.options,
           })),
-          delivery: {
-            ...delivery,
-            recipientName: delivery.recipientName.trim(),
-            phone: delivery.phone.trim(),
-            addressLine1: delivery.addressLine1.trim(),
-            addressLine2: delivery.addressLine2.trim(),
-            city: delivery.city.trim(),
-            region: delivery.region.trim(),
-            postalCode: delivery.postalCode.trim(),
-            country: delivery.country.trim(),
-          },
+          delivery: Object.fromEntries(
+            Object.entries(delivery).map(([key, value]) => [key, value.trim()]),
+          ),
           ...(checkoutGift ? { gift: checkoutGift } : {}),
         }),
       });
-      const result: unknown = await response.json();
-      if (!response.ok) {
-        const message =
-          typeof result === "object" && result !== null && "error" in result &&
-          typeof result.error === "string"
-            ? result.error
-            : "Your order couldn't be placed.";
-        throw new Error(message);
-      }
-      const order = result as { orderNumber: string };
+      if (!response.ok) throw new Error(await readApiError(response, "Your order couldn't be placed."));
+      const order = await response.json() as { orderNumber: string; giftId?: string };
       let cartCleared = true;
       try {
         window.localStorage.removeItem(cartStorageKey);
@@ -271,13 +325,11 @@ export default function Home() {
       setCheckoutOpen(false);
       setCheckoutGift(null);
       setDelivery(emptyDelivery);
-      setMediaFile(null);
-      setMediaData("");
+      deliveryForm.reset();
+      resetComposerFields();
       setRecipient("");
-      setNote("");
-      setPassword("");
       setNotice(
-        `Order ${order.orderNumber} placed. Track delivery in My account.${cartCleared ? "" : " Your bag could not be cleared; do not place this order again."}`,
+        `Order ${order.orderNumber} placed${order.giftId ? " with your message" : ""}. Track it in My orders.${cartCleared ? "" : " Your bag could not be cleared; do not place this order again."}`,
       );
     } catch (submitError) {
       setCheckoutError(
@@ -285,7 +337,21 @@ export default function Home() {
           ? submitError.message
           : "Your order and inventory update could not be saved.",
       );
+    } finally {
+      setPlacingOrder(false);
     }
+  }
+
+  function resetComposerFields() {
+    setGift(null);
+    setMediaFile(null);
+    setMediaData("");
+    setNote("");
+    setPassword("");
+    setShowGiftPassword(false);
+    setUnlockAt(unlockPreset("soon"));
+    setFormError("");
+    giftForm.reset();
   }
 
   function attachGiftToOrder() {
@@ -295,31 +361,19 @@ export default function Home() {
     }
     setCheckoutGift(gift);
     setComposerOpen(false);
-    setGift(null);
-    setMediaFile(null);
-    setMediaData("");
-    setNote("");
-    setPassword("");
+    resetComposerFields();
     setCheckoutError("");
   }
 
-  function handleMediaChange(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
+  function acceptMediaFile(file: File | null) {
     setFormError("");
     setGift(null);
     setMediaFile(null);
     setMediaData("");
-    if (!file) {
-      return;
-    }
-    if (!file.type.startsWith("video/") && !file.type.startsWith("audio/")) {
-      setFormError("Choose a video or audio file.");
-      event.target.value = "";
-      return;
-    }
-    if (file.size > maxMediaBytes) {
-      setFormError("For this browser-only demo, choose a file smaller than 2 MB.");
-      event.target.value = "";
+    if (!file) return;
+    const mediaErrors = validateGiftMessage({ note: "", password: "xxxx", unlockAt: new Date(Date.now() + 3_600_000).toISOString(), media: { type: file.type, size: file.size } });
+    if (mediaErrors.media) {
+      setFormError(mediaErrors.media);
       return;
     }
     const reader = new FileReader();
@@ -335,6 +389,12 @@ export default function Home() {
     reader.readAsDataURL(file);
   }
 
+  function handleMediaChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0] || null;
+    event.target.value = "";
+    acceptMediaFile(file);
+  }
+
   function createGift(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFormError("");
@@ -342,23 +402,16 @@ export default function Home() {
       setFormError("Add a gift to your order before uploading a message.");
       return;
     }
+    if (!giftForm.check(event)) return;
     if (!mediaFile || !mediaData) {
-      setFormError("Add a video or audio message to continue.");
-      return;
-    }
-    if (password.trim().length < 4) {
-      setFormError("Use a password with at least 4 characters.");
-      return;
-    }
-    if (new Date(unlockAt).getTime() <= Date.now()) {
-      setFormError("Choose a time in the future so the surprise stays a surprise.");
+      setFormError("Your file is still loading. Try again in a moment.");
       return;
     }
     const record: GiftRecord = {
       id: crypto.randomUUID(),
       recipient: recipient.trim() || delivery.recipientName.trim(),
       note: note.trim(),
-      password: password.trim(),
+      password,
       unlockAt: new Date(unlockAt).toISOString(),
       mediaName: mediaFile.name,
       mediaType: mediaFile.type.startsWith("video/") ? "video" : "audio",
@@ -369,26 +422,22 @@ export default function Home() {
 
   function closeComposer() {
     setComposerOpen(false);
-    setGift(null);
-    setMediaFile(null);
-    setMediaData("");
-    setNote("");
-    setPassword("");
-    setFormError("");
+    resetComposerFields();
   }
 
   function closeCheckout() {
     setCheckoutOpen(false);
     setCheckoutGift(null);
     setComposerOpen(false);
-    setGift(null);
-    setMediaFile(null);
-    setMediaData("");
-    setNote("");
-    setPassword("");
-    setFormError("");
+    resetComposerFields();
     setCheckoutError("");
   }
+
+  const deliveryField = (name: keyof DeliveryAddress) => ({
+    value: delivery[name],
+    onChange: (event: ChangeEvent<HTMLInputElement>) => setDelivery({ ...delivery, [name]: event.target.value }),
+    ...deliveryForm.field(name, "delivery"),
+  });
 
   return (
     <main>
@@ -480,8 +529,21 @@ export default function Home() {
               {category}
             </button>
           ))}
-          <span className="product-count">{visibleProducts.length} lovely things</span>
+          <span className="product-count">{catalogLoading ? "Loading…" : `${visibleProducts.length} lovely ${visibleProducts.length === 1 ? "thing" : "things"}`}</span>
         </div>
+        {catalogLoading ? (
+          <div className="product-grid" aria-busy="true" aria-label="Loading gifts">
+            {Array.from({ length: 6 }, (_, index) => (
+              <div className="product-card skeleton-card" key={index}>
+                <div className="product-image skeleton" />
+                <div className="skeleton skeleton-line" />
+                <div className="skeleton skeleton-line short" />
+              </div>
+            ))}
+          </div>
+        ) : visibleProducts.length === 0 ? (
+          <div className="orders-empty catalog-empty"><span>♡</span><h3>New gifts are on their way.</h3><p>Our shelves are being restocked. Check back soon.</p></div>
+        ) : (
         <div className="product-grid">
           {visibleProducts.map((product, index) => (
             <article className="product-card" key={product.id}>
@@ -499,15 +561,16 @@ export default function Home() {
                 <span className="image-index">0{index + 1}</span>
               </div>
               <div className="product-details">
-                <div><a className="product-title-link" href={`/product/${product.id}`}><h3>{product.name}</h3></a><span className="product-price">${product.price}</span></div>
+                <div><a className="product-title-link" href={`/product/${product.id}`}><h3>{product.name}</h3></a><span className="product-price">{formatPrice(product.price)}</span></div>
                 <p>{product.description}</p>
               </div>
             </article>
           ))}
         </div>
+        )}
         <div className="shop-footer">
           <span>Something for every kind of someone.</span>
-          <button className="text-button" type="button" onClick={() => setNotice("You're already seeing all our little joys.")}>
+          <button className="text-button" type="button" onClick={() => { setActiveCategory("Everything"); document.querySelector("#shop")?.scrollIntoView({ behavior: "smooth" }); }}>
             See all the lovely things <span>→</span>
           </button>
         </div>
@@ -527,8 +590,9 @@ export default function Home() {
           <h2>Some things are<br />better <em>heard.</em></h2>
           <p>
             Tuck a video or voice note into your gift. Add a password and choose the perfect
-            moment for it to unlock. We&apos;ll make a QR card for the parcel — they&apos;ll sign in
-            to their account before entering the password and opening your message.
+            moment for it to unlock. We print a QR card for the parcel — they scan it, confirm
+            their phone number, enter your password, and your message plays. You&apos;ll be told
+            when the gift arrives and when they open it.
           </p>
           <div className="steps">
             <div><span>01</span><b>Record a little love</b></div>
@@ -547,10 +611,10 @@ export default function Home() {
           <span className="brand-en">Mesbo</span><span className="brand-am" lang="am">መስቦ</span>
         </a>
         <span>Good things, thoughtfully gathered.</span>
-        <span>Made for giving, with love © 2025</span>
+        <span>Made for giving, with love © {new Date().getFullYear()}</span>
       </footer>
 
-      {notice && <div className="toast" role="status">{notice}</div>}
+      {notice && <div className="toast" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice("")} aria-label="Dismiss">×</button></div>}
 
       {cartOpen && (
         <div className="modal-backdrop" onMouseDown={(event) => {
@@ -569,11 +633,11 @@ export default function Home() {
                   {cartItems.map(({ key, line, product }) => (
                     <div className="cart-item" key={key}>
                       <img src={productImageForOptions(product, line.options)} alt="" />
-                      <div className="cart-item-info"><h3>{product.name}</h3>{Object.entries(line.options).map(([name, value]) => <small className="cart-option" key={name}>{name}: {value}</small>)}<span>${product.price}</span><div className="quantity-control"><button aria-label={`Remove one ${product.name}`} onClick={() => updateQuantity(key, -1)}>−</button><span>{line.quantity}</span><button aria-label={`Add one ${product.name}`} onClick={() => updateQuantity(key, 1)}>+</button></div></div>
+                      <div className="cart-item-info"><h3>{product.name}</h3>{Object.entries(line.options).map(([name, value]) => <small className="cart-option" key={name}>{name}: {value}</small>)}<span>{formatPrice(product.price)}</span><div className="quantity-control"><button aria-label={`Remove one ${product.name}`} onClick={() => updateQuantity(key, -1)}>−</button><span>{line.quantity}</span><button aria-label={`Add one ${product.name}`} onClick={() => updateQuantity(key, 1)}>+</button></div></div>
                     </div>
                   ))}
                 </div>
-                <div className="cart-summary"><div><span>Subtotal</span><b>${cartTotal.toFixed(2)}</b></div><p>{customer ? "Add their delivery details before placing your order." : "Create an account and verify your phone before checkout."}</p><button type="button" className="button button-dark checkout-button" onClick={beginCheckout}>{customer ? "Add delivery details" : "Sign in to checkout"} <span>↗</span></button><small>Development checkout · payment is not connected</small></div>
+                <div className="cart-summary"><div><span>Subtotal</span><b>{formatPrice(cartTotal)}</b></div><p>{customer ? "Add their delivery details before placing your order." : "Create an account and verify your phone before checkout."}</p><button type="button" className="button button-dark checkout-button" onClick={beginCheckout}>{customer ? "Add delivery details" : "Sign in to checkout"} <span>↗</span></button><small>Online payment isn&apos;t connected yet</small></div>
               </>
             )}
           </aside>
@@ -591,34 +655,44 @@ export default function Home() {
               <h2 id="checkout-title">Where should<br /><em>their gift go?</em></h2>
               <p>We&apos;ll need their delivery details so this little something finds the right doorstep.</p>
             </div>
-            <form className="delivery-form" onSubmit={placeOrder}>
+            <form className="delivery-form" onSubmit={placeOrder} noValidate>
               <div className="delivery-section-heading">
                 <span>01</span><b>Recipient & delivery</b>
               </div>
               <div className="delivery-fields">
                 <label className="field-label">Recipient&apos;s full name
-                  <input value={delivery.recipientName} onChange={(event) => setDelivery({ ...delivery, recipientName: event.target.value })} autoComplete="shipping name" maxLength={90} required />
+                  <input {...deliveryField("recipientName")} autoComplete="shipping name" maxLength={limits.recipientName.max} placeholder="e.g. Hanna Tesfaye" />
+                  <FieldError idPrefix="delivery" name="recipientName" message={deliveryForm.errors.recipientName} />
                 </label>
                 <label className="field-label">Recipient&apos;s phone number
-                  <input type="tel" value={delivery.phone} onChange={(event) => setDelivery({ ...delivery, phone: event.target.value })} autoComplete="shipping tel" placeholder="+1 555 010 1234" maxLength={25} required />
+                  <input {...deliveryField("phone")} type="tel" inputMode="tel" autoComplete="shipping tel" placeholder="0912 345 678" maxLength={25} />
+                  {deliveryForm.errors.phone
+                    ? <FieldError idPrefix="delivery" name="phone" message={deliveryForm.errors.phone} />
+                    : <FieldHint>They&apos;ll get the delivery code{checkoutGift ? " and gift link" : ""} on this number.</FieldHint>}
                 </label>
-                <label className="field-label full-width">Street address
-                  <input value={delivery.addressLine1} onChange={(event) => setDelivery({ ...delivery, addressLine1: event.target.value })} autoComplete="shipping address-line1" maxLength={120} required />
+                <label className="field-label full-width">Street address or landmark
+                  <input {...deliveryField("addressLine1")} autoComplete="shipping address-line1" maxLength={limits.addressLine1.max} placeholder="e.g. Bole, near Edna Mall" />
+                  <FieldError idPrefix="delivery" name="addressLine1" message={deliveryForm.errors.addressLine1} />
                 </label>
-                <label className="field-label full-width">Apartment, suite, etc. <span>OPTIONAL</span>
-                  <input value={delivery.addressLine2} onChange={(event) => setDelivery({ ...delivery, addressLine2: event.target.value })} autoComplete="shipping address-line2" maxLength={100} />
+                <label className="field-label full-width">House, apartment, floor <span>OPTIONAL</span>
+                  <input {...deliveryField("addressLine2")} autoComplete="shipping address-line2" maxLength={limits.addressLine2.max} placeholder="e.g. House no. 214, 3rd floor" />
+                  <FieldError idPrefix="delivery" name="addressLine2" message={deliveryForm.errors.addressLine2} />
                 </label>
                 <label className="field-label">City
-                  <input value={delivery.city} onChange={(event) => setDelivery({ ...delivery, city: event.target.value })} autoComplete="shipping address-level2" maxLength={60} required />
+                  <input {...deliveryField("city")} autoComplete="shipping address-level2" maxLength={limits.city.max} />
+                  <FieldError idPrefix="delivery" name="city" message={deliveryForm.errors.city} />
                 </label>
-                <label className="field-label">State / region
-                  <input value={delivery.region} onChange={(event) => setDelivery({ ...delivery, region: event.target.value })} autoComplete="shipping address-level1" maxLength={60} required />
+                <label className="field-label">Sub-city / region
+                  <input {...deliveryField("region")} autoComplete="shipping address-level1" maxLength={limits.region.max} placeholder="e.g. Bole" />
+                  <FieldError idPrefix="delivery" name="region" message={deliveryForm.errors.region} />
                 </label>
-                <label className="field-label">Postal code
-                  <input value={delivery.postalCode} onChange={(event) => setDelivery({ ...delivery, postalCode: event.target.value })} autoComplete="shipping postal-code" maxLength={20} required />
+                <label className="field-label">Postal code <span>OPTIONAL</span>
+                  <input {...deliveryField("postalCode")} autoComplete="shipping postal-code" maxLength={limits.postalCode.max} />
+                  <FieldError idPrefix="delivery" name="postalCode" message={deliveryForm.errors.postalCode} />
                 </label>
                 <label className="field-label">Country
-                  <input value={delivery.country} onChange={(event) => setDelivery({ ...delivery, country: event.target.value })} autoComplete="shipping country-name" maxLength={60} required />
+                  <input {...deliveryField("country")} autoComplete="shipping country-name" maxLength={limits.country.max} />
+                  <FieldError idPrefix="delivery" name="country" message={deliveryForm.errors.country} />
                 </label>
               </div>
 
@@ -628,21 +702,21 @@ export default function Home() {
               {checkoutGift ? (
                 <div className="attached-gift">
                   <span className="attached-gift-icon">✓</span>
-                  <div><b>{checkoutGift.mediaName}</b><small>QR unlocks {new Date(checkoutGift.unlockAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</small></div>
+                  <div><b>{checkoutGift.mediaType === "video" ? "Video" : "Voice"} message · {checkoutGift.mediaName}</b><small>Opens {new Date(checkoutGift.unlockAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · we print a QR card for the parcel</small></div>
                   <button type="button" onClick={() => setCheckoutGift(null)}>Remove</button>
                 </div>
               ) : (
                 <button type="button" className="attach-gift-button" onClick={openGiftComposer}>
                   <span className="attach-gift-plus">+</span>
-                  <span><b>Add a message for them</b><small>Attach a password-protected video or audio QR</small></span>
+                  <span><b>Add a message for them</b><small>Record or upload a video or voice note. They scan the QR on the parcel to open it.</small></span>
                   <span className="attach-gift-arrow">↗</span>
                 </button>
               )}
 
-              <div className="checkout-order-total"><span>{cartCount} item{cartCount === 1 ? "" : "s"} · subtotal</span><b>${cartTotal.toFixed(2)}</b></div>
-              {checkoutError && <p className="form-error" role="alert">{checkoutError}</p>}
-              <button type="submit" className="button button-dark place-order-button">Place order <span>↗</span></button>
-              <p className="privacy-note">Your order, recipient details, and attached gift are saved to Mesbo. No payment is collected; payment processing is not connected yet.</p>
+              <div className="checkout-order-total"><span>{cartCount} item{cartCount === 1 ? "" : "s"} · subtotal</span><b>{formatPrice(cartTotal)}</b></div>
+              {checkoutError && <p className="form-error form-error-banner" role="alert">{checkoutError}</p>}
+              <SubmitButton busy={placingOrder} busyLabel="Placing your order…" className="button button-dark place-order-button" arrow="↗">Place order</SubmitButton>
+              <p className="privacy-note">Your order, recipient details, and attached message are saved securely. No payment is taken online yet.</p>
             </form>
           </section>
         </div>
@@ -661,30 +735,56 @@ export default function Home() {
                   <h2 id="composer-title">Add a little<br /><em>you</em> to their gift.</h2>
                   <p>Add a video or voice note to this order, then choose when and how they can open it.</p>
                 </div>
-                <form className="gift-form" onSubmit={createGift}>
+                <form className="gift-form" onSubmit={createGift} noValidate>
                   <label className="field-label">Their name <span>OPTIONAL</span>
-                    <input value={recipient} onChange={(event) => setRecipient(event.target.value)} placeholder="Who is this little surprise for?" maxLength={70} />
+                    <input value={recipient} onChange={(event) => setRecipient(event.target.value)} placeholder={delivery.recipientName || "Who is this little surprise for?"} maxLength={limits.recipientName.max} />
                   </label>
                   <label className="field-label">Your note <span>OPTIONAL</span>
-                    <textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="A few words to go with your message..." rows={2} maxLength={240} />
+                    <textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="A few words to go with your message..." rows={2} maxLength={limits.giftNote.max} {...giftForm.field("note", "gift")} />
+                    <CharacterCount value={note} max={limits.giftNote.max} />
+                    <FieldError idPrefix="gift" name="note" message={giftForm.errors.note} />
                   </label>
-                  <label className="upload-field">
-                    <input type="file" accept="video/*,audio/*" onChange={handleMediaChange} />
-                    <span className="upload-icon">↑</span>
-                    <span><b>{mediaFile ? mediaFile.name : "Choose a video or voice note"}</b><small>MP4, MOV, MP3, M4A · up to 2 MB for this demo</small></span>
-                    <span className="upload-action">{mediaFile ? "Change" : "Browse"}</span>
-                  </label>
-                  <div className="form-pair">
-                    <label className="field-label">Unlock date & time
-                      <input type="datetime-local" value={unlockAt} min={localDateTimeValue(new Date())} onChange={(event) => setUnlockAt(event.target.value)} required />
+                  <div className={`media-picker${giftForm.errors.media ? " invalid" : ""}`}>
+                    <label className="upload-field">
+                      <input type="file" accept="video/*,audio/*" onChange={handleMediaChange} {...giftForm.field("media", "gift")} />
+                      <span className="upload-icon">↑</span>
+                      <span><b>{mediaFile ? mediaFile.name : "Upload a video or voice note"}</b><small>{mediaFile ? `${mediaFile.type.startsWith("video/") ? "Video" : "Audio"} · ${formatBytes(mediaFile.size)}` : "MP4, MOV, MP3, M4A · up to 2 MB (about 20–30 s of video)"}</small></span>
+                      <span className="upload-action">{mediaFile ? "Change" : "Browse"}</span>
                     </label>
-                    <label className="field-label">Password
-                      <input value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Make it memorable" minLength={4} maxLength={32} required />
+                    {!mediaFile && <VoiceRecorder onRecorded={acceptMediaFile} />}
+                    {mediaPreview && mediaFile && (
+                      <div className="media-preview">
+                        {mediaFile.type.startsWith("video/")
+                          ? <video src={mediaPreview} controls playsInline preload="metadata" />
+                          : <audio src={mediaPreview} controls preload="metadata" />}
+                        <button type="button" className="text-button" onClick={() => acceptMediaFile(null)}>Remove</button>
+                      </div>
+                    )}
+                    <FieldError idPrefix="gift" name="media" message={giftForm.errors.media || (formError && !mediaFile ? formError : "")} />
+                  </div>
+                  <div className="form-pair">
+                    <label className="field-label">Opens on
+                      <input type="datetime-local" value={unlockAt} min={localDateTimeValue(new Date())} onChange={(event) => setUnlockAt(event.target.value)} {...giftForm.field("unlockAt", "gift")} />
+                      <span className="preset-row">
+                        <button type="button" onClick={() => setUnlockAt(unlockPreset("soon"))}>On arrival</button>
+                        <button type="button" onClick={() => setUnlockAt(unlockPreset("tomorrow"))}>Tomorrow 9:00</button>
+                        <button type="button" onClick={() => setUnlockAt(unlockPreset("weekend"))}>Saturday</button>
+                      </span>
+                      <FieldError idPrefix="gift" name="unlockAt" message={giftForm.errors.unlockAt} />
+                    </label>
+                    <label className="field-label">Password for them
+                      <span className="password-input">
+                        <input type={showGiftPassword ? "text" : "password"} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="e.g. a nickname or date" maxLength={limits.giftPassword.max} autoComplete="off" {...giftForm.field("password", "gift")} />
+                        <button type="button" onClick={() => setShowGiftPassword((value) => !value)} aria-label={showGiftPassword ? "Hide password" : "Show password"}>{showGiftPassword ? "Hide" : "Show"}</button>
+                      </span>
+                      {giftForm.errors.password
+                        ? <FieldError idPrefix="gift" name="password" message={giftForm.errors.password} />
+                        : <FieldHint>Tell them yourself. It&apos;s case-sensitive.</FieldHint>}
                     </label>
                   </div>
-                  {formError && <p className="form-error" role="alert">{formError}</p>}
-                  <button className="button button-dark form-submit" type="submit">Prepare message <span>↗</span></button>
-                  <p className="privacy-note">Your message is saved securely when you place the gift order, not before.</p>
+                  {formError && mediaFile && <p className="form-error" role="alert">{formError}</p>}
+                  <button className="button button-dark form-submit" type="submit">Review message <span>↗</span></button>
+                  <p className="privacy-note">Only someone signed in with the recipient&apos;s phone number, who knows the password, can open it.</p>
                 </form>
               </>
             ) : (
@@ -696,8 +796,10 @@ export default function Home() {
                   <b>{gift.mediaName}</b>
                   <span>For {gift.recipient || delivery.recipientName || "your recipient"}</span>
                   <span>Opens {new Date(gift.unlockAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</span>
+                  <span>Password: <b>{"•".repeat(gift.password.length)}</b> — remember to share it with them</span>
                 </div>
                 <div className="created-actions">
+                  <button type="button" className="button button-outline" onClick={() => setGift(null)}>Edit</button>
                   {checkoutOpen && <button type="button" className="button button-dark" onClick={attachGiftToOrder}>Attach to this order <span>✓</span></button>}
                 </div>
                 <p className="privacy-note">The gift QR is created after you place the order and can be printed from the order in Admin.</p>

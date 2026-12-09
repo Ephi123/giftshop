@@ -4,13 +4,30 @@ import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { signIn, signOut, useSession } from "next-auth/react";
 import { QRCodeSVG } from "qrcode.react";
 import ProfileMenu from "../components/ProfileMenu";
-import { customerStorageKey } from "../lib/shop";
+import { FieldError, FieldHint, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
+import { customerStorageKey, formatPrice } from "../lib/shop";
+import {
+  limits,
+  validateEmailSignup,
+  validateOtp,
+  validatePasswordChange,
+  validatePersonName,
+  validatePhoneSignup,
+  validateSignIn,
+} from "../lib/validation";
 import type { CustomerAccount, ShopOrder } from "../lib/shop";
 
 const orderStatuses = ["Placed", "Processing", "Shipped", "Delivered"] as const;
 const maxProfileSourceBytes = 10 * 1024 * 1024;
 const maxProfileImageCharacters = 600_000;
-type AccountNotification = { id: string; orderId: string; message: string; createdAt: string; readAt: string | null };
+type AccountNotification = { id: string; orderId: string; eventType?: string; message: string; createdAt: string; readAt: string | null };
+
+const notificationIcons: Record<string, string> = {
+  order_placed: "✳",
+  order_status_updated: "→",
+  delivery_completed: "✓",
+  gift_opened: "♥",
+};
 
 async function compressProfileImage(file: File): Promise<string> {
   if (!file.type.startsWith("image/")) throw new Error("Choose an image file for your profile picture.");
@@ -72,6 +89,27 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
   const [profileImage, setProfileImage] = useState<string | null>(null);
   const [profileBusy, setProfileBusy] = useState(false);
   const [profileImageBusy, setProfileImageBusy] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [resendIn, setResendIn] = useState(0);
+  const signInForm = useFormValidation({ login: email, password: emailPassword }, validateSignIn);
+  const emailSignupForm = useFormValidation(
+    { name, email, password: emailPassword, confirmPassword },
+    validateEmailSignup,
+  );
+  const phoneForm = useFormValidation({ name, phone }, validatePhoneSignup);
+  const otpForm = useFormValidation({ code }, (values) => ({ code: validateOtp(values.code) }));
+  const profileForm = useFormValidation({ name: profileName }, (values) => ({ name: validatePersonName(values.name, "full name") }));
+  const passwordForm = useFormValidation(
+    // The server knows whether a current password exists; phone/Google sign-ups may not have one.
+    { currentPassword, newPassword, confirmNewPassword, requireCurrent: false },
+    validatePasswordChange,
+  );
+
+  useEffect(() => {
+    if (resendIn <= 0) return;
+    const timer = window.setTimeout(() => setResendIn((value) => value - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendIn]);
   const customer = useMemo<CustomerAccount | null>(
     () => session?.user?.id && session.user.phoneVerified
       ? {
@@ -90,10 +128,15 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
   }, []);
 
   useEffect(() => {
-    if (view !== "home" || !customer) return;
+    if (view !== "home" || !session?.user?.id) return;
+    if (session.user.mustChangePassword) {
+      window.location.replace("/account/security");
+      return;
+    }
+    if (!customer) return;
     const returnTo = new URL(window.location.href).searchParams.get("return");
     window.location.replace(getAccountDestination(returnTo));
-  }, [customer, view]);
+  }, [customer, session?.user?.id, session?.user?.mustChangePassword, view]);
 
   useEffect(() => {
     setSelectedOrder(new URL(window.location.href).searchParams.get("order") || "");
@@ -166,10 +209,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
   );
 
   async function sendPhoneCode(purpose: "signup" | "profile") {
-    if (!name.trim() || !phone.trim()) {
-      setError("Enter your full name and phone number first.");
-      return;
-    }
+    setAuthBusy(true);
     try {
       const response = await fetch("/api/phone/challenge", {
         method: "POST",
@@ -189,10 +229,13 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
       setDemoCode(responseData.demoCode || "");
       setChallengePurpose(purpose);
       setCodeSent(true);
+      setResendIn(60);
       setError("");
       setNotice("");
     } catch (sendError) {
       setError(sendError instanceof Error ? sendError.message : "We couldn't send a verification code.");
+    } finally {
+      setAuthBusy(false);
     }
   }
 
@@ -203,13 +246,15 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
   async function signInWithEmail(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
+    if (!signInForm.check(event)) return;
+    setAuthBusy(true);
     const result = await signIn("email-password", {
-      email,
+      email: email.trim(),
       password: emailPassword,
       redirect: false,
-    });
+    }).finally(() => setAuthBusy(false));
     if (result?.error) {
-      setError("Email or password is incorrect, or sign-in is temporarily locked.");
+      setError("Email/phone or password is incorrect, or sign-in is temporarily locked after several tries.");
       return;
     }
     const refreshed = await update();
@@ -218,6 +263,10 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
       return;
     }
     setEmailPassword("");
+    if (refreshed.user.mustChangePassword) {
+      window.location.assign("/account/security");
+      return;
+    }
     if (refreshed.user.roles.includes("admin")) {
       window.location.assign("/admin");
       return;
@@ -234,10 +283,8 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
   async function registerWithEmail(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
-    if (emailPassword !== confirmPassword) {
-      setError("The passwords do not match.");
-      return;
-    }
+    if (!emailSignupForm.check(event)) return;
+    setAuthBusy(true);
     try {
       const response = await fetch("/api/account/email", {
         method: "POST",
@@ -265,16 +312,15 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
       setConfirmPassword("");
     } catch (signupError) {
       setError(signupError instanceof Error ? signupError.message : "Your account could not be created.");
+    } finally {
+      setAuthBusy(false);
     }
   }
 
   async function updatePassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
-    if (newPassword !== confirmNewPassword) {
-      setError("The new passwords do not match.");
-      return;
-    }
+    if (!passwordForm.check(event)) return;
     setPasswordBusy(true);
     try {
       const completingInitialPasswordChange = session?.user?.mustChangePassword === true;
@@ -293,6 +339,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
       setCurrentPassword("");
       setNewPassword("");
       setConfirmNewPassword("");
+      passwordForm.reset();
       if (completingInitialPasswordChange && refreshed?.user?.roles.includes("admin")) {
         window.location.assign("/admin");
         return;
@@ -308,6 +355,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
   async function updateProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
+    if (!profileForm.check(event)) return;
     setProfileBusy(true);
     try {
       const response = await fetch("/api/account/profile", {
@@ -349,12 +397,24 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
 
   function requestPhoneCode(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setError("");
+    if (!phoneForm.check(event)) return;
     void sendPhoneCode(session?.user?.id ? "profile" : "signup");
   }
 
   async function verifyPhoneCode(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
+    if (!otpForm.check(event)) return;
+    setAuthBusy(true);
+    try {
+      await completePhoneVerification();
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function completePhoneVerification() {
     if (challengePurpose === "profile") {
       try {
         const response = await fetch("/api/account/phone/verify", {
@@ -499,7 +559,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
             <section className="profile-settings">
             <p className="eyebrow">Your profile</p>
             <h2>Account details</h2>
-            <form className="phone-signin-form" onSubmit={(event) => void updateProfile(event)}>
+            <form className="phone-signin-form" onSubmit={(event) => void updateProfile(event)} noValidate>
               <div className="profile-picture-editor">
                 {profileImage
                   ? <img src={profileImage} alt="Your profile" />
@@ -513,7 +573,8 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                 </div>
               </div>
               <label className="field-label">Full name
-                <input value={profileName} onChange={(event) => setProfileName(event.target.value)} maxLength={70} autoComplete="name" required />
+                <input value={profileName} onChange={(event) => setProfileName(event.target.value)} maxLength={limits.personName.max} autoComplete="name" {...profileForm.field("name", "profile")} />
+                <FieldError idPrefix="profile" name="name" message={profileForm.errors.name} />
               </label>
               <label className="field-label">Email
                 <input value={session.user.email || "Not connected"} readOnly />
@@ -521,7 +582,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
               <label className="field-label">Phone number
                 <input value={session.user.phone || "Not verified"} readOnly />
               </label>
-              <button type="submit" className="button button-dark" disabled={profileBusy || profileImageBusy}>{profileImageBusy ? "Preparing picture…" : profileBusy ? "Saving…" : "Save profile"} <span>→</span></button>
+              <SubmitButton busy={profileBusy || profileImageBusy} busyLabel={profileImageBusy ? "Preparing picture…" : "Saving…"}>Save profile</SubmitButton>
             </form>
             </section>
           )}
@@ -531,19 +592,27 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
             <h2>{session.user.mustChangePassword ? "Change your temporary password" : "Set or change password"}</h2>
             {session.user.mustChangePassword && <p className="form-error">Set a new password before accessing your account features.</p>}
             {!session.user.email && !session.user.phoneVerified && <p className="demo-warning">Verify a phone number before setting a password.</p>}
-            <form className="phone-signin-form" onSubmit={(event) => void updatePassword(event)}>
+            <form className="phone-signin-form" onSubmit={(event) => void updatePassword(event)} noValidate>
               {!session.user.mustChangePassword && (
                 <label className="field-label">Current password
-                  <input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" />
+                  <input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" {...passwordForm.field("currentPassword", "security")} />
+                  {passwordForm.errors.currentPassword
+                    ? <FieldError idPrefix="security" name="currentPassword" message={passwordForm.errors.currentPassword} />
+                    : <FieldHint>Signed up with phone or Google and never set one? Leave this empty.</FieldHint>}
                 </label>
               )}
               <label className="field-label">New password
-                <input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" minLength={12} required />
+                <input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} {...passwordForm.field("newPassword", "security")} />
+                <PasswordStrengthMeter value={newPassword} />
+                {passwordForm.errors.newPassword
+                  ? <FieldError idPrefix="security" name="newPassword" message={passwordForm.errors.newPassword} />
+                  : <FieldHint>At least {limits.accountPassword.min} characters. A short sentence is easy to remember.</FieldHint>}
               </label>
               <label className="field-label">Confirm new password
-                <input type="password" value={confirmNewPassword} onChange={(event) => setConfirmNewPassword(event.target.value)} autoComplete="new-password" minLength={12} required />
+                <input type="password" value={confirmNewPassword} onChange={(event) => setConfirmNewPassword(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} {...passwordForm.field("confirmNewPassword", "security")} />
+                <FieldError idPrefix="security" name="confirmNewPassword" message={passwordForm.errors.confirmNewPassword} />
               </label>
-              <button type="submit" className="button button-dark" disabled={passwordBusy || (!session.user.email && !session.user.phoneVerified)}>{passwordBusy ? "Saving…" : "Update password"}</button>
+              <SubmitButton busy={passwordBusy} busyLabel="Saving…" disabled={!session.user.email && !session.user.phoneVerified}>Update password</SubmitButton>
             </form>
             </section>
           )}
@@ -574,62 +643,72 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
               : authMode === "email-login" ? "Sign in to Mesbo." : "Let's make it personal."}
           </h2>
           {!codeSent && !session?.user?.id && authMode !== "phone" ? (
-            <form className="phone-signin-form" onSubmit={authMode === "email-signup" ? registerWithEmail : signInWithEmail}>
-              {authMode === "email-signup" && (
+            authMode === "email-signup" ? (
+              <form className="phone-signin-form" onSubmit={registerWithEmail} noValidate>
                 <label className="field-label">Your full name
-                  <input value={name} onChange={(event) => setName(event.target.value)} maxLength={70} autoComplete="name" required />
+                  <input value={name} onChange={(event) => setName(event.target.value)} maxLength={limits.personName.max} autoComplete="name" {...emailSignupForm.field("name", "signup")} />
+                  <FieldError idPrefix="signup" name="name" message={emailSignupForm.errors.name} />
                 </label>
-              )}
-              <label className="field-label">{authMode === "email-signup" ? "Email" : "Email or phone number"}
-                <input type={authMode === "email-signup" ? "email" : "text"} value={email} onChange={(event) => setEmail(event.target.value)} autoComplete={authMode === "email-signup" ? "email" : "username"} placeholder={authMode === "email-login" ? "Email or +251 912 345 678" : undefined} required />
-              </label>
-              <label className="field-label">Password
-                <input type="password" value={emailPassword} onChange={(event) => setEmailPassword(event.target.value)} autoComplete={authMode === "email-signup" ? "new-password" : "current-password"} minLength={authMode === "email-signup" ? 12 : undefined} required />
-              </label>
-              {authMode === "email-signup" && (
-                <>
-                  <label className="field-label">Confirm password
-                    <input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" minLength={12} required />
-                  </label>
-                  <p className="demo-warning">Use at least 12 characters. Verify your phone number before checkout.</p>
-                </>
-              )}
-              <button type="submit" className="button button-dark">
-                {authMode === "email-signup" ? "Create email account" : "Sign in"} <span>→</span>
-              </button>
-              {authMode === "email-login" ? (
-                <button type="button" className="text-button edit-phone" onClick={() => { setError(""); setAuthMode("phone"); }}>
-                  New to Mesbo? Sign up
-                </button>
-              ) : (
-                <>
-                  <button type="button" className="text-button edit-phone" onClick={() => { setError(""); setAuthMode("email-login"); }}>
-                    Already have an account? Sign in
-                  </button>
-                  <button type="button" className="text-button edit-phone" onClick={() => { setError(""); setAuthMode("phone"); }}>
-                    Sign up with phone instead
-                  </button>
-                </>
-              )}
-              {authMode === "email-login" && googleOAuthEnabled && (
-                <>
-                  <div className="signin-divider"><span>or continue with</span></div>
-                  <button type="button" className="google-demo-button" onClick={() => void signInWithGoogle()}>
-                    <span className="google-mark">G</span> Continue with Google
-                  </button>
-                </>
-              )}
-            </form>
+                <label className="field-label">Email
+                  <input type="email" inputMode="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" placeholder="name@example.com" {...emailSignupForm.field("email", "signup")} />
+                  <FieldError idPrefix="signup" name="email" message={emailSignupForm.errors.email} />
+                </label>
+                <label className="field-label">Password
+                  <input type="password" value={emailPassword} onChange={(event) => setEmailPassword(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} {...emailSignupForm.field("password", "signup")} />
+                  <PasswordStrengthMeter value={emailPassword} />
+                  {emailSignupForm.errors.password
+                    ? <FieldError idPrefix="signup" name="password" message={emailSignupForm.errors.password} />
+                    : <FieldHint>At least {limits.accountPassword.min} characters.</FieldHint>}
+                </label>
+                <label className="field-label">Confirm password
+                  <input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} {...emailSignupForm.field("confirmPassword", "signup")} />
+                  <FieldError idPrefix="signup" name="confirmPassword" message={emailSignupForm.errors.confirmPassword} />
+                </label>
+                <SubmitButton busy={authBusy} busyLabel="Creating your account…">Create account</SubmitButton>
+                <p className="form-footnote">You&apos;ll verify a phone number before your first order.</p>
+                <div className="auth-switch">
+                  <button type="button" className="text-button" onClick={() => { setError(""); emailSignupForm.reset(); setAuthMode("email-login"); }}>Already have an account? <b>Sign in</b></button>
+                  <button type="button" className="text-button" onClick={() => { setError(""); emailSignupForm.reset(); setAuthMode("phone"); }}>Sign up with phone instead</button>
+                </div>
+              </form>
+            ) : (
+              <form className="phone-signin-form" onSubmit={signInWithEmail} noValidate>
+                <label className="field-label">Email or phone number
+                  <input value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="username" placeholder="name@example.com or 0912 345 678" {...signInForm.field("login", "signin")} />
+                  <FieldError idPrefix="signin" name="login" message={signInForm.errors.login} />
+                </label>
+                <label className="field-label">Password
+                  <input type="password" value={emailPassword} onChange={(event) => setEmailPassword(event.target.value)} autoComplete="current-password" {...signInForm.field("password", "signin")} />
+                  <FieldError idPrefix="signin" name="password" message={signInForm.errors.password} />
+                </label>
+                <SubmitButton busy={authBusy} busyLabel="Signing in…">Sign in</SubmitButton>
+                <div className="auth-switch">
+                  <button type="button" className="text-button" onClick={() => { setError(""); signInForm.reset(); setAuthMode("phone"); }}>New to Mesbo? <b>Create an account</b></button>
+                </div>
+                {googleOAuthEnabled && (
+                  <>
+                    <div className="signin-divider"><span>or continue with</span></div>
+                    <button type="button" className="google-demo-button" onClick={() => void signInWithGoogle()}>
+                      <span className="google-mark">G</span> Continue with Google
+                    </button>
+                  </>
+                )}
+              </form>
+            )
           ) : !codeSent ? (
             <>
-              <form className="phone-signin-form" onSubmit={requestPhoneCode}>
+              <form className="phone-signin-form" onSubmit={requestPhoneCode} noValidate>
                 <label className="field-label">Your full name
-                  <input value={name} onChange={(event) => setName(event.target.value)} placeholder="How should we say hello?" maxLength={70} autoComplete="name" required />
+                  <input value={name} onChange={(event) => setName(event.target.value)} placeholder="How should we say hello?" maxLength={limits.personName.max} autoComplete="name" {...phoneForm.field("name", "phone")} />
+                  <FieldError idPrefix="phone" name="name" message={phoneForm.errors.name} />
                 </label>
                 <label className="field-label">Phone number
-                  <input type="tel" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+251 912 345 678" autoComplete="tel" required />
+                  <input type="tel" inputMode="tel" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="0912 345 678" autoComplete="tel" {...phoneForm.field("phone", "phone")} />
+                  {phoneForm.errors.phone
+                    ? <FieldError idPrefix="phone" name="phone" message={phoneForm.errors.phone} />
+                    : <FieldHint>We&apos;ll text you a 6-digit code. Ethiopian numbers can start with 09 or 07.</FieldHint>}
                 </label>
-                <button type="submit" className="button button-dark">Send phone code <span>→</span></button>
+                <SubmitButton busy={authBusy} busyLabel="Sending code…">Send phone code</SubmitButton>
               </form>
               {!session?.user?.id && googleOAuthEnabled && (
                 <>
@@ -640,28 +719,30 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                 </>
               )}
               {!session?.user?.id && (
-                <>
-                  <button type="button" className="text-button edit-phone" onClick={() => { setError(""); setAuthMode("email-login"); }}>
-                    Already have an account? Sign in
-                  </button>
-                  <button type="button" className="text-button edit-phone" onClick={() => { setError(""); setAuthMode("email-signup"); }}>
-                    Sign up with email and password
-                  </button>
-                </>
+                <div className="auth-switch">
+                  <button type="button" className="text-button" onClick={() => { setError(""); phoneForm.reset(); setAuthMode("email-login"); }}>Already have an account? <b>Sign in</b></button>
+                  <button type="button" className="text-button" onClick={() => { setError(""); phoneForm.reset(); setAuthMode("email-signup"); }}>Sign up with email instead</button>
+                </div>
               )}
             </>
           ) : (
-            <form className="phone-signin-form otp-verification-form" onSubmit={verifyPhoneCode}>
+            <form className="phone-signin-form otp-verification-form" onSubmit={verifyPhoneCode} noValidate>
               <p className="demo-code-note" aria-live="polite">
                 {demoCode
-                  ? <>Use the verification code <b>{demoCode}</b> sent to <b>{phone}</b>. This local test mode does not send SMS.</>
-                  : <>We sent a 6-digit verification code to <b>{phone}</b>. It expires in 10 minutes.</>}
+                  ? <>Test mode: your code is <b>{demoCode}</b>. No SMS was sent to <b>{phone}</b>.</>
+                  : <>We sent a 6-digit code to <b>{phone}</b>. It expires in 10 minutes.</>}
               </p>
               <label className="field-label">Verification code
-                <input inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value)} placeholder="Enter 6-digit code" minLength={6} maxLength={6} pattern="[0-9]{6}" autoFocus required />
+                <input className="otp-input" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="••••••" maxLength={6} autoFocus {...otpForm.field("code", "otp")} />
+                <FieldError idPrefix="otp" name="code" message={otpForm.errors.code} />
               </label>
-              <button type="submit" className="button button-dark">Verify phone <span>→</span></button>
-              <button type="button" className="text-button edit-phone" onClick={() => { setCodeSent(false); setCode(""); setDemoCode(""); setError(""); setChallengePurpose(null); }}>Change phone number</button>
+              <SubmitButton busy={authBusy} busyLabel="Verifying…">Verify phone</SubmitButton>
+              <div className="auth-switch">
+                <button type="button" className="text-button" disabled={resendIn > 0 || authBusy} onClick={() => void sendPhoneCode(challengePurpose || "signup")}>
+                  {resendIn > 0 ? `Resend code in ${resendIn}s` : "Resend code"}
+                </button>
+                <button type="button" className="text-button" onClick={() => { setCodeSent(false); setCode(""); setDemoCode(""); setError(""); otpForm.reset(); setChallengePurpose(null); }}>Change phone number</button>
+              </div>
             </form>
           )}
           <p className="demo-warning">
@@ -690,7 +771,8 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
             <section className="account-notifications" aria-label="Delivery notifications">
               <p className="eyebrow">Delivery updates</p>
               {notifications.map((notification) => (
-                <article className={`account-notification${notification.readAt ? " read" : ""}`} key={notification.id}>
+                <article className={`account-notification${notification.readAt ? " read" : ""} event-${notification.eventType || "update"}`} key={notification.id}>
+                  <span className="notification-icon" aria-hidden="true">{notificationIcons[notification.eventType || ""] || "•"}</span>
                   <p>{notification.message}</p>
                   <span>{new Date(notification.createdAt).toLocaleString()}</span>
                   {!notification.readAt && <button type="button" onClick={() => void markNotificationRead(notification)}>Mark read</button>}
@@ -713,7 +795,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                       <div className="customer-order-item" key={`${order.id}-${item.id}-${index}`}>
                         <img src={item.image} alt="" />
                         <span>{item.name} <small>× {item.quantity}</small>{item.options && Object.entries(item.options).map(([name, value]) => <small className="order-option" key={name}>{name}: {value}</small>)}</span>
-                        <b>${(item.price * item.quantity).toFixed(2)}</b>
+                        <b>{formatPrice(item.price * item.quantity)}</b>
                       </div>
                     ))}
                   </div>
@@ -740,9 +822,14 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                             preload="metadata"
                           />
                         )}
+                        <div className="gift-journey" aria-label="Gift message progress">
+                          <span className="done">✓ Message saved</span>
+                          <span className={order.status === "Delivered" ? "done" : ""}>{order.status === "Delivered" ? "✓" : "○"} Gift delivered</span>
+                          <span className={order.giftOpenedAt ? "done" : ""}>{order.giftOpenedAt ? "✓" : "○"} {order.giftOpenedAt ? `Opened ${new Date(order.giftOpenedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "Not opened yet"}</span>
+                        </div>
                         <small className="customer-gift-unlock">
                           Recipient access opens {new Date(order.gift.unlockAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}.
-                          Your preview is private to your account.
+                          Your preview is private to your account. Remember to share the password with them.
                         </small>
                       </div>
                       <aside className="customer-gift-qr">
@@ -758,7 +845,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                       const currentIndex = orderStatuses.indexOf(order.status);
                       return (
                         <div className={`delivery-step${index <= currentIndex ? " complete" : ""}`} key={status}>
-                          <span className="delivery-dot">{index < currentIndex ? "✓" : index + 1}</span>
+                          <span className="delivery-dot">{index < currentIndex || (index === currentIndex && order.status === "Delivered") ? "✓" : index + 1}</span>
                           <span>{status}</span>
                         </div>
                       );
@@ -768,16 +855,17 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                     <div className="customer-delivery-address">
                       <span>DELIVERING TO</span>
                       <b>{order.delivery.recipientName} · {order.delivery.phone}</b>
-                      <p>{order.delivery.addressLine1}{order.delivery.addressLine2 ? `, ${order.delivery.addressLine2}` : ""}, {order.delivery.city}, {order.delivery.region} {order.delivery.postalCode}, {order.delivery.country}</p>
+                      <p>{order.delivery.addressLine1}{order.delivery.addressLine2 ? `, ${order.delivery.addressLine2}` : ""}, {order.delivery.city}, {order.delivery.region}{order.delivery.postalCode ? ` ${order.delivery.postalCode}` : ""}, {order.delivery.country}</p>
                     </div>
                   )}
+                  {order.status === "Delivered" && <p className="delivered-banner">✓ Delivered and confirmed by {order.delivery?.recipientName || "the recipient"} with their phone code.</p>}
                   {order.trackingNumber && <p className="tracking-info">Carrier tracking: <b>{order.trackingNumber}</b></p>}
-                  <div className="customer-order-total"><span>Order total</span><b>${order.items.reduce((sum, item) => sum + item.price * item.quantity, 0).toFixed(2)}</b></div>
+                  <div className="customer-order-total"><span>Order total</span><b>{formatPrice(order.items.reduce((sum, item) => sum + item.price * item.quantity, 0))}</b></div>
                 </article>
               ))}
             </div>
           )}
-          <p className="demo-warning">Your verified account, orders, and delivery progress are stored in PostgreSQL.</p>
+
         </section>
       ) : view === "orders" ? (
         <section className="orders-empty">

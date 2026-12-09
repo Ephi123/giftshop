@@ -11,6 +11,7 @@ import {
   readCart,
   sortProductsByNewest,
 } from "../../lib/shop";
+import { formatPrice } from "../../lib/shop";
 import type { Product } from "../../lib/shop";
 
 export default function ProductDetailPage() {
@@ -169,7 +170,7 @@ export default function ProductDetailPage() {
           <div className="detail-origin"><span>GOOD THINGS, THOUGHTFULLY GATHERED</span><i /></div>
           <p className="detail-category">{product.category}</p>
           <h1>{product.name}</h1>
-          <div className="detail-price-row"><span className="detail-price">${product.price.toFixed(2)}</span><span className={`detail-stock-status${stockQuantity === 0 ? " sold-out" : ""}`}>{stockQuantity === 0 ? "Sold out" : `${stockQuantity} in stock`}</span><span className="detail-tax-note">Taxes calculated at checkout</span></div>
+          <div className="detail-price-row"><span className="detail-price">{formatPrice(product.price)}</span><span className={`detail-stock-status${stockQuantity === 0 ? " sold-out" : ""}`}>{stockQuantity === 0 ? "Sold out" : `${stockQuantity} in stock`}</span><span className="detail-tax-note">Taxes calculated at checkout</span></div>
           <p className="detail-description">{product.description} Chosen with care, wrapped with intention, and ready to make somebody&apos;s day.</p>
 
           {product.colors && product.colors.length > 0 && (
@@ -249,7 +250,7 @@ export default function ProductDetailPage() {
               <div style={{ backgroundColor: related.color }}><img src={related.image} alt={related.name} loading="lazy" /></div>
               <span>{related.category}</span>
               <h3>{related.name}</h3>
-              <b>${related.price.toFixed(2)}</b>
+              <b>{formatPrice(related.price)}</b>
             </a>
           ))}
         </div>

@@ -4,6 +4,7 @@ import { requireRoles } from "../../lib/server/access";
 import { getDb } from "../../lib/server/db";
 import { mapProductRecord, productSelectQuery } from "../../lib/server/products";
 import { isProduct } from "../../lib/shop";
+import { firstError, hasErrors, validateProduct } from "../../lib/validation";
 import type { Product } from "../../lib/shop";
 
 export async function GET(request: Request) {
@@ -42,6 +43,25 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Product details or stock quantity are invalid." }, { status: 400 });
   }
   const product = input as Product;
+  const productErrors = validateProduct({
+    name: product.name,
+    category: product.category,
+    price: product.price,
+    stockQuantity: product.stockQuantity ?? "",
+    description: product.description,
+    image: product.image,
+    galleryUrls: (product.gallery || []).filter((image) => !image.startsWith("data:image/")),
+    colors: product.colors || [],
+    sizes: product.sizes || [],
+    tag: product.tag || "",
+  });
+  if (!/^#[0-9a-f]{6}$/i.test(product.color)) productErrors.tag ||= "Choose a valid image background colour.";
+  if ((product.gallery || []).some((image) => !image.startsWith("data:image/") && !/^https?:\/\//i.test(image))) {
+    productErrors.gallery ||= "Each gallery image must be a full https:// link or an uploaded photo.";
+  }
+  if (hasErrors(productErrors)) {
+    return NextResponse.json({ error: firstError(productErrors) }, { status: 400 });
+  }
   if (
     !Number.isInteger(product.stockQuantity) ||
     (product.stockQuantity as number) < 0 ||

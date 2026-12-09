@@ -4,7 +4,19 @@ import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { useSession } from "next-auth/react";
 import ProfileMenu from "../components/ProfileMenu";
+import { CharacterCount, FieldError, FieldHint, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
 import {
+  firstError,
+  hasErrors,
+  limits,
+  validateAdminUser,
+  validateDeliveryAccount,
+  validateOrderUpdate,
+  validateProduct,
+} from "../lib/validation";
+import type { FieldErrors, OrderUpdateFields } from "../lib/validation";
+import {
+  formatPrice,
   getProductStock,
   sortProductsByNewest,
 } from "../lib/shop";
@@ -48,7 +60,7 @@ type AdminUser = {
 };
 type AdminUserDraft = { name: string; roles: AdminUserRole[] };
 type UserAction = "reset-password" | "suspend" | "restore" | "delete";
-type AdminNotification = { id: string; orderId: string; message: string; createdAt: string; readAt: string | null };
+type AdminNotification = { id: string; orderId: string; eventType?: string; message: string; createdAt: string; readAt: string | null };
 const emptyDraft: ProductDraft = {
   name: "",
   category: "",
@@ -166,6 +178,28 @@ export default function AdminPage() {
   const [notifications, setNotifications] = useState<AdminNotification[]>([]);
   const [deliveryAccount, setDeliveryAccount] = useState<DeliveryAccountDraft>(emptyDeliveryAccount);
   const [creatingDeliveryAccount, setCreatingDeliveryAccount] = useState(false);
+  const [savingProduct, setSavingProduct] = useState(false);
+  const [savingOrderId, setSavingOrderId] = useState("");
+  const [orderErrors, setOrderErrors] = useState<Record<string, FieldErrors<OrderUpdateFields>>>({});
+  const [userErrors, setUserErrors] = useState<Record<string, string>>({});
+  const [orderFilter, setOrderFilter] = useState<"open" | "all" | "delivered">("open");
+  const productSizes = Array.from(new Set(draft.sizes.split(",").map((size) => size.trim()).filter(Boolean)));
+  const productForm = useFormValidation(
+    {
+      name: draft.name,
+      category: draft.category,
+      price: draft.price,
+      stockQuantity: draft.stockQuantity,
+      description: draft.description,
+      image: draft.image,
+      galleryUrls: draft.gallery.split(/\r?\n/).map((image) => image.trim()).filter(Boolean),
+      colors: draft.colors.map((option) => ({ name: option.name, hex: option.hex, images: (option.images || []).map((image) => image.startsWith("data:") ? "data:image/jpeg;base64,x" : image) })),
+      sizes: productSizes,
+      tag: draft.tag,
+    },
+    validateProduct,
+  );
+  const deliveryAccountForm = useFormValidation(deliveryAccount, validateDeliveryAccount);
   const sortedProducts = useMemo(() => sortProductsByNewest(products), [products]);
   const productPageCount = Math.max(1, Math.ceil(sortedProducts.length / productsPerPage));
   const visibleProducts = sortedProducts.slice(
@@ -292,6 +326,7 @@ export default function AdminPage() {
   function startNewProduct() {
     setEditingId("");
     setDraft(emptyDraft);
+    productForm.reset();
     setError("");
     setProductPage(1);
     setActiveTab("products");
@@ -301,6 +336,7 @@ export default function AdminPage() {
   function editProduct(product: Product) {
     setEditingId(product.id);
     setDraft(draftFromProduct(product));
+    productForm.reset();
     setError("");
     document.querySelector("#product-editor")?.scrollIntoView({ behavior: "smooth" });
   }
@@ -374,24 +410,13 @@ export default function AdminPage() {
 
   async function saveProduct(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setError("");
+    if (!productForm.check(event)) {
+      setError("Please fix the highlighted product details.");
+      return;
+    }
     const price = Number(draft.price);
     const stockQuantity = Number(draft.stockQuantity);
-    if (!draft.name.trim() || !draft.category.trim() || !draft.description.trim()) {
-      setError("Enter a product name, category, and description.");
-      return;
-    }
-    if (!Number.isFinite(price) || price <= 0) {
-      setError("Enter a product price greater than zero.");
-      return;
-    }
-    if (
-      draft.stockQuantity.trim() === "" ||
-      !Number.isInteger(stockQuantity) ||
-      stockQuantity < 0
-    ) {
-      setError("Enter a whole-number stock quantity of zero or more.");
-      return;
-    }
     const colorsWithImages: ProductColor[] = [];
     const colorNames = new Set<string>();
     for (const option of draft.colors) {
@@ -443,6 +468,7 @@ export default function AdminPage() {
       ...(colorsWithImages.length ? { colors: colorsWithImages } : {}),
       ...(sizes.length ? { sizes } : {}),
     };
+    setSavingProduct(true);
     try {
       const response = await fetch("/api/products", {
         method: "POST",
@@ -466,11 +492,14 @@ export default function AdminPage() {
       if (!editingId) setProductPage(1);
       setEditingId("");
       setDraft(emptyDraft);
+      productForm.reset();
       setError("");
       setNotice(editingId ? "Product updated." : "Product added to the catalog.");
       window.setTimeout(() => setNotice(""), 2600);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "The product couldn't be saved.");
+    } finally {
+      setSavingProduct(false);
     }
   }
 
@@ -510,6 +539,10 @@ export default function AdminPage() {
 
   async function saveOrder(order: ShopOrder) {
     const changes = getOrderDraft(order);
+    const errors = validateOrderUpdate({ status: changes.status, driverId: changes.driverId, trackingNumber: changes.trackingNumber });
+    setOrderErrors((current) => ({ ...current, [order.id]: errors }));
+    if (hasErrors(errors)) return;
+    setSavingOrderId(order.id);
     try {
       const response = await fetch(`/api/orders/${encodeURIComponent(order.id)}`, {
         method: "PATCH",
@@ -535,10 +568,17 @@ export default function AdminPage() {
       const nextOrders: unknown = await refreshed.json();
       if (!Array.isArray(nextOrders)) throw new Error("The updated orders response was invalid.");
       setOrders(nextOrders as ShopOrder[]);
-      setNotice(`${order.orderNumber} delivery details updated.`);
+      setOrderDrafts((current) => {
+        const next = { ...current };
+        delete next[order.id];
+        return next;
+      });
+      setNotice(`${order.orderNumber} delivery details updated. The customer was notified.`);
       window.setTimeout(() => setNotice(""), 2600);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "The delivery update could not be saved.");
+    } finally {
+      setSavingOrderId("");
     }
   }
 
@@ -567,6 +607,7 @@ export default function AdminPage() {
   async function createDeliveryPerson(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
+    if (!deliveryAccountForm.check(event)) return;
     setCreatingDeliveryAccount(true);
     try {
       const response = await fetch("/api/delivery/people", {
@@ -583,6 +624,7 @@ export default function AdminPage() {
       const result = payload as { account: { id: string; name: string; phone: string } };
       setDeliveryPeople((current) => [...current, { ...result.account, active: true }]);
       setDeliveryAccount(emptyDeliveryAccount);
+      deliveryAccountForm.reset();
       setNotice("Delivery account created and activated. Share the temporary sign-in details securely; the person must change the password at first sign-in.");
     } catch (createError) {
       setError(createError instanceof Error ? createError.message : "The delivery account could not be created.");
@@ -595,6 +637,9 @@ export default function AdminPage() {
     const userDraft = userDrafts[user.id];
     if (!userDraft) return;
     setError("");
+    const validation = validateAdminUser(userDraft);
+    setUserErrors((current) => ({ ...current, [user.id]: firstError(validation) }));
+    if (hasErrors(validation)) return;
     setSavingUserId(user.id);
     try {
       const response = await fetch("/api/admin/users", {
@@ -754,7 +799,12 @@ export default function AdminPage() {
         <p className="eyebrow"><span className="eyebrow-mark">✳</span> Shop management</p>
         <h1>Good things,<br /><em>behind the scenes.</em></h1>
         <p>Manage the product catalog, orders, stock, and delivery assignments.</p>
-        <div className="admin-demo-warning"><b>Authorized admin</b> — access is restricted to Google accounts listed in <code>MESBO_ADMIN_EMAILS</code>.</div>
+        <div className="admin-stats">
+          <div><b>{orders.filter((order) => order.status === "Placed").length}</b><span>New orders</span></div>
+          <div><b>{orders.filter((order) => order.status === "Processing" || order.status === "Shipped").length}</b><span>In progress</span></div>
+          <div><b>{orders.filter((order) => order.status === "Delivered").length}</b><span>Delivered</span></div>
+          <div><b>{products.filter((product) => getProductStock(product) <= 3).length}</b><span>Low stock</span></div>
+        </div>
       </section>
 
       <section className="admin-workspace">
@@ -785,7 +835,7 @@ export default function AdminPage() {
                       {getProductStock(product) === 0 ? "Sold out" : `${getProductStock(product)} in stock`}
                     </small>
                   </div>
-                  <b>${product.price.toFixed(2)}</b>
+                  <b>{formatPrice(product.price)}</b>
                   <div className="admin-row-actions">
                     <button type="button" onClick={() => editProduct(product)}>Edit</button>
                     <button type="button" onClick={() => deleteProduct(product)}>Remove</button>
@@ -831,32 +881,40 @@ export default function AdminPage() {
                 </nav>
               )}
             </div>
-            <form className="product-editor" id="product-editor" onSubmit={saveProduct}>
+            <form className="product-editor" id="product-editor" onSubmit={saveProduct} noValidate>
               <p className="eyebrow">{editingId ? "Edit the details" : "Add something lovely"}</p>
               <h2>{editingId ? "Update product" : "New product"}</h2>
               <label className="field-label">Product name
-                <input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} maxLength={90} required />
+                <input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} maxLength={limits.productName.max} {...productForm.field("name", "product")} />
+                <FieldError idPrefix="product" name="name" message={productForm.errors.name} />
               </label>
               <div className="form-pair">
                 <label className="field-label">Category
-                  <input value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })} list="product-categories" maxLength={40} required />
+                  <input value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })} list="product-categories" maxLength={limits.productCategory.max} {...productForm.field("category", "product")} />
+                  <FieldError idPrefix="product" name="category" message={productForm.errors.category} />
                   <datalist id="product-categories">{Array.from(new Set(products.map((product) => product.category))).map((category) => <option value={category} key={category} />)}</datalist>
                 </label>
                 <label className="field-label">Price
-                  <input type="number" min="0.01" step="0.01" value={draft.price} onChange={(event) => setDraft({ ...draft, price: event.target.value })} required />
+                  <input type="number" inputMode="decimal" min="0.01" step="0.01" value={draft.price} onChange={(event) => setDraft({ ...draft, price: event.target.value })} {...productForm.field("price", "product")} />
+                  <FieldError idPrefix="product" name="price" message={productForm.errors.price} />
                 </label>
               </div>
               <label className="field-label">Quantity in stock
-                <input type="number" min="0" step="1" value={draft.stockQuantity} onChange={(event) => setDraft({ ...draft, stockQuantity: event.target.value })} required />
+                <input type="number" inputMode="numeric" min="0" step="1" value={draft.stockQuantity} onChange={(event) => setDraft({ ...draft, stockQuantity: event.target.value })} {...productForm.field("stockQuantity", "product")} />
+                <FieldError idPrefix="product" name="stockQuantity" message={productForm.errors.stockQuantity} />
               </label>
               <label className="field-label">Description
-                <textarea value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} rows={3} maxLength={180} required />
+                <textarea value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} rows={3} maxLength={limits.productDescription.max} {...productForm.field("description", "product")} />
+                <CharacterCount value={draft.description} max={limits.productDescription.max} />
+                <FieldError idPrefix="product" name="description" message={productForm.errors.description} />
               </label>
               <label className="field-label">Image URL <span>OPTIONAL</span>
-                <input type="url" value={draft.image} onChange={(event) => setDraft({ ...draft, image: event.target.value })} placeholder="https://…" />
+                <input type="url" value={draft.image} onChange={(event) => setDraft({ ...draft, image: event.target.value })} placeholder="https://…" {...productForm.field("image", "product")} />
+                {productForm.errors.image ? <FieldError idPrefix="product" name="image" message={productForm.errors.image} /> : <FieldHint>Leave empty to use the first gallery photo.</FieldHint>}
               </label>
               <label className="field-label">Gallery image URLs <span>ONE PER LINE</span>
-                <textarea value={draft.gallery} onChange={(event) => setDraft({ ...draft, gallery: event.target.value })} rows={2} placeholder="https://example.com/photo-2.jpg" />
+                <textarea value={draft.gallery} onChange={(event) => setDraft({ ...draft, gallery: event.target.value })} rows={2} placeholder="https://example.com/photo-2.jpg" {...productForm.field("gallery", "product")} />
+                <FieldError idPrefix="product" name="gallery" message={productForm.errors.gallery} />
               </label>
               <label className="field-label">Upload gallery photos from your device
                 <input type="file" accept="image/*" multiple disabled={uploadingImages} onChange={(event) => handleImageUpload(event, { type: "gallery" })} />
@@ -931,21 +989,24 @@ export default function AdminPage() {
                     )}
                   </section>
                 ))}
+                <FieldError idPrefix="product" name="colors" message={productForm.errors.colors} />
               </div>
               <label className="field-label">Size choices <span>COMMA-SEPARATED</span>
-                <input value={draft.sizes} onChange={(event) => setDraft({ ...draft, sizes: event.target.value })} placeholder="Small, Medium, Large" />
+                <input value={draft.sizes} onChange={(event) => setDraft({ ...draft, sizes: event.target.value })} placeholder="Small, Medium, Large" {...productForm.field("sizes", "product")} />
+                <FieldError idPrefix="product" name="sizes" message={productForm.errors.sizes} />
               </label>
               <div className="form-pair">
                 <label className="field-label">Image background
                   <input type="color" value={draft.color} onChange={(event) => setDraft({ ...draft, color: event.target.value })} />
                 </label>
                 <label className="field-label">Product label <span>OPTIONAL</span>
-                  <input value={draft.tag} onChange={(event) => setDraft({ ...draft, tag: event.target.value })} placeholder="Bestseller" maxLength={25} />
+                  <input value={draft.tag} onChange={(event) => setDraft({ ...draft, tag: event.target.value })} placeholder="Bestseller" maxLength={limits.productTag.max} {...productForm.field("tag", "product")} />
+                  <FieldError idPrefix="product" name="tag" message={productForm.errors.tag} />
                 </label>
               </div>
               {error && <p className="form-error" role="alert">{error}</p>}
-              <button type="submit" className="button button-dark" disabled={uploadingImages}>{uploadingImages ? "Preparing images…" : editingId ? "Save changes" : "Add to catalog"} <span>↗</span></button>
-              {editingId && <button type="button" className="text-button cancel-edit" disabled={uploadingImages} onClick={() => { setEditingId(""); setDraft(emptyDraft); setError(""); }}>Cancel editing</button>}
+              <SubmitButton busy={uploadingImages || savingProduct} busyLabel={uploadingImages ? "Preparing images…" : "Saving…"} arrow="↗">{editingId ? "Save changes" : "Add to catalog"}</SubmitButton>
+              {editingId && <button type="button" className="text-button cancel-edit" disabled={uploadingImages} onClick={() => { setEditingId(""); setDraft(emptyDraft); productForm.reset(); setError(""); }}>Cancel editing</button>}
             </form>
           </div>
         ) : activeTab === "users" ? (
@@ -1044,6 +1105,7 @@ export default function AdminPage() {
                             </label>
                           ))}
                         </fieldset>
+                        {userErrors[user.id] && <span className="field-error" role="alert">{userErrors[user.id]}</span>}
                         <button
                           type="button"
                           className="button button-dark"
@@ -1093,27 +1155,32 @@ export default function AdminPage() {
           </section>
         ) : activeTab === "delivery" ? (
           <div className="admin-delivery-people">
-            <form className="delivery-account-form" onSubmit={(event) => void createDeliveryPerson(event)}>
+            <form className="delivery-account-form" onSubmit={(event) => void createDeliveryPerson(event)} noValidate>
               <p className="eyebrow">Add your delivery team</p>
               <h2>Create a delivery account</h2>
               <div className="form-pair">
                 <label className="field-label">Full name
-                  <input value={deliveryAccount.name} onChange={(event) => setDeliveryAccount({ ...deliveryAccount, name: event.target.value })} maxLength={70} autoComplete="name" required />
+                  <input value={deliveryAccount.name} onChange={(event) => setDeliveryAccount({ ...deliveryAccount, name: event.target.value })} maxLength={limits.personName.max} autoComplete="off" {...deliveryAccountForm.field("name", "driver")} />
+                  <FieldError idPrefix="driver" name="name" message={deliveryAccountForm.errors.name} />
                 </label>
                 <label className="field-label">Email
-                  <input type="email" value={deliveryAccount.email} onChange={(event) => setDeliveryAccount({ ...deliveryAccount, email: event.target.value })} autoComplete="email" required />
+                  <input type="email" value={deliveryAccount.email} onChange={(event) => setDeliveryAccount({ ...deliveryAccount, email: event.target.value })} autoComplete="off" {...deliveryAccountForm.field("email", "driver")} />
+                  <FieldError idPrefix="driver" name="email" message={deliveryAccountForm.errors.email} />
                 </label>
               </div>
               <div className="form-pair">
                 <label className="field-label">Phone number
-                  <input type="tel" value={deliveryAccount.phone} onChange={(event) => setDeliveryAccount({ ...deliveryAccount, phone: event.target.value })} placeholder="+251 912 345 678" autoComplete="tel" required />
+                  <input type="tel" inputMode="tel" value={deliveryAccount.phone} onChange={(event) => setDeliveryAccount({ ...deliveryAccount, phone: event.target.value })} placeholder="0912 345 678" autoComplete="off" {...deliveryAccountForm.field("phone", "driver")} />
+                  <FieldError idPrefix="driver" name="phone" message={deliveryAccountForm.errors.phone} />
                 </label>
                 <label className="field-label">Temporary password
-                  <input type="password" value={deliveryAccount.password} onChange={(event) => setDeliveryAccount({ ...deliveryAccount, password: event.target.value })} minLength={12} autoComplete="new-password" required />
+                  <input type="password" value={deliveryAccount.password} onChange={(event) => setDeliveryAccount({ ...deliveryAccount, password: event.target.value })} autoComplete="new-password" {...deliveryAccountForm.field("password", "driver")} />
+                  <PasswordStrengthMeter value={deliveryAccount.password} />
+                  <FieldError idPrefix="driver" name="password" message={deliveryAccountForm.errors.password} />
                 </label>
               </div>
               <p className="demo-warning">Use at least 12 characters. The account is active immediately and requires a password change at first sign-in. Share credentials only through a private channel.</p>
-              <button type="submit" className="button button-dark" disabled={creatingDeliveryAccount}>{creatingDeliveryAccount ? "Creating…" : "Create delivery account"} <span>→</span></button>
+              <SubmitButton busy={creatingDeliveryAccount} busyLabel="Creating…">Create delivery account</SubmitButton>
             </form>
             {deliveryPeople.length === 0 ? (
               <div className="orders-empty"><h3>No delivery applications yet.</h3><p>Verified customers can apply from the delivery portal.</p><a className="button button-outline" href="/delivery">Open delivery portal <span>↗</span></a></div>
@@ -1130,19 +1197,31 @@ export default function AdminPage() {
           <>
           {notifications.length > 0 && (
             <section className="account-notifications" aria-label="Delivery notifications">
-              <p className="eyebrow">Delivery notifications</p>
-              {notifications.map((notification) => (
-                <article className={`account-notification${notification.readAt ? " read" : ""}`} key={notification.id}>
+              <div className="notifications-heading">
+                <p className="eyebrow">Notifications · {notifications.filter((item) => !item.readAt).length} unread</p>
+              </div>
+              {notifications.slice(0, 8).map((notification) => (
+                <article className={`account-notification${notification.readAt ? " read" : ""} event-${notification.eventType || "update"}`} key={notification.id}>
+                  <span className="notification-icon" aria-hidden="true">{{ order_placed: "✳", order_status_updated: "→", delivery_completed: "✓", gift_opened: "♥" }[notification.eventType || ""] || "•"}</span>
                   <p>{notification.message}</p><span>{new Date(notification.createdAt).toLocaleString()}</span>
                   {!notification.readAt && <button type="button" onClick={() => void markAdminNotificationRead(notification)}>Mark read</button>}
                 </article>
               ))}
             </section>
           )}
+          <div className="order-filter" role="group" aria-label="Filter orders">
+            {([["open", "Open"], ["delivered", "Delivered"], ["all", "All"]] as const).map(([value, label]) => (
+              <button type="button" key={value} className={orderFilter === value ? "selected" : ""} aria-pressed={orderFilter === value} onClick={() => setOrderFilter(value)}>
+                {label} <span>{value === "all" ? orders.length : orders.filter((order) => (order.status === "Delivered") === (value === "delivered")).length}</span>
+              </button>
+            ))}
+          </div>
           <div className="admin-orders">
             {orders.length === 0 ? (
               <div className="orders-empty"><span>♡</span><h3>No orders yet.</h3><p>Customer orders will appear here with delivery controls and a tracking QR.</p><a className="button button-dark" href="/">Go to the shop <span>↗</span></a></div>
-            ) : orders.slice().sort((a, b) => Date.parse(b.placedAt) - Date.parse(a.placedAt)).map((order) => {
+            ) : orders.slice()
+              .filter((order) => orderFilter === "all" || (order.status === "Delivered") === (orderFilter === "delivered"))
+              .sort((a, b) => Date.parse(b.placedAt) - Date.parse(a.placedAt)).map((order) => {
               const changes = getOrderDraft(order);
               const total = order.items.reduce((sum, item) => sum + item.price * item.quantity, 0);
               return (
@@ -1160,38 +1239,41 @@ export default function AdminPage() {
                         <span>{order.delivery.phone}</span>
                         <address>
                           {order.delivery.addressLine1}{order.delivery.addressLine2 ? `, ${order.delivery.addressLine2}` : ""}<br />
-                          {order.delivery.city}, {order.delivery.region} {order.delivery.postalCode}<br />
+                          {order.delivery.city}, {order.delivery.region}{order.delivery.postalCode ? ` ${order.delivery.postalCode}` : ""}<br />
                           {order.delivery.country}
                         </address>
                       </div>
                     )}
                     <div className="admin-order-lines">
-                      {order.items.map((item, index) => <div key={`${order.id}-${item.id}-${index}`}><span>{item.name} × {item.quantity}{item.options && Object.entries(item.options).map(([name, value]) => <small className="order-option" key={name}>{name}: {value}</small>)}</span><b>${(item.price * item.quantity).toFixed(2)}</b></div>)}
-                      <div className="admin-order-total"><span>Total</span><b>${total.toFixed(2)}</b></div>
+                      {order.items.map((item, index) => <div key={`${order.id}-${item.id}-${index}`}><span>{item.name} × {item.quantity}{item.options && Object.entries(item.options).map(([name, value]) => <small className="order-option" key={name}>{name}: {value}</small>)}</span><b>{formatPrice(item.price * item.quantity)}</b></div>)}
+                      <div className="admin-order-total"><span>Total</span><b>{formatPrice(total)}</b></div>
                     </div>
                     {order.status === "Delivered" ? (
                       <p className="delivery-complete-note">Recipient confirmed delivery. Order updates are locked.</p>
                     ) : <div className="delivery-editor">
                       <label className="field-label">Delivery status
-                        <select value={changes.status} onChange={(event) => setOrderDrafts({ ...orderDrafts, [order.id]: { ...changes, status: event.target.value as OrderDraft["status"] } })}>
+                        <select value={changes.status} aria-invalid={orderErrors[order.id]?.status ? true : undefined} onChange={(event) => setOrderDrafts({ ...orderDrafts, [order.id]: { ...changes, status: event.target.value as OrderDraft["status"] } })}>
                           {statuses.map((status) => <option value={status} key={status}>{status}</option>)}
                         </select>
                       </label>
                       <label className="field-label">Delivery person
-                        <select value={changes.driverId} onChange={(event) => setOrderDrafts({ ...orderDrafts, [order.id]: { ...changes, driverId: event.target.value } })}>
+                        <select value={changes.driverId} aria-invalid={orderErrors[order.id]?.driverId ? true : undefined} onChange={(event) => setOrderDrafts({ ...orderDrafts, [order.id]: { ...changes, driverId: event.target.value } })}>
                           <option value="">Unassigned</option>
-                          {deliveryPeople.map((person) => <option value={person.id} key={person.id}>{person.name} · {person.phone}</option>)}
+                          {deliveryPeople.filter((person) => person.active || person.id === changes.driverId).map((person) => <option value={person.id} key={person.id}>{person.name} · {person.phone}</option>)}
                         </select>
+                        <FieldError idPrefix={`order-${order.id}`} name="driverId" message={orderErrors[order.id]?.driverId} />
                       </label>
                       <label className="field-label">Carrier tracking number
-                        <input value={changes.trackingNumber} onChange={(event) => setOrderDrafts({ ...orderDrafts, [order.id]: { ...changes, trackingNumber: event.target.value } })} placeholder="Add tracking number" maxLength={80} />
+                        <input value={changes.trackingNumber} aria-invalid={orderErrors[order.id]?.trackingNumber ? true : undefined} onChange={(event) => setOrderDrafts({ ...orderDrafts, [order.id]: { ...changes, trackingNumber: event.target.value } })} placeholder="Optional" maxLength={limits.trackingNumber.max} />
+                        <FieldError idPrefix={`order-${order.id}`} name="trackingNumber" message={orderErrors[order.id]?.trackingNumber} />
                       </label>
-                      <button type="button" className="button button-dark" onClick={() => saveOrder(order)}>Save delivery update <span>→</span></button>
+                      <button type="button" className="button button-dark" disabled={savingOrderId === order.id} onClick={() => void saveOrder(order)}>{savingOrderId === order.id ? "Saving…" : <>Save update <span>→</span></>}</button>
                     </div>}
                   </div>
                   <aside className={`admin-order-qr${printingOrderId === order.id ? " print-target" : ""}`}>
                     <QRCodeSVG value={`${siteOrigin}${order.giftId ? `/gift/${order.giftId}` : `/account?order=${order.id}`}`} size={132} level="M" includeMargin />
                     <b>{order.giftId ? "GIFT MESSAGE" : "ORDER TRACKING"}</b>
+                    {order.giftId && <small className={`gift-open-state${order.giftOpenedAt ? " opened" : ""}`}>{order.giftOpenedAt ? `♥ Opened ${new Date(order.giftOpenedAt).toLocaleDateString()}` : "Not opened yet"}</small>}
                     <span>{order.giftId ? "Print and attach to the parcel. Recipient signs in and enters the gift password." : "Scan to view this order in the customer account on this browser."}</span>
                     <button type="button" className="text-button print-order-qr" onClick={() => { setPrintingOrderId(order.id); window.setTimeout(() => window.print(), 100); }}>Print QR <span>⌘P</span></button>
                   </aside>
