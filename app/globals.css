@@ -1160,3 +1160,43 @@ h1 em, h2 em { color: #738171; font-weight: 400; }
   .print-target .gift-qr-actions, .print-target .gift-qr-warning, .print-target .gift-open-state, .print-target .admin-qr-note { display: none !important; }
 }
 .gift-qr-steps b { color: inherit; font-size: inherit; font-weight: 700; letter-spacing: 0; text-transform: none; }
+
+/* Recording a video or voice note in the browser */
+.recorder-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.recorder-row .voice-recorder { min-width: 0; }
+.recorder-row .video-recorder { grid-column: 1 / -1; }
+.video-recorder { display: grid; gap: 8px; }
+.video-recorder-stage { position: relative; overflow: hidden; border-radius: 10px; background: #151915; aspect-ratio: 4 / 3; }
+.video-recorder-stage video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.video-recorder-stage video.mirrored { transform: scaleX(-1); }
+.video-recorder-timer { position: absolute; top: 10px; left: 10px; display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px; border-radius: 999px; background: #000000a6; color: #fff; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.video-recorder-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.video-recorder-actions .record-start { border-color: #e2b4ad; color: var(--danger); }
+
+/* Thank-you replies (recipient → sender) */
+.thank-you { display: grid; justify-items: center; gap: 12px; width: 100%; margin-top: 26px; padding-top: 22px; border-top: 1px solid #e6e7df; }
+.thank-you-divider { display: grid; width: 32px; height: 32px; place-items: center; margin-top: -39px; border-radius: 50%; background: #fffefa; color: #c27a62; font-size: 15px; box-shadow: 0 0 0 1px #e6e7df; }
+.thank-you-form { display: grid; gap: 10px; width: min(100%, 420px); text-align: left; }
+.thank-you-form .recipient-kicker { margin: 0; text-align: center; }
+.thank-you-form h2 { margin: 0; color: #2d382f; font: 34px/1 var(--serif); font-weight: 400; letter-spacing: -.03em; text-align: center; }
+.thank-you-form h2 em { color: #738171; }
+.thank-you-intro { margin: 0 0 4px; color: #7a7f75; font-size: 13px; line-height: 1.6; text-align: center; }
+.thank-you-form .text-button { justify-self: center; }
+.thank-you-form .button { justify-content: center; }
+.thank-you-open { justify-content: center; }
+.thank-you-sent { width: min(100%, 420px); margin: 0; padding: 11px 14px; border: 1px solid #cfe0cc; border-radius: 10px; background: #eef6ec; color: #2f5a35; font-size: 13px; line-height: 1.5; }
+.thank-you-list { display: grid; gap: 12px; width: min(100%, 420px); }
+.thank-you-list .recipient-kicker { margin: 0; }
+.gift-replies { display: grid; gap: 10px; margin: 6px 0; }
+.gift-reply { display: grid; gap: 8px; padding: 12px; border: 1px solid #ecdcd3; border-radius: 10px; background: #fffdf9; text-align: left; }
+.gift-reply-tag { display: flex; align-items: center; gap: 10px; }
+.gift-reply-tag > span:nth-child(2) { display: grid; gap: 2px; min-width: 0; }
+.gift-reply-tag b { color: #343d35; font-size: 13px; }
+.gift-reply-tag small { color: #8a8d84; font-size: 11.5px; }
+.gift-reply-avatar { display: grid; flex: 0 0 34px; width: 34px; height: 34px; place-items: center; border-radius: 50%; background: linear-gradient(135deg, #e9b69b, #c27a62); color: #fff; font: 16px var(--serif); }
+.gift-reply-new { margin-left: auto; padding: 3px 8px; border-radius: 999px; background: #c27a62; color: #fff; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.gift-reply-note { margin: 0; color: #3d483e; font: 16px/1.45 var(--serif); }
+.gift-reply .recipient-media, .gift-reply .recipient-audio { width: 100%; margin-top: 0; }
+@media (max-width: 560px) {
+  .recorder-row { grid-template-columns: 1fr; }
+}

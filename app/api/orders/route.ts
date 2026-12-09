@@ -6,7 +6,7 @@ import { isGiftRecord } from "../../lib/gifts";
 import { ensureSchema, getDb } from "../../lib/server/db";
 import { normalizePhone } from "../../lib/server/accounts";
 import { firstError, hasErrors, limits, validateDelivery, validateGiftMessage } from "../../lib/validation";
-import type { ShopOrder } from "../../lib/shop";
+import type { GiftReply, ShopOrder } from "../../lib/shop";
 
 const scrypt = promisify(scryptCallback);
 
@@ -161,6 +161,26 @@ export async function GET() {
       });
       itemsByOrder.set(item.order_id, current);
     }
+    const giftIds = orderResult.rows.map((row) => row.gift_id).filter(Boolean);
+    const repliesByGift = new Map<string, GiftReply[]>();
+    if (giftIds.length) {
+      const replyResult = await getDb().query(
+        `SELECT id::text, gift_id::text, media_type, note, created_at, seen_at
+           FROM gift_replies WHERE gift_id = ANY($1::uuid[]) ORDER BY created_at`,
+        [giftIds],
+      );
+      for (const reply of replyResult.rows) {
+        const current = repliesByGift.get(reply.gift_id) || [];
+        current.push({
+          id: reply.id,
+          mediaType: reply.media_type,
+          note: reply.note,
+          createdAt: new Date(reply.created_at).toISOString(),
+          seen: Boolean(reply.seen_at),
+        });
+        repliesByGift.set(reply.gift_id, current);
+      }
+    }
     const orders: ShopOrder[] = orderResult.rows.map((row) => ({
       id: row.id,
       orderNumber: row.order_number,
@@ -186,6 +206,7 @@ export async function GET() {
       } : {}),
       ...(row.gift_id ? { giftId: row.gift_id } : {}),
       ...(row.gift_opened_at ? { giftOpenedAt: new Date(row.gift_opened_at).toISOString() } : {}),
+      ...(row.gift_id && repliesByGift.has(row.gift_id) ? { giftReplyCount: repliesByGift.get(row.gift_id)!.length } : {}),
       ...(row.gift_id && session.user.roles.includes("customer") ? {
         gift: {
           id: row.gift_id,
@@ -194,6 +215,7 @@ export async function GET() {
           unlockAt: new Date(row.gift_unlock_at).toISOString(),
           mediaType: row.gift_media_type,
           mediaName: row.gift_media_name,
+          replies: repliesByGift.get(row.gift_id) || [],
         },
       } : {}),
       ...(row.delivery_person_id ? { deliveryPersonId: row.delivery_person_id } : {}),

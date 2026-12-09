@@ -116,8 +116,9 @@ Open `http://localhost:3000`.
 ## Gift message flow
 
 1. The buyer adds products, enters the recipient's delivery details, and can
-   attach a video or voice note (upload, or record a voice note in the
-   browser, up to 2 MB) with a password and an "opens on" time.
+   attach a video or voice note with a password and an "opens on" time. They
+   can record a short video with the phone or laptop camera (up to 30 s),
+   record a voice note (up to 60 s), or upload a file. Limit 2 MB.
 2. The admin sees a "new order" notification, prints the gift QR card, assigns
    a delivery person and marks the order shipped. An order can't be marked
    shipped without a delivery person.
@@ -133,6 +134,18 @@ Open `http://localhost:3000`.
 6. Afterwards the recipient can replay the message any time: scanning the QR
    again asks only for their phone number and the gift password (no text
    code, no sign-in). Failed tries are limited to 8 per hour per gift.
+7. Under the message, the recipient can **say thank you**: record a video or
+   voice reply, or upload one from their phone, with an optional short note
+   (up to 3 replies per gift). The buyer gets an account notification and an
+   SMS, and My orders shows each reply tagged "Thank you from <name>" with
+   the date, the note, a player and a "New" badge until they watch it.
+   Admins see "Thank-you sent" on the order. The recipient can replay their
+   own replies when they reopen the gift.
+
+Apply `database/migrations/008-gift-thank-you-replies.sql` to existing
+databases (the server also creates the table automatically when it can).
+Gift and reply media are served with byte-range support so videos play on
+iPhone Safari.
 
 ### QR codes
 - Set `NEXT_PUBLIC_SITE_URL` to your real website address (for example

@@ -27,6 +27,7 @@ const notificationIcons: Record<string, string> = {
   order_status_updated: "→",
   delivery_completed: "✓",
   gift_opened: "♥",
+  gift_replied: "✉",
 };
 
 async function compressProfileImage(file: File): Promise<string> {
@@ -818,7 +819,30 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                           <span className="done">✓ Message saved</span>
                           <span className={order.status === "Delivered" ? "done" : ""}>{order.status === "Delivered" ? "✓" : "○"} Gift delivered</span>
                           <span className={order.giftOpenedAt ? "done" : ""}>{order.giftOpenedAt ? "✓" : "○"} {order.giftOpenedAt ? `Opened ${new Date(order.giftOpenedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "Not opened yet"}</span>
+                          <span className={order.gift.replies?.length ? "done" : ""}>{order.gift.replies?.length ? "♥ They said thank you" : "○ No thank-you yet"}</span>
                         </div>
+                        {order.gift.replies && order.gift.replies.length > 0 && (
+                          <div className="gift-replies" aria-label={`Thank-you messages from ${order.gift.recipient}`}>
+                            {order.gift.replies.map((reply) => (
+                              <article className="gift-reply" key={reply.id}>
+                                <header className="gift-reply-tag">
+                                  <span className="gift-reply-avatar" aria-hidden="true">{order.gift!.recipient.trim().charAt(0).toUpperCase() || "♥"}</span>
+                                  <span>
+                                    <b>Thank you from {order.gift!.recipient}</b>
+                                    <small>{reply.mediaType === "video" ? "Video" : "Voice"} reply · {new Date(reply.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</small>
+                                  </span>
+                                  {!reply.seen && <span className="gift-reply-new">New</span>}
+                                </header>
+                                {reply.note && <p className="gift-reply-note">“{reply.note}”</p>}
+                                {reply.mediaType === "video" ? (
+                                  <video className="customer-gift-media" src={`/api/gifts/${encodeURIComponent(order.gift!.id)}/replies/${encodeURIComponent(reply.id)}/media`} controls playsInline preload="metadata" />
+                                ) : (
+                                  <audio className="customer-gift-audio" src={`/api/gifts/${encodeURIComponent(order.gift!.id)}/replies/${encodeURIComponent(reply.id)}/media`} controls preload="metadata" />
+                                )}
+                              </article>
+                            ))}
+                          </div>
+                        )}
                         <small className="customer-gift-unlock">
                           Recipient access opens {new Date(order.gift.unlockAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}.
                           Your preview is private to your account. Remember to share the password with them.

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireRoles } from "../../../../../lib/server/access";
 import { getDb } from "../../../../../lib/server/db";
+import { mediaResponse } from "../../../../../lib/server/giftReplies";
 
 type GiftMediaRow = {
   media_data_base64: string;
@@ -9,7 +10,7 @@ type GiftMediaRow = {
 };
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   const access = await requireRoles("customer");
@@ -34,16 +35,7 @@ export async function GET(
       return NextResponse.json({ error: "Gift media is unavailable." }, { status: 500 });
     }
 
-    const media = Buffer.from(gift.media_data_base64, "base64");
-    return new Response(new Uint8Array(media), {
-      headers: {
-        "Content-Type": gift.media_content_type,
-        "Content-Length": String(media.length),
-        "Content-Disposition": "inline",
-        "Cache-Control": "private, no-store, max-age=0",
-        "X-Content-Type-Options": "nosniff",
-      },
-    });
+    return mediaResponse(request, Buffer.from(gift.media_data_base64, "base64"), gift.media_content_type);
   } catch {
     return NextResponse.json({ error: "Gift media could not be loaded." }, { status: 500 });
   }

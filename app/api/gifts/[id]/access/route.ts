@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import { NextResponse } from "next/server";
 import { normalizePhone } from "../../../../lib/server/accounts";
 import { ensureSchema, getDb } from "../../../../lib/server/db";
+import { createGiftReplyToken, listGiftReplies } from "../../../../lib/server/giftReplies";
 import { firstError, hasErrors, validateGiftReopen } from "../../../../lib/validation";
 
 // Repeat access to a gift message that the recipient has already opened once
@@ -120,7 +121,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (!passwordOk || !phoneOk) {
       return NextResponse.json({ error: "That phone number and password don't match this gift." }, { status: 403 });
     }
+    const replies = await listGiftReplies(getDb(), gift.id).catch(() => []);
     return NextResponse.json({
+      replyToken: createGiftReplyToken(gift.id),
+      replies,
       senderName: gift.sender_name.trim().split(/\s+/)[0] || "Someone special",
       recipient: gift.recipient_name,
       note: gift.note,
