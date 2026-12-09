@@ -2,8 +2,8 @@
 
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { signIn, signOut, useSession } from "next-auth/react";
-import { QRCodeSVG } from "qrcode.react";
 import SiteHeader from "../components/SiteHeader";
+import GiftQrCard from "../components/GiftQrCard";
 import { FieldError, FieldHint, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
 import { customerStorageKey, formatPrice } from "../lib/shop";
 import {
@@ -825,9 +825,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                         </small>
                       </div>
                       <aside className="customer-gift-qr">
-                        {siteOrigin && <QRCodeSVG value={`${siteOrigin}/gift/${encodeURIComponent(order.gift.id)}`} size={116} level="M" includeMargin />}
-                        <b>Recipient QR</b>
-                        <span>Scan to open the private gift page. The recipient signs in and enters your password after the release time.</span>
+                        <GiftQrCard giftId={order.gift.id} recipientName={order.gift.recipient.split(" ")[0]} compact />
                         <a href={`/gift/${encodeURIComponent(order.gift.id)}`} target="_blank" rel="noreferrer">Open recipient page ↗</a>
                       </aside>
                     </section>

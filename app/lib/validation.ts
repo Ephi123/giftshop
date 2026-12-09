@@ -373,3 +373,11 @@ export function validateAdminUser(values: { name: string; roles: string[] }): Fi
     roles: values.roles.length ? "" : "Give the account at least one access role.",
   };
 }
+
+export type GiftReopenFields = "phone" | "password";
+export function validateGiftReopen(values: { phone: string; password: string }): FieldErrors<GiftReopenFields> {
+  return {
+    phone: validatePhone(values.phone, "phone number"),
+    password: validateGiftPasswordEntry(values.password),
+  };
+}

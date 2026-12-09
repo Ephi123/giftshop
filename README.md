@@ -130,6 +130,19 @@ Open `http://localhost:3000`.
    time if it hasn't passed, enter the password, and the message plays.
 5. The first time the message is opened, the buyer and admin get a
    "gift opened" notification, and the buyer's order shows when it was opened.
+6. Afterwards the recipient can replay the message any time: scanning the QR
+   again asks only for their phone number and the gift password (no text
+   code, no sign-in). Failed tries are limited to 8 per hour per gift.
+
+### QR codes
+- Set `NEXT_PUBLIC_SITE_URL` to your real website address (for example
+  `https://mesbo.et`). QR codes always print that address, so a card printed
+  from any computer opens on a phone.
+- The QR holds a short link (`/g/<22-character code>`) in black on white with a
+  wide border and higher error correction, so phone cameras read it without a
+  scanning app, even if the printed card gets a little scuffed.
+- Admins can print a ready-made QR card or download it as a PNG; buyers can
+  download it from My orders to send it themselves.
 
 ## Form validation
 

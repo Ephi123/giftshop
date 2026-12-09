@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { signIn, signOut, useSession } from "next-auth/react";
 import { FieldError, FieldHint, SubmitButton, readApiError, useFormValidation } from "../../components/form";
-import { validateGiftPasswordEntry, validateOtp, validatePhoneSignup } from "../../lib/validation";
+import { validateGiftPasswordEntry, validateGiftReopen, validateOtp, validatePhoneSignup } from "../../lib/validation";
 
 type GiftDetails = {
   id: string;
@@ -50,6 +50,25 @@ export default function GiftPage() {
   const [codeSent, setCodeSent] = useState(false);
   const [demoCode, setDemoCode] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
+  // Returning recipients: phone number + gift password, no text code.
+  const [alreadyOpened, setAlreadyOpened] = useState(false);
+  const [useCodeInstead, setUseCodeInstead] = useState(false);
+  const [reopenPhone, setReopenPhone] = useState("");
+  const [reopenPassword, setReopenPassword] = useState("");
+  const reopenForm = useFormValidation({ phone: reopenPhone, password: reopenPassword }, validateGiftReopen);
+
+  useEffect(() => {
+    let active = true;
+    void fetch(`/api/gifts/${encodeURIComponent(params.id)}/access`, { cache: "no-store" })
+      .then((response) => response.json())
+      .then((result: unknown) => {
+        if (active && typeof result === "object" && result !== null && "opened" in result) {
+          setAlreadyOpened(result.opened === true);
+        }
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [params.id]);
   const signupForm = useFormValidation({ name, phone }, validatePhoneSignup);
   const codeForm = useFormValidation({ code }, (values) => ({ code: validateOtp(values.code) }));
   const unlockForm = useFormValidation({ password }, (values) => ({ password: validateGiftPasswordEntry(values.password) }));
@@ -137,6 +156,35 @@ export default function GiftPage() {
     }
   }
 
+  async function reopenGift(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    if (!reopenForm.check(event)) return;
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/gifts/${encodeURIComponent(params.id)}/access`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: reopenPhone.trim(), password: reopenPassword }),
+      });
+      if (!response.ok) {
+        const message = await readApiError(response, "That phone number and password don't match this gift.");
+        if (response.status === 403 && message.includes("text code")) setUseCodeInstead(true);
+        throw new Error(message);
+      }
+      const result: unknown = await response.json();
+      if (typeof result !== "object" || result === null || !("mediaData" in result) || typeof result.mediaData !== "string") {
+        throw new Error("The message response was invalid.");
+      }
+      setUnlockedGift(result as UnlockedGift);
+      setReopenPassword("");
+    } catch (reopenError) {
+      setError(reopenError instanceof Error ? reopenError.message : "The message couldn't be opened.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function switchNumber() {
     await signOut({ redirect: false });
     await update();
@@ -184,8 +232,45 @@ export default function GiftPage() {
         <span className="recipient-secure-label"><span>✦</span> A PRIVATE LITTLE SURPRISE</span>
       </header>
       <section className="recipient-card" aria-live="polite">
-        {status === "loading" || !loaded ? (
+        {unlockedGift ? (
+          <>
+            <span className="recipient-mark recipient-mark-open"><GiftMark /></span>
+            <p className="recipient-kicker">{sender ? `A MESSAGE FROM ${sender.toUpperCase()}` : "A MESSAGE FROM SOMEONE WHO LOVES YOU"}</p>
+            <h1>{unlockedGift.recipient ? `For ${unlockedGift.recipient},` : "A little message"}<br /><em>with love.</em></h1>
+            {unlockedGift.note && <p className="recipient-note">{unlockedGift.note}</p>}
+            {unlockedGift.mediaType === "video" ? (
+              <video className="recipient-media" src={unlockedGift.mediaData} controls playsInline autoPlay />
+            ) : (
+              <audio className="recipient-audio" src={unlockedGift.mediaData} controls autoPlay />
+            )}
+            <span className="recipient-media-caption">TAKE A MOMENT. THIS ONE&apos;S FOR YOU.</span>
+            <p className="recipient-hint">Watch it again any time: scan the QR code and enter your phone number and password.</p>
+          </>
+        ) : status === "loading" || !loaded ? (
           <div className="recipient-loading"><span className="spinner spinner-dark" aria-hidden="true" /><p className="eyebrow">Opening your little surprise…</p></div>
+        ) : !signedIn && alreadyOpened && !useCodeInstead ? (
+          <>
+            <span className="recipient-mark recipient-mark-open"><GiftMark /></span>
+            <p className="recipient-kicker">WELCOME BACK</p>
+            <h1>Your message<br /><em>is still here.</em></h1>
+            <p>Enter your phone number and the gift password to play it again.</p>
+            <form className="unlock-form" onSubmit={(event) => void reopenGift(event)} noValidate>
+              <label className="field-label">Your phone number
+                <input type="tel" inputMode="tel" value={reopenPhone} onChange={(event) => setReopenPhone(event.target.value)} autoComplete="tel" placeholder="0912 345 678" {...reopenForm.field("phone", "reopen")} />
+                <FieldError idPrefix="reopen" name="phone" message={reopenForm.errors.phone} />
+              </label>
+              <label className="field-label">Gift password
+                <span className="password-input">
+                  <input type={showPassword ? "text" : "password"} value={reopenPassword} onChange={(event) => setReopenPassword(event.target.value)} autoComplete="off" {...reopenForm.field("password", "reopen")} />
+                  <button type="button" onClick={() => setShowPassword((value) => !value)} aria-label={showPassword ? "Hide password" : "Show password"}>{showPassword ? "Hide" : "Show"}</button>
+                </span>
+                <FieldError idPrefix="reopen" name="password" message={reopenForm.errors.password} />
+              </label>
+              {error && <p className="form-error" role="alert">{error}</p>}
+              <SubmitButton busy={busy} busyLabel="Opening…" arrow="↗">Play my message</SubmitButton>
+              <button type="button" className="text-button" onClick={() => { setError(""); setUseCodeInstead(true); }}>Verify with a text code instead</button>
+            </form>
+          </>
         ) : signedIn && !verifiedRecipient ? (
           <>
             <span className="recipient-mark"><GiftMark /></span>
@@ -243,19 +328,6 @@ export default function GiftPage() {
               <button type="button" className="button button-dark" onClick={() => void switchNumber()}>Use another number <span>↗</span></button>
               <a className="button button-outline" href="/">Back to Mesbo</a>
             </div>
-          </>
-        ) : unlockedGift ? (
-          <>
-            <span className="recipient-mark recipient-mark-open"><GiftMark /></span>
-            <p className="recipient-kicker">{sender ? `A MESSAGE FROM ${sender.toUpperCase()}` : "A MESSAGE FROM SOMEONE WHO LOVES YOU"}</p>
-            <h1>{unlockedGift.recipient ? `For ${unlockedGift.recipient},` : "A little message"}<br /><em>with love.</em></h1>
-            {unlockedGift.note && <p className="recipient-note">{unlockedGift.note}</p>}
-            {unlockedGift.mediaType === "video" ? (
-              <video className="recipient-media" src={unlockedGift.mediaData} controls playsInline autoPlay />
-            ) : (
-              <audio className="recipient-audio" src={unlockedGift.mediaData} controls autoPlay />
-            )}
-            <span className="recipient-media-caption">TAKE A MOMENT. THIS ONE&apos;S FOR YOU.</span>
           </>
         ) : !isAvailable ? (
           <>

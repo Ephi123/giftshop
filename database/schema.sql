@@ -301,6 +301,17 @@ CREATE TABLE gift_unlock_attempts (
 CREATE INDEX gift_unlock_attempts_recent_idx
   ON gift_unlock_attempts(gift_id, user_id, attempted_at DESC);
 
+CREATE TABLE gift_access_attempts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  gift_id uuid NOT NULL REFERENCES gifts(id) ON DELETE CASCADE,
+  phone_e164 text,
+  succeeded boolean NOT NULL DEFAULT false,
+  attempted_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX gift_access_attempts_recent_idx
+  ON gift_access_attempts(gift_id, attempted_at DESC);
+
 CREATE FUNCTION set_updated_at()
 RETURNS trigger
 LANGUAGE plpgsql
