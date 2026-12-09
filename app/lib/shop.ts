@@ -84,6 +84,8 @@ export type ShopOrder = {
   delivery?: DeliveryAddress;
   giftId?: string;
   giftOpenedAt?: string;
+  giftMessageCode?: string;
+  giftRecipientNotifiedAt?: string;
   giftReplyCount?: number;
   gift?: OrderGift;
   deliveryPersonId?: string;

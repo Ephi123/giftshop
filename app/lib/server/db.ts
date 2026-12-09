@@ -21,7 +21,7 @@ export function getDb(): Pool {
 
 /**
  * Applies small, idempotent schema upgrades the current code depends on, once per
- * server process. Mirrors database/migrations/006, 007 and 008
+ * server process. Mirrors database/migrations/006, 007, 008 and 009
  * so an installation that skipped that file keeps working. Safe to run repeatedly.
  */
 export function ensureSchema(): Promise<void> {
@@ -67,6 +67,14 @@ export function ensureSchema(): Promise<void> {
         await client.query(
           "CREATE INDEX IF NOT EXISTS gift_replies_gift_created_idx ON gift_replies(gift_id, created_at)",
         );
+        await client.query("ALTER TABLE gifts ADD COLUMN IF NOT EXISTS message_code text");
+        await client.query("ALTER TABLE gifts ADD COLUMN IF NOT EXISTS recipient_notified_at timestamptz");
+        await client.query(
+          `UPDATE gifts
+              SET message_code = translate(upper(substr(md5(id::text || random()::text), 1, 8)), '01', 'GH')
+            WHERE message_code IS NULL`,
+        );
+        await client.query("CREATE UNIQUE INDEX IF NOT EXISTS gifts_message_code_key ON gifts(message_code)");
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK").catch(() => undefined);

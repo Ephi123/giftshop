@@ -892,6 +892,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                         )}
                         <div className="gift-journey" aria-label="Gift message progress">
                           <span className="done">✓ Message saved</span>
+                          <span className={order.giftRecipientNotifiedAt ? "done" : ""}>{order.giftRecipientNotifiedAt ? `✓ ${order.gift.recipient.split(" ")[0]} was texted` : "○ Not texted (surprise)"}</span>
                           <span className={order.status === "Delivered" ? "done" : ""}>{order.status === "Delivered" ? "✓" : "○"} Gift delivered</span>
                           <span className={order.giftOpenedAt ? "done" : ""}>{order.giftOpenedAt ? "✓" : "○"} {order.giftOpenedAt ? `Opened ${new Date(order.giftOpenedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "Not opened yet"}</span>
                           <span className={order.gift.replies?.length ? "done" : ""}>{order.gift.replies?.length ? "♥ They said thank you" : "○ No thank-you yet"}</span>
@@ -924,7 +925,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                         </small>
                       </div>
                       <aside className="customer-gift-qr">
-                        <GiftQrCard giftId={order.gift.id} recipientName={order.gift.recipient.split(" ")[0]} compact />
+                        <GiftQrCard giftId={order.gift.id} recipientName={order.gift.recipient.split(" ")[0]} messageCode={order.giftMessageCode} compact />
                         <a href={`/gift/${encodeURIComponent(order.gift.id)}`} target="_blank" rel="noreferrer">Open recipient page ↗</a>
                       </aside>
                     </section>

@@ -3,6 +3,10 @@ import { promisify } from "node:util";
 import { NextResponse } from "next/server";
 import { requireRoles } from "../../lib/server/access";
 import { isGiftRecord } from "../../lib/gifts";
+import { formatGiftCode } from "../../lib/giftCode";
+import { publicSiteUrl } from "../../lib/giftLink";
+import { newGiftCode } from "../../lib/server/giftCode";
+import { sendSms } from "../../lib/server/sms";
 import { ensureSchema, getDb } from "../../lib/server/db";
 import { normalizePhone } from "../../lib/server/accounts";
 import { firstError, hasErrors, limits, validateDelivery, validateGiftMessage } from "../../lib/validation";
@@ -128,7 +132,8 @@ export async function GET() {
               gifts.id::text AS gift_id, gifts.recipient_name AS gift_recipient_name,
               gifts.note AS gift_note, gifts.unlock_at AS gift_unlock_at,
               gifts.media_type AS gift_media_type, gifts.media_file_name AS gift_media_name,
-              gifts.opened_at AS gift_opened_at
+              gifts.opened_at AS gift_opened_at, gifts.message_code AS gift_message_code,
+              gifts.recipient_notified_at AS gift_recipient_notified_at
          FROM orders
          JOIN app_users users ON users.id = orders.customer_id
          JOIN customer_profiles profiles ON profiles.user_id = orders.customer_id
@@ -206,6 +211,8 @@ export async function GET() {
       } : {}),
       ...(row.gift_id ? { giftId: row.gift_id } : {}),
       ...(row.gift_opened_at ? { giftOpenedAt: new Date(row.gift_opened_at).toISOString() } : {}),
+      ...(row.gift_message_code ? { giftMessageCode: formatGiftCode(row.gift_message_code) } : {}),
+      ...(row.gift_recipient_notified_at ? { giftRecipientNotifiedAt: new Date(row.gift_recipient_notified_at).toISOString() } : {}),
       ...(row.gift_id && repliesByGift.has(row.gift_id) ? { giftReplyCount: repliesByGift.get(row.gift_id)!.length } : {}),
       ...(row.gift_id && session.user.roles.includes("customer") ? {
         gift: {
@@ -288,6 +295,7 @@ export async function POST(request: Request) {
   const client = await getDb().connect();
   let orderId = "";
   let giftId: string | undefined;
+  let giftCode: string | undefined;
   let orderNumber = "";
   try {
     await client.query("BEGIN");
@@ -391,15 +399,22 @@ export async function POST(request: Request) {
       const mediaBase64 = gift.mediaData.split(",", 2)[1] || "";
       const mediaSize = Buffer.from(mediaBase64, "base64").length;
       if (!mediaSize || mediaSize > limits.giftMediaBytes) throw new Error("Attached media data is invalid.");
+      // A fresh code is checked first; 32^8 codes make a clash very unlikely.
+      for (let attempt = 0; attempt < 5 && !giftCode; attempt += 1) {
+        const candidate = newGiftCode();
+        const taken = await client.query("SELECT 1 FROM gifts WHERE message_code = $1", [candidate]);
+        if (!taken.rowCount) giftCode = candidate;
+      }
+      if (!giftCode) throw new Error("Could not create a gift message code.");
       await client.query(
         `INSERT INTO gifts
            (id, order_id, recipient_name, note, password_hash, unlock_at, media_type, media_content_type,
-            media_file_name, media_storage_key, media_data_base64, media_size_bytes)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+            media_file_name, media_storage_key, media_data_base64, media_size_bytes, message_code)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
         [
           giftId, orderId, delivery.recipientName, gift.note, passwordHash,
           gift.unlockAt, gift.mediaType, giftContentType, gift.mediaName, `postgres:${giftId}`,
-          mediaBase64, mediaSize,
+          mediaBase64, mediaSize, giftCode,
         ],
       );
     }
@@ -420,7 +435,6 @@ export async function POST(request: Request) {
       console.error("[mesbo] New-order notification skipped:", notificationError instanceof Error ? notificationError.message : notificationError);
     }
     await client.query("COMMIT");
-    return NextResponse.json({ id: orderId, orderNumber, giftId }, { status: 201 });
   } catch (orderError) {
     await client.query("ROLLBACK");
     console.error("[mesbo] Order could not be saved:", orderError instanceof Error ? orderError.message : orderError);
@@ -428,4 +442,28 @@ export async function POST(request: Request) {
   } finally {
     client.release();
   }
+
+  // Tell the recipient a gift is on its way, with the message code and the
+  // scanner link. Sent after the order is saved; an SMS failure never undoes it.
+  let recipientNotified = false;
+  if (gift && giftId && giftCode && gift.notifyRecipient !== false) {
+    const sender = (session.user.name || "").trim().split(/\s+/)[0] || "Someone";
+    const recipient = delivery.recipientName.trim().split(/\s+/)[0] || "there";
+    const site = publicSiteUrl(process.env.AUTH_URL || new URL(request.url).origin);
+    try {
+      await sendSms(
+        delivery.phone,
+        `Mesbo: Hi ${recipient}, ${sender} is sending you a gift with a private message. It will arrive soon. ` +
+        `Your message code: ${formatGiftCode(giftCode)}. When it arrives, scan its QR code here: ${site}/scan`,
+      );
+      await getDb().query("UPDATE gifts SET recipient_notified_at = now() WHERE id = $1", [giftId]);
+      recipientNotified = true;
+    } catch (smsError) {
+      console.error("[mesbo] Gift-coming SMS failed:", smsError instanceof Error ? smsError.message : smsError);
+    }
+  }
+  return NextResponse.json(
+    { id: orderId, orderNumber, giftId, ...(giftCode ? { messageCode: formatGiftCode(giftCode), recipientNotified } : {}) },
+    { status: 201 },
+  );
 }

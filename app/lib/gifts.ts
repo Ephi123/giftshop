@@ -7,6 +7,8 @@ export type GiftRecord = {
   mediaName: string;
   mediaType: "video" | "audio";
   mediaData: string;
+  // Text the recipient that a gift is coming (with the message code and /scan link).
+  notifyRecipient?: boolean;
 };
 
 export const giftStorageKey = "little-moments-gifts";
@@ -23,7 +25,8 @@ export function isGiftRecord(value: unknown): value is GiftRecord {
     Number.isFinite(Date.parse(record.unlockAt)) &&
     typeof record.mediaName === "string" &&
     (record.mediaType === "video" || record.mediaType === "audio") &&
-    typeof record.mediaData === "string"
+    typeof record.mediaData === "string" &&
+    (record.notifyRecipient === undefined || typeof record.notifyRecipient === "boolean")
   );
 }
 

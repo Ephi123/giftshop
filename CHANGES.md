@@ -1,3 +1,31 @@
+# Changes — "gift on its way" SMS and the gift scanner
+
+- **Message code:** every gift gets an 8-character code (no 0/O/1/I), e.g.
+  `K7QM-3XHP`. It's shown under the printed QR card and in the SMS.
+- **SMS to the recipient** when the order is placed: "Hi Hanna, Abebe is
+  sending you a gift with a private message. It will arrive soon. Your message
+  code: K7QM-3XHP. When it arrives, scan its QR code here: <site>/scan".
+  On by default, with a checkbox in the composer to keep it a surprise. Sent
+  after the order is saved; an SMS failure never blocks the order.
+- **Scanner page `/scan`:** live camera scanning (built-in BarcodeDetector
+  where the browser has it, jsQR otherwise), "take or choose a photo of the
+  QR", and a box to type the message code. Only Mesbo gift links are opened;
+  other QR codes are refused.
+- `/m/<code>` finds a gift by its message code and opens the gift page.
+- Buyer's order shows "✓ Hanna was texted" (or "Not texted (surprise)"); admin
+  sees "Recipient texted <date>".
+- In development the mock SMS provider logs messages to the server console.
+- Migration 009 adds `gifts.message_code` (unique) and
+  `gifts.recipient_notified_at`, and gives existing gifts a code.
+
+Tested with headless Chrome against PostgreSQL 16 (14 checks passed): order
+with SMS (text, code and link checked), surprise order with no SMS, QR card
+code, scanning a photo of the printed QR, live camera scan (fake camera fed
+the printed QR), refusing a non-Mesbo QR, typed code, unknown code. Migration
+009 tested on a database with an existing gift.
+
+---
+
 # Changes — phone sign-up sets a password
 
 - Phone sign-up now asks the person to **create a password** after the SMS

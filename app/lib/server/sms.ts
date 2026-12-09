@@ -9,7 +9,11 @@ type AfroMessageResponse = {
 
 export async function sendSms(phone: string, message: string): Promise<{ mocked: boolean }> {
   const provider = process.env.SMS_PROVIDER || "mock";
-  if (provider === "mock") return { mocked: true };
+  if (provider === "mock") {
+    // Development only: show what would have been sent.
+    if (process.env.NODE_ENV !== "production") console.info(`[mesbo] SMS (mock) to ${phone}: ${message}`);
+    return { mocked: true };
+  }
   if (provider !== "afromessage") {
     throw new Error(`Unsupported SMS_PROVIDER "${provider}".`);
   }
