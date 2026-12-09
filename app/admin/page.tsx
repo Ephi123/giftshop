@@ -21,6 +21,7 @@ import {
   formatPrice,
   getProductStock,
   sortProductsByNewest,
+  deliveryMapLink,
 } from "../lib/shop";
 import type { OrderStatus, Product, ProductColor, ShopOrder } from "../lib/shop";
 
@@ -1242,6 +1243,9 @@ export default function AdminPage() {
                           {order.delivery.city}, {order.delivery.region}{order.delivery.postalCode ? ` ${order.delivery.postalCode}` : ""}<br />
                           {order.delivery.country}
                         </address>
+                        {deliveryMapLink(order.delivery) && (
+                          <a className="map-link" href={deliveryMapLink(order.delivery)!} target="_blank" rel="noreferrer">📍 Pinned location on map</a>
+                        )}
                       </div>
                     )}
                     <div className="admin-order-lines">

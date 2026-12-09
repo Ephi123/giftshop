@@ -48,7 +48,19 @@ export type DeliveryAddress = {
   region: string;
   postalCode: string;
   country: string;
+  /** Optional map pin the customer dropped for the delivery spot. */
+  latitude?: number | null;
+  longitude?: number | null;
 };
+
+/** Text fields of a delivery address (everything but the map pin). */
+export type DeliveryTextField = Exclude<keyof DeliveryAddress, "latitude" | "longitude">;
+
+/** A link that opens the pinned spot in the phone's maps app, with directions available. */
+export function deliveryMapLink(delivery: Pick<DeliveryAddress, "latitude" | "longitude">): string | null {
+  if (typeof delivery.latitude !== "number" || typeof delivery.longitude !== "number") return null;
+  return `https://www.google.com/maps/search/?api=1&query=${delivery.latitude},${delivery.longitude}`;
+}
 
 export type OrderItem = {
   id: string;
@@ -353,7 +365,9 @@ function isDeliveryAddress(value: unknown): value is DeliveryAddress {
     typeof record.city === "string" &&
     typeof record.region === "string" &&
     typeof record.postalCode === "string" &&
-    typeof record.country === "string"
+    typeof record.country === "string" &&
+    (record.latitude == null || typeof record.latitude === "number") &&
+    (record.longitude == null || typeof record.longitude === "number")
   );
 }
 
@@ -454,7 +468,18 @@ export function productImageForOptions(product: Product, options: Record<string,
   return selectedColor?.images?.[0] || product.image;
 }
 
-export class ProductStockLimitError extends Error {}
+export class ProductStockLimitError extends Error {
+  constructor(readonly productName: string, readonly remaining: number) {
+    super(remaining <= 0 ? `${productName} is sold out.` : `Only ${remaining} ${productName} left in stock.`);
+  }
+
+  /** The message in the visitor's language. */
+  translated(t: (text: string, vars?: Record<string, string | number>) => string): string {
+    return this.remaining <= 0
+      ? t("{name} is sold out.", { name: this.productName })
+      : t("Only {count} {name} left in stock.", { count: this.remaining, name: this.productName });
+  }
+}
 
 export function addProductToCart(
   cart: CartState,
@@ -472,9 +497,7 @@ export function addProductToCart(
     .reduce((total, entry) => total + entry.quantity, 0);
   const remaining = getProductStock(product) - alreadyInCart;
   if (quantity <= 0 || !Number.isInteger(quantity) || quantity > remaining) {
-    throw new ProductStockLimitError(
-      remaining <= 0 ? `${product.name} is sold out.` : `Only ${remaining} ${product.name} left in stock.`,
-    );
+    throw new ProductStockLimitError(product.name, remaining);
   }
   return {
     ...cart,

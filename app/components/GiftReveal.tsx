@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { celebrate, prefersReducedMotion } from "./celebrate";
+import { useT } from "./Preferences";
 
 export type RevealItem = { name: string; image: string; quantity: number; options?: Record<string, string> };
 
@@ -11,6 +12,7 @@ export type RevealItem = { name: string; image: string; quantity: number; option
  * light and confetti, and the photo of the gift rises out. Tap to skip.
  */
 export function GiftUnwrap({ senderName, item, onDone }: { senderName?: string; item?: RevealItem; onDone: () => void }) {
+  const t = useT();
   const [phase, setPhase] = useState<"drop" | "open" | "rise" | "leave">("drop");
   const doneRef = useRef(false);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -41,10 +43,10 @@ export function GiftUnwrap({ senderName, item, onDone }: { senderName?: string; 
   }, []);
 
   return (
-    <div className={`gift-unwrap phase-${phase}`} role="dialog" aria-label="Unwrapping your gift" onClick={finish}>
+    <div className={`gift-unwrap phase-${phase}`} role="dialog" aria-label={t("Unwrapping your gift")} onClick={finish}>
       <div className="gift-unwrap-glow" aria-hidden="true" />
       <div className="gift-unwrap-rays" aria-hidden="true" />
-      <p className="gift-unwrap-kicker">{senderName ? `FROM ${senderName.toUpperCase()}, WITH LOVE` : "SOMETHING SPECIAL, JUST FOR YOU"}</p>
+      <p className="gift-unwrap-kicker">{senderName ? t("FROM {name}, WITH LOVE", { name: senderName.toUpperCase() }) : t("SOMETHING SPECIAL, JUST FOR YOU")}</p>
       <div className="gift-unwrap-stage">
         {item?.image && (
           <figure className="gift-unwrap-photo" aria-hidden="true">
@@ -56,13 +58,14 @@ export function GiftUnwrap({ senderName, item, onDone }: { senderName?: string; 
           <span className="gift-unwrap-body" />
         </div>
       </div>
-      <p className="gift-unwrap-hint">Tap to skip</p>
+      <p className="gift-unwrap-hint">{t("Tap to skip")}</p>
     </div>
   );
 }
 
 /** The gift's photo, framed like a keepsake print. Several items fan out; tap to flip through. */
 export function GiftPhotos({ items }: { items: RevealItem[] }) {
+  const t = useT();
   const photos = items.filter((item) => item.image);
   const [index, setIndex] = useState(0);
   if (!photos.length) return null;
@@ -87,11 +90,11 @@ export function GiftPhotos({ items }: { items: RevealItem[] }) {
             const rect = event.currentTarget.getBoundingClientRect();
             celebrate({ heartsOnly: true, count: 18, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
           }}
-          aria-label={photos.length > 1 ? `Your gift: ${current.name}. Show the next item` : `Your gift: ${current.name}`}
+          aria-label={photos.length > 1 ? t("Your gift: {name}. Show the next item", { name: current.name }) : t("Your gift: {name}", { name: current.name })}
         >
           <img src={current.image} alt={current.name} key={current.image} />
           <span className="gift-photo-caption">
-            <small>YOUR GIFT</small>
+            <small>{t("YOUR GIFT")}</small>
             <b>{current.name}{current.quantity > 1 ? ` × ${current.quantity}` : ""}</b>
             {options && <em>{options}</em>}
           </span>

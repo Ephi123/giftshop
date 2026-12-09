@@ -1,4 +1,4 @@
-@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=DM+Serif+Display:ital@0;1&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=DM+Serif+Display:ital@0;1&family=Noto+Sans+Ethiopic:wght@400;500;600;700&family=Noto+Serif+Ethiopic:wght@400;600&display=swap");
 
 :root {
   --ink: #232722;
@@ -6,8 +6,9 @@
   --paper: #f8f7f2;
   --green: #314b3e;
   --line: #dedfd7;
-  --serif: "DM Serif Display", Georgia, serif;
-  --sans: "DM Sans", Arial, sans-serif;
+  /* The Ethiopic fonts only supply Amharic letters; Latin text keeps DM Sans/Serif. */
+  --serif: "DM Serif Display", "Noto Serif Ethiopic", Georgia, serif;
+  --sans: "DM Sans", "Noto Sans Ethiopic", Arial, sans-serif;
 }
 
 * { box-sizing: border-box; }
@@ -113,6 +114,34 @@ h1 em, h2 em { color: #738171; font-weight: 400; }
 .product-price { color: #596156; }
 .product-details p { margin: 6px 0 0; color: #8a8c84; font-size: 10px; }
 .shop-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 37px; padding-top: 20px; border-top: 1px solid var(--line); color: #777a72; font-family: var(--serif); font-size: 16px; }
+
+/* "Say it the Ethiopian way": each card has a woven border band, inspired by the tibeb on Habesha clothes. */
+.feelings-section { padding: 70px 7.2% 76px; background: #f3f2eb; border-top: 1px solid var(--line); }
+.feelings-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+.feeling-card { --tibeb-a: #2f6b4f; --tibeb-b: #d6a63c; --tibeb-c: #a8433a; position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 7px; min-height: 255px; padding: 30px 24px 22px; overflow: hidden; border: 1px solid var(--line); background: var(--paper); color: var(--ink); font: inherit; text-align: left; cursor: pointer; transition: transform .2s, box-shadow .2s, border-color .2s; }
+.feeling-card::before { content: ""; position: absolute; inset: 0 0 auto; height: 11px; background:
+  linear-gradient(90deg, transparent 0 6px, var(--tibeb-b) 6px 8px, transparent 8px) 0 0 / 14px 11px,
+  repeating-linear-gradient(45deg, var(--tibeb-a) 0 3px, transparent 3px 7px),
+  repeating-linear-gradient(-45deg, var(--tibeb-c) 0 3px, transparent 3px 7px);
+  border-bottom: 2px solid var(--tibeb-b); opacity: .85; }
+.feeling-card:hover, .feeling-card:focus-visible { border-color: #c4b48c; box-shadow: 0 14px 30px #1c2a2014; transform: translateY(-3px); }
+.feeling-card:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+.feeling-symbol { position: absolute; top: 24px; right: 22px; color: var(--tibeb-b); font-size: 22px; }
+.feeling-word { margin-top: 6px; color: var(--green); font-family: "Noto Serif Ethiopic", var(--serif); font-size: 30px; font-weight: 600; line-height: 1.2; }
+.feeling-meaning { color: #5e665b; font-size: 11px; letter-spacing: .02em; }
+.feeling-meaning i { color: #8b957f; }
+.feeling-occasion { color: #8a8c84; font-size: 10px; line-height: 1.5; }
+.feeling-note { margin-top: 8px; padding-left: 11px; border-left: 2px solid var(--tibeb-b); color: #3d4639; font-family: "Noto Serif Ethiopic", var(--serif); font-size: 14px; line-height: 1.6; }
+.feeling-gloss { padding-left: 13px; color: #8a8c84; font-size: 10px; font-style: italic; }
+.feeling-cta { margin-top: auto; padding-top: 12px; color: var(--green); font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.feeling-cta span { display: inline-block; transition: transform .2s; }
+.feeling-card:hover .feeling-cta span { transform: translateX(4px); }
+.feeling-love { --tibeb-a: #a8433a; --tibeb-c: #2f6b4f; }
+.feeling-longing { --tibeb-a: #3e5a7a; --tibeb-b: #c9a95a; }
+.feeling-holiday { --tibeb-a: #d6a63c; --tibeb-b: #2f6b4f; }
+@media (max-width: 900px) { .feelings-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .feelings-section { padding: 50px 6% 56px; } .feelings-grid { grid-template-columns: 1fr; } .feeling-card { min-height: 0; } }
+@media (prefers-reduced-motion: reduce) { .feeling-card, .feeling-cta span { transition: none; } .feeling-card:hover { transform: none; } }
 
 .keepsake-section { display: grid; grid-template-columns: 1fr 1fr; min-height: 525px; margin-top: 8px; background: #eeefe8; }
 .keepsake-art { position: relative; min-height: 480px; overflow: hidden; }
@@ -1354,3 +1383,53 @@ h1 em, h2 em { color: #738171; font-weight: 400; }
 .admin-payment.payment-paid { background: #e3f0df; color: #2f5a35; }
 .admin-payment.payment-pending { background: #fbefd9; color: #8a5a12; }
 .admin-payment.payment-cancelled { background: #f6e2dc; color: #973f28; }
+
+/* ---------- Theme and language switches ---------- */
+.pref-toggles { display: inline-flex; align-items: center; gap: 6px; }
+.pref-toggle {
+  display: grid; min-width: 36px; height: 36px; place-items: center; padding: 0 9px;
+  border: 1px solid #e1e1d8; border-radius: 999px; background: #fcfbf7; color: #485046;
+  font: 600 12px/1 var(--sans); letter-spacing: .02em; cursor: pointer; transition: background .2s, border-color .2s;
+}
+.pref-toggle:hover { border-color: #cfd1c6; background: #f0efe8; }
+.pref-toggle:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.pref-toggle svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.6; }
+.pref-lang span { font-family: "Noto Sans Ethiopic", var(--sans); font-size: 13px; }
+.nav-drawer-panel .pref-toggles { margin-top: 18px; }
+.recipient-topbar .pref-toggles { margin-left: 12px; }
+@media (max-width: 560px) {
+  /* The mobile menu has its own copy of the switches. */
+  .nav-actions .pref-toggles { display: none; }
+  .recipient-topbar .recipient-secure-label { display: none; }
+}
+
+/* Amharic: Ethiopic letters need normal spacing and a little more line height. */
+html[lang="am"] h1, html[lang="am"] h2, html[lang="am"] h3 { letter-spacing: 0; line-height: 1.18; }
+html[lang="am"] .eyebrow, html[lang="am"] .recipient-kicker, html[lang="am"] .hero-image-label,
+html[lang="am"] .hero-side-label, html[lang="am"] .recipient-secure-label { letter-spacing: .02em; }
+html[lang="am"] body { line-height: 1.55; }
+/* Delivery map pin (checkout). */
+.location-field { gap: 8px; }
+.field-label > .location-label { margin: 0; color: #485046; font-size: inherit; font-weight: 500; letter-spacing: 0; }
+.location-label > span { margin-left: 4px; color: #9a9c94; font-size: 10px; font-weight: 400; letter-spacing: .08em; }
+.location-picker { display: grid; gap: 8px; }
+.location-map-wrap { position: relative; }
+.location-map { height: 260px; border: 1px solid #dfe0d8; background: #e8eae2; z-index: 0; }
+.location-map-loading { position: absolute; inset: 0; display: grid; place-items: center; color: #80847b; font-size: 11.5px; pointer-events: none; }
+.location-map .leaflet-control-attribution { font-size: 9px; }
+.location-pin { background: none; border: 0; }
+.location-pin span { position: absolute; left: 3px; top: 0; width: 24px; height: 24px; border: 3px solid #fff; border-radius: 50% 50% 50% 0; background: #b23a2e; box-shadow: 0 3px 8px #0006; transform: rotate(-45deg); }
+.location-pin span::after { content: ""; position: absolute; inset: 6px; border-radius: 50%; background: #fff; }
+.location-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.location-button { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 7px 12px; border: 1px solid #cfd3c8; border-radius: 2px; background: #fbfaf6; color: #314b3e; font: inherit; font-size: 11.5px; font-weight: 500; cursor: pointer; }
+.location-button:hover { border-color: #778575; }
+.location-button:disabled { cursor: progress; opacity: .7; }
+.location-clear { color: #8a4b3f; }
+.location-status { margin: 0; color: #80847b; font-size: 11.5px; font-weight: 400; line-height: 1.45; }
+.location-found { color: #485046; }
+.map-link { display: inline-flex; align-items: center; gap: 4px; color: #314b3e; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+@media (max-width: 560px) { .location-map { height: 220px; } }
+/* Dark mode: darken the map tiles themselves (they are images, so the theme script can't). */
+html[data-theme="dark"] .location-map .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.9); }
+html[data-theme="dark"] .location-map .leaflet-control-attribution { background: #1d221ecc; color: #aab5a5; }
+html[data-theme="dark"] .location-map .leaflet-control-attribution a { color: #9cc7ac; }

@@ -80,16 +80,24 @@ export function ensureSchema(): Promise<void> {
         await client.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS exchange_rate numeric(12, 4)`);
         await client.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS exchange_rate_date date`);
         await client.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS buyer_country char(2)`);
-        await client.query(``);
-        await client.query(`paid`);
-        await client.query(`cancelled: payment never completed
-ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status text NOT NULL DEFAULT 'unpaid'`);
+        // unpaid: placed without online payment (Chapa not configured)
+        // pending: waiting for the Chapa payment; paid; cancelled: payment never completed
+        await client.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status text NOT NULL DEFAULT 'unpaid'`);
         await client.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_at timestamptz`);
         await client.query(`ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_payment_status_check`);
         await client.query(`ALTER TABLE orders ADD CONSTRAINT orders_payment_status_check
   CHECK (payment_status IN ('unpaid', 'pending', 'paid', 'cancelled'))`);
         await client.query(`UPDATE orders SET currency = 'ETB', amount_due = subtotal WHERE amount_due IS NULL`);
         await client.query(`ALTER TABLE gifts ADD COLUMN IF NOT EXISTS notify_recipient boolean NOT NULL DEFAULT true`);
+        // Optional delivery map pin (database/migrations/011-delivery-map-pin.sql).
+        await client.query(`ALTER TABLE order_deliveries ADD COLUMN IF NOT EXISTS latitude double precision`);
+        await client.query(`ALTER TABLE order_deliveries ADD COLUMN IF NOT EXISTS longitude double precision`);
+        await client.query(`ALTER TABLE order_deliveries DROP CONSTRAINT IF EXISTS order_deliveries_map_pin_check`);
+        await client.query(`ALTER TABLE order_deliveries ADD CONSTRAINT order_deliveries_map_pin_check CHECK (
+  (latitude IS NULL AND longitude IS NULL)
+  OR (latitude IS NOT NULL AND longitude IS NOT NULL
+      AND latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180)
+)`);
         await client.query(`CREATE TABLE IF NOT EXISTS payment_attempts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   order_id uuid NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
@@ -119,6 +127,8 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status text NOT NULL DEFAULT
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK").catch(() => undefined);
+        // Let the next request try again rather than caching the failure.
+        globalForPool.mesboSchemaReady = undefined;
         // Usually a permissions problem: run the migration file manually instead.
         console.error(
           "[mesbo] Automatic schema upgrade failed; run the SQL files in database/migrations/.",

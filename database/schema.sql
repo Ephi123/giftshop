@@ -224,7 +224,15 @@ CREATE TABLE order_deliveries (
   city text NOT NULL,
   region text NOT NULL,
   postal_code text NOT NULL,
-  country text NOT NULL
+  country text NOT NULL,
+  -- Optional map pin for the delivery spot.
+  latitude double precision,
+  longitude double precision,
+  CONSTRAINT order_deliveries_map_pin_check CHECK (
+    (latitude IS NULL AND longitude IS NULL)
+    OR (latitude IS NOT NULL AND longitude IS NOT NULL
+      AND latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180)
+  )
 );
 
 CREATE TABLE order_items (

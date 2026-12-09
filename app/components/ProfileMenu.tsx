@@ -2,9 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { signOut, useSession } from "next-auth/react";
+import { useT } from "./Preferences";
 
 export default function ProfileMenu() {
   const { data: session, status } = useSession();
+  const t = useT();
   const user = session?.user;
   const [unreadCount, setUnreadCount] = useState(0);
   const [notificationError, setNotificationError] = useState(false);
@@ -46,9 +48,9 @@ export default function ProfileMenu() {
     };
   }, [user?.id, user?.roles]);
 
-  if (!user?.id) return status === "loading" ? null : <a className="profile-menu-signin" href="/account">Sign in</a>;
+  if (!user?.id) return status === "loading" ? null : <a className="profile-menu-signin" href="/account">{t("Sign in")}</a>;
 
-  const identity = user.name?.trim() || "My profile";
+  const identity = user.name?.trim() || t("My profile");
   const initials = identity
     .split(/\s+/)
     .slice(0, 2)
@@ -67,9 +69,9 @@ export default function ProfileMenu() {
           className="order-notification-link"
           href="/account/orders"
           aria-label={notificationError
-            ? "Order notifications, count unavailable"
-            : `${unreadCount} unread order notifications`}
-          title={notificationError ? "Could not load order notifications" : "Order notifications"}
+            ? t("Order notifications, count unavailable")
+            : t("{count} unread order notifications", { count: unreadCount })}
+          title={notificationError ? t("Could not load order notifications") : t("Order notifications")}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4" />
@@ -78,7 +80,7 @@ export default function ProfileMenu() {
         </a>
       )}
       <details className="profile-menu">
-        <summary aria-label={`Open profile menu for ${identity}`}>
+        <summary aria-label={t("Open profile menu for {name}", { name: identity })}>
           {user.profileImage
             ? <img src={user.profileImage} alt="" />
             : <span className="profile-menu-avatar">{initials}</span>}
@@ -89,18 +91,18 @@ export default function ProfileMenu() {
           <div className="profile-menu-identity">
             <strong>{identity}</strong>
           </div>
-          {user.roles.includes("admin") && <a href="/admin">Admin dashboard</a>}
+          {user.roles.includes("admin") && <a href="/admin">{t("Admin dashboard")}</a>}
           {user.roles.includes("customer") && (
             <a className="profile-menu-orders" href="/account/orders">
               <svg viewBox="0 0 20 20" aria-hidden="true">
                 <path d="M5 8a5 5 0 0 1 10 0c0 5 2 5 2 6H3c0-1 2-1 2-6ZM8 17h4" />
               </svg>
-              <span>Order tracking &amp; notifications</span>
+              <span>{t("Order tracking & notifications")}</span>
             </a>
           )}
-          <a href="/account/profile">Profile details</a>
-          <a href="/account/security">Password &amp; security</a>
-          <button type="button" onClick={() => void handleSignOut()}>Sign out</button>
+          <a href="/account/profile">{t("Profile details")}</a>
+          <a href="/account/security">{t("Password & security")}</a>
+          <button type="button" onClick={() => void handleSignOut()}>{t("Sign out")}</button>
         </div>
       </details>
     </div>

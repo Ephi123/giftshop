@@ -1,3 +1,71 @@
+# Changes — Delivery location on a map
+
+- **Pin the recipient's location.** Checkout has a map (OpenStreetMap,
+  starting over Addis Ababa). The customer zooms in and taps the exact spot,
+  drags the pin to adjust it, or uses "Use my current location". The pin is
+  optional, and the written address is still required.
+- **Address filled in for them.** After a pin is dropped, OpenStreetMap's
+  address lookup fills the street/landmark, sub-city and city boxes. It only
+  fills boxes the customer left empty; the city is replaced only while it
+  still shows the default "Addis Ababa".
+- **Where the pin shows.** The delivery screen, the Admin orders list and the
+  customer's My orders show a "📍 location" link. It opens the spot in Google
+  Maps on the phone, with directions available.
+- **Database.** `order_deliveries.latitude` / `longitude` (both or neither).
+  Run `database/migrations/011-delivery-map-pin.sql`, or let the app add them
+  on its next start.
+- **Map in dark mode.** The map tiles are darkened to match the dark theme.
+- **Third-party services.** Map tiles and the address lookup use
+  OpenStreetMap's free public servers, which are meant for light use. For a
+  busy shop, switch to a paid tile and geocoding provider (the URLs are in
+  `app/components/LocationPicker.tsx`).
+- New dependency: `leaflet` (with `@types/leaflet`).
+
+# Changes — Ethiopian feelings and Habesha photo
+
+- **"Say it the Ethiopian way".** A new home-page section between the shop and
+  the gift-message story, with six feeling cards: ፍቅር (love), ምስጋና
+  (gratitude), እንኳን ደስ አለዎት (congratulations), ናፍቆት (missing someone),
+  መልካም በዓል (holidays) and ምርቃት (blessing). Each shows the Amharic word, when
+  to use it and a short Amharic note. Clicking a card puts that note on the gift
+  message. If the bag has items, it opens checkout straight at the message
+  step. If the bag is empty, it asks the customer to pick a gift first. The
+  feelings live in `app/lib/feelings.ts`. Each card has a woven border band
+  inspired by tibeb, and the band keeps its colours in dark mode.
+- **Habesha friends photo.** The story section now shows a group of Ethiopian
+  friends in Addis Ababa. Photo by Imani Manyara on Unsplash
+  (https://unsplash.com/photos/GjpQMy_gFDM), under the Unsplash License.
+- `tKey("...")` (in `app/lib/i18n`) marks English text that is translated later
+  with `t(variable)`, so `scripts/check-translations.mjs` still finds it.
+
+# Changes — Dark theme and Amharic
+
+- **Dark theme.** A sun/moon switch in the header (and the mobile menu, and
+  the payment, gift and scanner pages). It follows the device's light/dark
+  setting until the visitor picks one, which is remembered in the browser.
+  A script in `<head>` applies it before the page paints, so there's no flash.
+- **How the dark colours are made.** `app/theme-dark.css` is generated from
+  `globals.css` by `node scripts/build-dark-theme.mjs`: every rule that sets a
+  colour gets a dark twin with the lightness flipped and the hue kept. QR
+  codes and the Ethiopian flag stripes are left as they are. **Run the script
+  again after changing colours in `globals.css`.**
+- **Amharic (አማርኛ).** An EN / አማ switch next to the theme switch. The choice
+  is kept in the `mesbo-lang` cookie, so pages, titles and `<html lang>` are
+  rendered in Amharic from the server. Covers the shop, product page, bag and
+  checkout, payment result, sign-in and account pages, My orders, the gift
+  message pages, the thank-you reply and the scanner. Admin and delivery
+  screens stay in English.
+- **How translation works.** Text goes through `t("English text")`; the
+  Amharic is in `app/lib/i18n/am.ts`, keyed by the English. Missing entries
+  fall back to English. Form errors, server errors and My orders
+  notifications are translated where they're shown (templated ones through
+  `amPatterns`). `node scripts/check-translations.mjs` lists text that has no
+  Amharic yet.
+- Noto Sans/Serif Ethiopic are loaded for Amharic letters; Latin text keeps
+  DM Sans and DM Serif Display.
+- Fix: the automatic schema upgrade in `db.ts` contained stray lines from a
+  SQL comment, so it failed and new orders couldn't be saved.
+
 # Changes — Chapa payments in ETB or USD (NBE rate)
 
 - **Chapa hosted checkout.** With `CHAPA_SECRET_KEY` set, placing an order

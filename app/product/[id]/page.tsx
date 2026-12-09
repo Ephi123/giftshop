@@ -12,10 +12,13 @@ import {
   sortProductsByNewest,
 } from "../../lib/shop";
 import { usePricing } from "../../lib/usePricing";
+import { ProductStockLimitError } from "../../lib/shop";
 import type { Product } from "../../lib/shop";
+import { useT } from "../../components/Preferences";
 
 export default function ProductDetailPage() {
   const { price } = usePricing();
+  const t = useT();
   const params = useParams<{ id: string }>();
   const [products, setProducts] = useState<Product[]>([]);
   const [bagCount, setBagCount] = useState<number | undefined>(undefined);
@@ -46,9 +49,9 @@ export default function ProductDetailPage() {
           productResponse.json(),
         ]);
         if (!catalogResponse.ok || !Array.isArray(catalog)) {
-          throw new Error("The product catalog couldn't be loaded.");
+          throw new Error(t("The product catalog couldn't be loaded."));
         }
-        if (!productResponse.ok) throw new Error("This gift is no longer available.");
+        if (!productResponse.ok) throw new Error(t("This gift is no longer available."));
         if (!active) return;
         const currentProduct = selected as Product;
         setProducts(catalog as Product[]);
@@ -57,7 +60,7 @@ export default function ProductDetailPage() {
         setActiveImage(0);
       })
       .catch((loadError: unknown) => {
-        if (active) setError(loadError instanceof Error ? loadError.message : "This product couldn't be loaded.");
+        if (active) setError(loadError instanceof Error ? loadError.message : t("This product couldn't be loaded."));
       });
     return () => { active = false; };
   }, [params.id]);
@@ -104,15 +107,17 @@ export default function ProductDetailPage() {
     if (!product) return;
     try {
       const response = await fetch(`/api/products/${encodeURIComponent(product.id)}`);
-      if (!response.ok) throw new Error("This product is no longer available.");
+      if (!response.ok) throw new Error(t("This product is no longer available."));
       const currentProduct = await response.json() as Product;
       const next = addProductToCart(readCart(), currentProduct, selectedOptions, quantity);
       window.localStorage.setItem(cartStorageKey, JSON.stringify(next));
       setBagCount(Object.values(next).reduce((sum, line) => sum + line.quantity, 0));
-      setNotice(`${product.name} added to your bag.`);
+      setNotice(t("{name} added to your bag.", { name: product.name }));
       setError("");
     } catch (error) {
-      setError(error instanceof Error ? error.message : "Your browser couldn't save this selection.");
+      setError(error instanceof ProductStockLimitError
+        ? error.translated(t)
+        : error instanceof Error ? error.message : t("Your browser couldn't save this selection."));
     }
   }
 
@@ -122,13 +127,13 @@ export default function ProductDetailPage() {
         <a className="wordmark" href="/">
           <span className="brand-en">Mesbo</span><span className="brand-am" lang="am">መስቦ</span>
         </a>
-        <div><p className="eyebrow">A little detour</p><h1>We can&apos;t find<br /><em>that gift.</em></h1><p>{error}</p><a className="button button-dark" href="/">Back to the shop <span>↗</span></a></div>
+        <div><p className="eyebrow">{t("A little detour")}</p><h1>{t("We can't find")}<br /><em>{t("that gift.")}</em></h1><p>{error}</p><a className="button button-dark" href="/">{t("Back to the shop")} <span>↗</span></a></div>
       </main>
     );
   }
 
   if (!product) {
-    return <main className="detail-loading"><span className="ethiopian-color-band" /><p>Finding your little something…</p></main>;
+    return <main className="detail-loading"><span className="ethiopian-color-band" /><p>{t("Finding your little something…")}</p></main>;
   }
 
   const stockQuantity = getProductStock(product);
@@ -137,26 +142,26 @@ export default function ProductDetailPage() {
     <main className="product-detail-page">
       <SiteHeader active="shop" bagCount={bagCount} />
 
-      <div className="ethiopian-color-band" aria-label="Ethiopian-inspired green, gold, and red accent" />
-      <div className="detail-breadcrumb"><a href="/">Home</a><span>/</span><a href="/#shop">Gifts</a><span>/</span><span>{product.category}</span></div>
+      <div className="ethiopian-color-band" aria-label={t("Ethiopian-inspired green, gold, and red accent")} />
+      <div className="detail-breadcrumb"><a href="/">{t("Home")}</a><span>/</span><a href="/#shop">{t("Gifts")}</a><span>/</span><span>{t(product.category)}</span></div>
 
       <section className="detail-hero">
         <div className="detail-gallery">
           <div className="detail-main-image" style={{ backgroundColor: product.color }}>
-            <img key={images[activeImage] || product.image} src={images[activeImage] || product.image} alt={`${product.name}, view ${activeImage + 1}`} />
-            {product.tag && <span className="detail-tag">{product.tag}</span>}
+            <img key={images[activeImage] || product.image} src={images[activeImage] || product.image} alt={t("{name}, view {number}", { name: product.name, number: activeImage + 1 })} />
+            {product.tag && <span className="detail-tag">{t(product.tag)}</span>}
             <span className="detail-image-count">{String(activeImage + 1).padStart(2, "0")} <i>/</i> {String(images.length).padStart(2, "0")}</span>
-            <button type="button" className="detail-zoom-button" onClick={() => setZoomOpen(true)} aria-label="Zoom product image">⌕ <span>Zoom</span></button>
+            <button type="button" className="detail-zoom-button" onClick={() => setZoomOpen(true)} aria-label={t("Zoom product image")}>⌕ <span>{t("Zoom")}</span></button>
           </div>
           {images.length > 1 && (
-            <div className="detail-thumbnails" aria-label="Product images">
+            <div className="detail-thumbnails" aria-label={t("Product images")}>
               {images.map((image, index) => (
                 <button
                   type="button"
                   className={index === activeImage ? "active" : ""}
                   key={image}
                   onClick={() => { setActiveImage(index); setZoomOpen(false); }}
-                  aria-label={`View image ${index + 1}`}
+                  aria-label={t("View image {number}", { number: index + 1 })}
                   aria-pressed={index === activeImage}
                 >
                   <img src={image} alt="" />
@@ -164,19 +169,19 @@ export default function ProductDetailPage() {
               ))}
             </div>
           )}
-          <div className="detail-photo-note"><span>✳</span> A thoughtful find, ready to be gifted</div>
+          <div className="detail-photo-note"><span>✳</span> {t("A thoughtful find, ready to be gifted")}</div>
         </div>
 
         <div className="detail-copy">
-          <div className="detail-origin"><span>GOOD THINGS, THOUGHTFULLY GATHERED</span><i /></div>
-          <p className="detail-category">{product.category}</p>
+          <div className="detail-origin"><span>{t("GOOD THINGS, THOUGHTFULLY GATHERED")}</span><i /></div>
+          <p className="detail-category">{t(product.category)}</p>
           <h1>{product.name}</h1>
-          <div className="detail-price-row"><span className="detail-price">{price(product.price)}</span><span className={`detail-stock-status${stockQuantity === 0 ? " sold-out" : ""}`}>{stockQuantity === 0 ? "Sold out" : `${stockQuantity} in stock`}</span><span className="detail-tax-note">Taxes calculated at checkout</span></div>
-          <p className="detail-description">{product.description} Chosen with care, wrapped with intention, and ready to make somebody&apos;s day.</p>
+          <div className="detail-price-row"><span className="detail-price">{price(product.price)}</span><span className={`detail-stock-status${stockQuantity === 0 ? " sold-out" : ""}`}>{stockQuantity === 0 ? t("Sold out") : t("{count} in stock", { count: stockQuantity })}</span><span className="detail-tax-note">{t("Taxes calculated at checkout")}</span></div>
+          <p className="detail-description">{product.description} {t("Chosen with care, wrapped with intention, and ready to make somebody's day.")}</p>
 
           {product.colors && product.colors.length > 0 && (
             <fieldset className="variant-group color-variant-group">
-              <legend>Color <span>{selectedOptions.Color}</span></legend>
+              <legend>{t("Color")} <span>{selectedOptions.Color && t(selectedOptions.Color)}</span></legend>
               <div className="color-options">
                 {product.colors.map((color) => (
                   <button
@@ -184,11 +189,11 @@ export default function ProductDetailPage() {
                     className={`color-option${selectedOptions.Color === color.name ? " selected" : ""}`}
                     key={color.name}
                     onClick={() => chooseOption("Color", color.name)}
-                    aria-label={color.name}
+                    aria-label={t(color.name)}
                     aria-pressed={selectedOptions.Color === color.name}
                   >
                     <i style={{ backgroundColor: color.hex }} />
-                    <span>{color.name}</span>
+                    <span>{t(color.name)}</span>
                   </button>
                 ))}
               </div>
@@ -197,7 +202,7 @@ export default function ProductDetailPage() {
 
           {product.sizes && product.sizes.length > 0 && (
             <fieldset className="variant-group">
-              <legend>Size <span>{selectedOptions.Size}</span></legend>
+              <legend>{t("Size")} <span>{selectedOptions.Size}</span></legend>
               <div className="size-options">
                 {product.sizes.map((size) => (
                   <button
@@ -213,43 +218,43 @@ export default function ProductDetailPage() {
           )}
 
           <div className="detail-purchase-row">
-            <div className="detail-quantity" aria-label="Choose quantity">
-              <button type="button" aria-label="Decrease quantity" disabled={quantity <= 1} onClick={() => setQuantity((current) => Math.max(1, current - 1))}>−</button>
+            <div className="detail-quantity" aria-label={t("Choose quantity")}>
+              <button type="button" aria-label={t("Decrease quantity")} disabled={quantity <= 1} onClick={() => setQuantity((current) => Math.max(1, current - 1))}>−</button>
               <span>{quantity}</span>
-              <button type="button" aria-label="Increase quantity" disabled={stockQuantity === 0 || quantity >= Math.min(20, stockQuantity)} onClick={() => setQuantity((current) => Math.min(20, stockQuantity, current + 1))}>+</button>
+              <button type="button" aria-label={t("Increase quantity")} disabled={stockQuantity === 0 || quantity >= Math.min(20, stockQuantity)} onClick={() => setQuantity((current) => Math.min(20, stockQuantity, current + 1))}>+</button>
             </div>
-            <button type="button" className="button button-dark detail-add-button" disabled={stockQuantity === 0} onClick={addToBag}>{stockQuantity === 0 ? "Sold out" : "Add to bag"} <span>↗</span></button>
+            <button type="button" className="button button-dark detail-add-button" disabled={stockQuantity === 0} onClick={addToBag}>{stockQuantity === 0 ? t("Sold out") : t("Add to bag")} <span>↗</span></button>
           </div>
-          {notice && <div className="detail-notice" role="status">{notice}<a href="/?bag=1">View bag →</a></div>}
+          {notice && <div className="detail-notice" role="status">{notice}<a href="/?bag=1">{t("View bag")} →</a></div>}
           {error && <p className="form-error" role="alert">{error}</p>}
 
           <div className="detail-delivery-note">
             <span>✦</span>
-            <p><b>Sending it straight to them?</b><br />Add their address and phone at checkout. Include a password-protected video gift QR, too.</p>
+            <p><b>{t("Sending it straight to them?")}</b><br />{t("Add their address and phone at checkout. Include a password-protected video gift QR, too.")}</p>
           </div>
           <div className="detail-culture-note">
             <span className="woven-mark" aria-hidden="true">◇</span>
-            <p>A warm palette inspired by Ethiopia&apos;s green, gold, and red — reimagined for Mesbo.</p>
+            <p>{t("A warm palette inspired by Ethiopia's green, gold, and red — reimagined for Mesbo.")}</p>
           </div>
         </div>
       </section>
 
       <section className="detail-story-strip">
         <span className="ethiopian-color-band" />
-        <p>Thoughtful gifting, with a little more meaning.</p>
-        <a href="/#story">Add a personal video or voice note <span>↗</span></a>
+        <p>{t("Thoughtful gifting, with a little more meaning.")}</p>
+        <a href="/#story">{t("Add a personal video or voice note")} <span>↗</span></a>
       </section>
 
       <section className="related-section">
         <div className="related-heading">
-          <div><p className="eyebrow">A few more lovely things</p><h2>More to make them <em>smile.</em></h2></div>
-          <span>SIMILAR PICKS · {product.category.toUpperCase()}</span>
+          <div><p className="eyebrow">{t("A few more lovely things")}</p><h2>{t("More to make them")} <em>{t("smile.")}</em></h2></div>
+          <span>{t("SIMILAR PICKS")} · {t(product.category).toUpperCase()}</span>
         </div>
         <div className="related-grid">
           {relatedProducts.map((related) => (
             <a className="related-card" href={`/product/${related.id}`} key={related.id}>
               <div style={{ backgroundColor: related.color }}><img src={related.image} alt={related.name} loading="lazy" /></div>
-              <span>{related.category}</span>
+              <span>{t(related.category)}</span>
               <h3>{related.name}</h3>
               <b>{price(related.price)}</b>
             </a>
@@ -261,18 +266,18 @@ export default function ProductDetailPage() {
         <a className="wordmark" href="/">
           <span className="brand-en">Mesbo</span><span className="brand-am" lang="am">መስቦ</span>
         </a>
-        <span>Good things, thoughtfully gathered.</span>
-        <a href="/#shop">Back to all gifts ↑</a>
+        <span>{t("Good things, thoughtfully gathered.")}</span>
+        <a href="/#shop">{t("Back to all gifts")} ↑</a>
       </footer>
 
       {zoomOpen && (
         <div className="image-zoom-backdrop" onMouseDown={(event) => {
           if (event.target === event.currentTarget) setZoomOpen(false);
         }}>
-          <section className="image-zoom-viewer" role="dialog" aria-modal="true" aria-label={`${product.name} enlarged image`}>
-            <button type="button" className="image-zoom-close" onClick={() => setZoomOpen(false)} aria-label="Close image zoom">×</button>
-            <img src={images[activeImage] || product.image} alt={`${product.name}, enlarged view`} />
-            <p>{product.name}{selectedOptions.Color ? ` · ${selectedOptions.Color}` : ""}</p>
+          <section className="image-zoom-viewer" role="dialog" aria-modal="true" aria-label={t("{name} enlarged image", { name: product.name })}>
+            <button type="button" className="image-zoom-close" onClick={() => setZoomOpen(false)} aria-label={t("Close image zoom")}>×</button>
+            <img src={images[activeImage] || product.image} alt={t("{name}, enlarged view", { name: product.name })} />
+            <p>{product.name}{selectedOptions.Color ? ` · ${t(selectedOptions.Color)}` : ""}</p>
           </section>
         </div>
       )}

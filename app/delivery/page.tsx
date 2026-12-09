@@ -5,6 +5,7 @@ import { useSession } from "next-auth/react";
 import SiteHeader from "../components/SiteHeader";
 import { FieldError, Spinner } from "../components/form";
 import { validateOtp } from "../lib/validation";
+import { deliveryMapLink } from "../lib/shop";
 import type { ShopOrder } from "../lib/shop";
 
 type ApplicationState = { applied: boolean; active: boolean };
@@ -219,6 +220,9 @@ export default function DeliveryPage() {
                               <span>RECIPIENT</span>
                               <b>{order.delivery.recipientName} · <a href={`tel:${order.delivery.phone}`}>{order.delivery.phone}</a></b>
                               <p>{order.delivery.addressLine1}{order.delivery.addressLine2 ? `, ${order.delivery.addressLine2}` : ""}, {order.delivery.city}, {order.delivery.region}{order.delivery.postalCode ? ` ${order.delivery.postalCode}` : ""}, {order.delivery.country}</p>
+                              {deliveryMapLink(order.delivery) && (
+                                <a className="map-link" href={deliveryMapLink(order.delivery)!} target="_blank" rel="noreferrer">📍 Open the pinned location in Maps</a>
+                              )}
                             </div>
                           )}
                           <ul className="delivery-items">

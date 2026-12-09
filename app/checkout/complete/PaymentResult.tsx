@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { celebrate } from "../../components/celebrate";
 import { formatMoney } from "../../lib/money";
+import { PreferenceToggles, useT } from "../../components/Preferences";
 
 type PaymentState = {
   orderNumber: string;
@@ -16,6 +17,7 @@ type PaymentState = {
 // Where Chapa sends the buyer back. The payment is checked on our server with
 // Chapa's verify API; this page only shows the result.
 export default function PaymentResult({ orderId }: { orderId: string }) {
+  const t = useT();
   const [state, setState] = useState<PaymentState | null>(null);
   const [error, setError] = useState("");
   const [waitedOut, setWaitedOut] = useState(false);
@@ -70,11 +72,11 @@ export default function PaymentResult({ orderId }: { orderId: string }) {
     try {
       const response = await fetch(`/api/orders/${encodeURIComponent(orderId)}/pay`, { method: "POST" });
       const result = await response.json().catch(() => ({})) as { checkoutUrl?: string; paid?: boolean; error?: string };
-      if (!response.ok) throw new Error(result.error || "We couldn't open the payment page.");
+      if (!response.ok) throw new Error(t(result.error || "We couldn't open the payment page."));
       if (result.checkoutUrl) window.location.assign(result.checkoutUrl);
       else window.location.reload();
     } catch (payError) {
-      setError(payError instanceof Error ? payError.message : "We couldn't open the payment page.");
+      setError(payError instanceof Error ? payError.message : t("We couldn't open the payment page."));
       setPaying(false);
     }
   }
@@ -89,58 +91,59 @@ export default function PaymentResult({ orderId }: { orderId: string }) {
         <a className="wordmark recipient-wordmark" href="/">
           <span className="brand-en">Mesbo</span><span className="brand-am" lang="am">መስቦ</span>
         </a>
-        <span className="recipient-secure-label"><span>✦</span> SECURE PAYMENT · CHAPA</span>
+        <span className="recipient-secure-label"><span>✦</span> {t("SECURE PAYMENT · CHAPA")}</span>
+        <PreferenceToggles />
       </header>
       <section className="recipient-card payment-card" aria-live="polite">
         {error ? (
           <>
             <span className="payment-icon payment-icon-warn" aria-hidden="true">!</span>
-            <h1>Something&apos;s<br /><em>not quite right.</em></h1>
-            <p className="payment-text">{error}</p>
-            <a className="button button-dark" href="/account/orders">Go to My orders <span>→</span></a>
+            <h1>{t("Something's")}<br /><em>{t("not quite right.")}</em></h1>
+            <p className="payment-text">{t(error)}</p>
+            <a className="button button-dark" href="/account/orders">{t("Go to My orders")} <span>→</span></a>
           </>
         ) : !state || (pending && !waitedOut) ? (
           <>
             <span className="spinner spinner-dark" aria-hidden="true" />
-            <p className="recipient-kicker">CONFIRMING WITH CHAPA</p>
-            <h1>Just a<br /><em>moment…</em></h1>
-            <p className="payment-text">We&apos;re checking your payment{state ? ` for order ${state.orderNumber}` : ""}. Please don&apos;t close this page.</p>
+            <p className="recipient-kicker">{t("CONFIRMING WITH CHAPA")}</p>
+            <h1>{t("Just a")}<br /><em>{t("moment…")}</em></h1>
+            <p className="payment-text">{state ? t("We're checking your payment for order {number}. Please don't close this page.", { number: state.orderNumber }) : t("We're checking your payment. Please don't close this page.")}</p>
           </>
         ) : paid ? (
           <>
             <span className="payment-icon" aria-hidden="true">✓</span>
-            <p className="recipient-kicker">PAYMENT RECEIVED</p>
-            <h1>Thank you,<br /><em>it&apos;s on its way.</em></h1>
+            <p className="recipient-kicker">{t("PAYMENT RECEIVED")}</p>
+            <h1>{t("Thank you,")}<br /><em>{t("it's on its way.")}</em></h1>
             <p className="payment-amount">{formatMoney(state.amountDue, state.currency)}</p>
             <p className="payment-text">
-              Order <b>{state.orderNumber}</b> is paid and confirmed.
-              {state.hasGift ? (state.recipientNotified ? " We've texted the recipient that a gift is coming, with their message code." : " Your message is attached; we'll print its QR for the parcel.") : ""}
+              {t("Order {number} is paid and confirmed.", { number: state.orderNumber })}
+              {state.hasGift ? " " + (state.recipientNotified ? t("We've texted the recipient that a gift is coming, with their message code.") : t("Your message is attached; we'll print its QR for the parcel.")) : ""}
             </p>
-            <a className="button button-dark" href="/account/orders">Track my order <span>→</span></a>
-            <a className="text-button" href="/">Back to the shop</a>
+            <a className="button button-dark" href="/account/orders">{t("Track my order")} <span>→</span></a>
+            <a className="text-button" href="/">{t("Back to the shop")}</a>
           </>
         ) : (
           <>
             <span className="payment-icon payment-icon-warn" aria-hidden="true">×</span>
-            <p className="recipient-kicker">{cancelled ? "ORDER EXPIRED" : "PAYMENT NOT COMPLETED"}</p>
-            <h1>{cancelled ? <>This order<br /><em>has expired.</em></> : <>Your payment<br /><em>didn&apos;t go through.</em></>}</h1>
+            <p className="recipient-kicker">{cancelled ? t("ORDER EXPIRED") : t("PAYMENT NOT COMPLETED")}</p>
+            <h1>{cancelled ? <>{t("This order")}<br /><em>{t("has expired.")}</em></> : <>{t("Your payment")}<br /><em>{t("didn't go through.")}</em></>}</h1>
             <p className="payment-text">
               {cancelled
-                ? "It wasn't paid within 2 hours, so it was cancelled and nothing was charged. Please place it again from the shop."
+                ? t("It wasn't paid within 2 hours, so it was cancelled and nothing was charged. Please place it again from the shop.")
                 : waitedOut
-                  ? `We haven't received the payment for order ${state.orderNumber} yet. If you finished paying, it will show as paid in My orders shortly. Otherwise, try again.`
-                  : `Nothing was charged for order ${state.orderNumber}. You can try again; the order is held for 2 hours.`}
+                  ? t("We haven't received the payment for order {number} yet. If you finished paying, it will show as paid in My orders shortly. Otherwise, try again.", { number: state.orderNumber })
+                  : t("Nothing was charged for order {number}. You can try again; the order is held for 2 hours.", { number: state.orderNumber })}
             </p>
             {cancelled
-              ? <a className="button button-dark" href="/">Back to the shop <span>→</span></a>
-              : <button type="button" className="button button-dark" onClick={() => void payAgain()} disabled={paying}>{paying ? "Opening Chapa…" : <>Try paying again <span>↗</span></>}</button>}
-            <a className="text-button" href="/account/orders">My orders</a>
+              ? <a className="button button-dark" href="/">{t("Back to the shop")} <span>→</span></a>
+              : <button type="button" className="button button-dark" onClick={() => void payAgain()} disabled={paying}>{paying ? t("Opening Chapa…") : <>{t("Try paying again")} <span>↗</span></>}</button>}
+            <a className="text-button" href="/account/orders">{t("My orders")}</a>
           </>
         )}
       </section>
       <footer className="recipient-footer">
         <a href="/">Mesbo · መስቦ</a>
-        <span>Payments processed by Chapa</span>
+        <span>{t("Payments processed by Chapa")}</span>
       </footer>
     </main>
   );

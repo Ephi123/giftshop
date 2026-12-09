@@ -44,7 +44,12 @@ type DeliveryInput = {
   region: string;
   postalCode: string;
   country: string;
+  latitude: number | null;
+  longitude: number | null;
 };
+
+const isCoordinate = (value: unknown, limit: number): value is number =>
+  typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= limit;
 
 function isStringRecord(value: unknown): value is Record<string, string> {
   return typeof value === "object" && value !== null && !Array.isArray(value) &&
@@ -81,16 +86,26 @@ function parseDelivery(value: unknown): { delivery: DeliveryInput } | { error: s
     return { error: "Add the recipient's delivery details." };
   }
   const record = value as Record<string, unknown>;
-  const keys: (keyof DeliveryInput)[] = [
+  const keys = [
     "recipientName", "phone", "addressLine1", "addressLine2",
     "city", "region", "postalCode", "country",
-  ];
-  const delivery = Object.fromEntries(
-    keys.map((key) => [key, typeof record[key] === "string" ? String(record[key]).trim() : ""]),
-  ) as DeliveryInput;
+  ] as const;
+  const delivery = {
+    ...Object.fromEntries(keys.map((key) => [key, typeof record[key] === "string" ? String(record[key]).trim() : ""])),
+    latitude: null,
+    longitude: null,
+  } as DeliveryInput;
   const errors = validateDelivery(delivery);
   if (hasErrors(errors)) return { error: firstError(errors) };
   delivery.phone = normalizePhone(delivery.phone);
+  // The map pin is optional; it is kept only when both coordinates are valid.
+  if (record.latitude != null || record.longitude != null) {
+    if (!isCoordinate(record.latitude, 90) || !isCoordinate(record.longitude, 180)) {
+      return { error: "The map pin isn't valid. Move it or remove it and try again." };
+    }
+    delivery.latitude = Math.round(record.latitude * 1e6) / 1e6;
+    delivery.longitude = Math.round(record.longitude * 1e6) / 1e6;
+  }
   return { delivery };
 }
 
@@ -144,6 +159,7 @@ export async function GET(request: Request) {
               deliveries.recipient_name, deliveries.phone AS recipient_phone,
               deliveries.address_line_1, deliveries.address_line_2, deliveries.city,
               deliveries.region, deliveries.postal_code, deliveries.country,
+              deliveries.latitude, deliveries.longitude,
               gifts.id::text AS gift_id, gifts.recipient_name AS gift_recipient_name,
               gifts.note AS gift_note, gifts.unlock_at AS gift_unlock_at,
               gifts.media_type AS gift_media_type, gifts.media_file_name AS gift_media_name,
@@ -222,6 +238,9 @@ export async function GET(request: Request) {
           region: row.region,
           postalCode: row.postal_code,
           country: row.country,
+          ...(row.latitude != null && row.longitude != null
+            ? { latitude: Number(row.latitude), longitude: Number(row.longitude) }
+            : {}),
         },
       } : {}),
       ...(row.gift_id ? { giftId: row.gift_id } : {}),
@@ -404,12 +423,13 @@ export async function POST(request: Request) {
     );
     await client.query(
       `INSERT INTO order_deliveries
-         (order_id, recipient_name, phone, address_line_1, address_line_2, city, region, postal_code, country)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+         (order_id, recipient_name, phone, address_line_1, address_line_2, city, region, postal_code, country,
+          latitude, longitude)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
       [
         orderId, delivery.recipientName, delivery.phone, delivery.addressLine1,
         delivery.addressLine2, delivery.city, delivery.region, delivery.postalCode,
-        delivery.country,
+        delivery.country, delivery.latitude, delivery.longitude,
       ],
     );
     for (const item of items) {

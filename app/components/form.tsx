@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { hasErrors, passwordStrength } from "../lib/validation";
+import { useT } from "./Preferences";
 import type { FieldErrors } from "../lib/validation";
 
 /**
@@ -61,10 +62,11 @@ export function useFormValidation<V, K extends string>(
 }
 
 export function FieldError({ name, message, idPrefix = "field" }: { name: string; message?: string; idPrefix?: string }) {
+  const t = useT();
   if (!message) return null;
   return (
     <span className="field-error" id={`${idPrefix}-${name}-error`} role="alert">
-      {message}
+      {t(message)}
     </span>
   );
 }
@@ -83,6 +85,7 @@ export function CharacterCount({ value, max }: { value: string; max: number }) {
 }
 
 export function PasswordStrengthMeter({ value }: { value: string }) {
+  const t = useT();
   const strength = passwordStrength(value);
   if (!value) return null;
   return (
@@ -90,7 +93,7 @@ export function PasswordStrengthMeter({ value }: { value: string }) {
       <span className="password-strength-bars" aria-hidden="true">
         {[1, 2, 3, 4].map((step) => <i key={step} className={step <= strength.score ? "on" : ""} />)}
       </span>
-      {strength.label}
+      {t(strength.label)}
     </span>
   );
 }

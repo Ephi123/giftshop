@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { limits } from "../lib/validation";
+import { useT } from "./Preferences";
 
 type Kind = "audio" | "video";
 
@@ -41,6 +42,7 @@ export default function MessageRecorder({
   disabled?: boolean;
   label?: string;
 }) {
+  const t = useT();
   const [supported, setSupported] = useState(false);
   const [phase, setPhase] = useState<"idle" | "preview" | "recording">("idle");
   const [seconds, setSeconds] = useState(0);
@@ -125,7 +127,9 @@ export default function MessageRecorder({
         const extension = type.includes("mp4") ? (kind === "video" ? "mp4" : "m4a") : type.includes("ogg") ? "ogg" : "webm";
         const blob = new Blob(chunks, { type });
         if (!blob.size) {
-          setError(`Nothing was recorded. Check your ${kind === "video" ? "camera" : "microphone"} and try again.`);
+          setError(kind === "video"
+            ? "Nothing was recorded. Check your camera and try again."
+            : "Nothing was recorded. Check your microphone and try again.");
           return;
         }
         onRecorded(new File([blob], `${kind === "video" ? "video-message" : "voice-note"}.${extension}`, { type }));
@@ -177,18 +181,18 @@ export default function MessageRecorder({
           {phase === "preview" ? (
             <>
               <button type="button" className="record-button record-start" onClick={() => void start()}>
-                <span className="record-mic" aria-hidden="true">●</span> Start recording
+                <span className="record-mic" aria-hidden="true">●</span> {t("Start recording")}
               </button>
-              <button type="button" className="record-button" onClick={() => void flipCamera()}>Flip camera</button>
-              <button type="button" className="text-button" onClick={cancel}>Cancel</button>
+              <button type="button" className="record-button" onClick={() => void flipCamera()}>{t("Flip camera")}</button>
+              <button type="button" className="text-button" onClick={cancel}>{t("Cancel")}</button>
             </>
           ) : (
             <button type="button" className="record-button recording" onClick={stop}>
-              <span className="record-dot" aria-hidden="true" /> Stop and use this video
+              <span className="record-dot" aria-hidden="true" /> {t("Stop and use this video")}
             </button>
           )}
         </div>
-        {error && <span className="field-error" role="alert">{error}</span>}
+        {error && <span className="field-error" role="alert">{t(error)}</span>}
       </div>
     );
   }
@@ -198,7 +202,7 @@ export default function MessageRecorder({
       {phase === "recording" ? (
         <button type="button" className="record-button recording" onClick={stop}>
           <span className="record-dot" aria-hidden="true" />
-          Stop recording · {clock(seconds)} / {clock(maxSeconds)}
+          {t("Stop recording")} · {clock(seconds)} / {clock(maxSeconds)}
         </button>
       ) : (
         <button
@@ -208,10 +212,10 @@ export default function MessageRecorder({
           disabled={disabled}
         >
           <span className="record-mic" aria-hidden="true">{kind === "video" ? "▶" : "●"}</span>
-          {label || (kind === "video" ? "Record a video" : "Record a voice note")}
+          {label || (kind === "video" ? t("Record a video") : t("Record a voice note"))}
         </button>
       )}
-      {error && <span className="field-error" role="alert">{error}</span>}
+      {error && <span className="field-error" role="alert">{t(error)}</span>}
     </div>
   );
 }

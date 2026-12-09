@@ -4,8 +4,9 @@ import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { signIn, signOut, useSession } from "next-auth/react";
 import SiteHeader from "../components/SiteHeader";
 import GiftQrCard from "../components/GiftQrCard";
+import { usePreferences } from "../components/Preferences";
 import { FieldError, FieldHint, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
-import { customerStorageKey } from "../lib/shop";
+import { customerStorageKey, deliveryMapLink } from "../lib/shop";
 import { formatForBuyer, formatMoney } from "../lib/money";
 import {
   limits,
@@ -85,6 +86,8 @@ const paymentLabels: Record<string, string> = {
 
 export default function AccountView({ view }: { view: "home" | "profile" | "security" | "orders" }) {
   const { data: session, status, update } = useSession();
+  const { t, lang } = usePreferences();
+  const dateLocale = lang === "am" ? "am-ET" : [];
   const googleOAuthEnabled = process.env.NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED === "true";
   const [orders, setOrders] = useState<ShopOrder[]>([]);
   const [notifications, setNotifications] = useState<AccountNotification[]>([]);
@@ -595,34 +598,35 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
   }
 
   if (status === "loading") {
-    return <main className="portal-shell"><p className="eyebrow">Loading your account…</p></main>;
+    return <main className="portal-shell"><p className="eyebrow">{t("Loading your account…")}</p></main>;
   }
 
   return (
     <main className="portal-shell">
       <SiteHeader active={view === "orders" ? "orders" : "account"} />
       <section className="portal-hero">
-        <p className="eyebrow"><span className="eyebrow-mark">✳</span> {view === "home" ? "Your little corner" : view === "profile" ? "Profile settings" : view === "security" ? "Account security" : "Order tracking"}</p>
+        <p className="eyebrow"><span className="eyebrow-mark">✳</span> {view === "home" ? t("Your little corner") : view === "profile" ? t("Profile settings") : view === "security" ? t("Account security") : t("Order tracking")}</p>
         <h1>
           {view === "home"
-            ? customer ? `Hello, ${customer.name.split(" ")[0]}.` : "A little account,"
-            : view === "profile" ? "Your details."
-              : view === "security" ? "Your account, protected."
-                : "Your orders."}
+            ? customer ? t("Hello, {name}.", { name: customer.name.split(" ")[0] }) : t("A little account,")
+            : view === "profile" ? t("Your details.")
+              : view === "security" ? t("Your account, protected.")
+                : t("Your orders.")}
           <br />
-          <em>{view === "home" ? customer ? "your orders." : "a lot of lovely." : view === "orders" ? "on their way." : "made personal."}</em>
+          <em>{view === "home" ? customer ? t("your orders.") : t("a lot of lovely.") : view === "orders" ? t("on their way.") : t("made personal.")}</em>
         </h1>
         <p>
           {view === "home"
-            ? "Sign in with your email or phone and password, or sign up with your phone or Google. Verify a phone number before checkout."
-            : view === "profile" ? "Update your name and profile picture."
-              : view === "security" ? "Manage your password and keep your account secure."
-                : "Follow each gift’s delivery progress and see updates from Mesbo."}
+            ? t("Sign in with your email or phone and password, or sign up with your phone or Google. Verify a phone number before checkout.")
+            : view === "profile" ? t("Update your name and profile picture.")
+              : view === "security" ? t("Manage your password and keep your account secure.")
+                : t("Follow each gift’s delivery progress and see updates from Mesbo.")}
         </p>
       </section>
 
-      {error && <p className="portal-error" role="alert">{error}</p>}
-      {notice && <p className="admin-notice" role="status">{notice}</p>}
+      {/* Messages are stored in English and shown in the visitor's language. */}
+      {error && <p className="portal-error" role="alert">{t(error)}</p>}
+      {notice && <p className="admin-notice" role="status">{t(notice)}</p>}
 
       {session?.user?.id && (view === "profile" || view === "security") && (
         <section
@@ -631,62 +635,62 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
         >
           {view === "profile" && (
             <section className="profile-settings">
-            <p className="eyebrow">Your profile</p>
-            <h2>Account details</h2>
+            <p className="eyebrow">{t("Your profile")}</p>
+            <h2>{t("Account details")}</h2>
             <form className="phone-signin-form" onSubmit={(event) => void updateProfile(event)} noValidate>
               <div className="profile-picture-editor">
                 {profileImage
-                  ? <img src={profileImage} alt="Your profile" />
+                  ? <img src={profileImage} alt={t("Your profile")} />
                   : <span aria-hidden="true">{profileName.split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() || "").join("")}</span>}
                 <div>
-                  <label className="field-label">Profile picture
+                  <label className="field-label">{t("Profile picture")}
                     <input type="file" accept="image/*" onChange={chooseProfileImage} disabled={profileImageBusy} />
                   </label>
-                  <small>Images are resized and saved as a private JPEG, up to 450 KB.</small>
-                  {profileImage && <button type="button" className="text-button" onClick={() => setProfileImage(null)}>Remove picture</button>}
+                  <small>{t("Images are resized and saved as a private JPEG, up to 450 KB.")}</small>
+                  {profileImage && <button type="button" className="text-button" onClick={() => setProfileImage(null)}>{t("Remove picture")}</button>}
                 </div>
               </div>
-              <label className="field-label">Full name
+              <label className="field-label">{t("Full name")}
                 <input value={profileName} onChange={(event) => setProfileName(event.target.value)} maxLength={limits.personName.max} autoComplete="name" {...profileForm.field("name", "profile")} />
                 <FieldError idPrefix="profile" name="name" message={profileForm.errors.name} />
               </label>
-              <label className="field-label">Email
-                <input value={session.user.email || "Not connected"} readOnly />
+              <label className="field-label">{t("Email")}
+                <input value={session.user.email || t("Not connected")} readOnly />
               </label>
-              <label className="field-label">Phone number
-                <input value={session.user.phone || "Not verified"} readOnly />
+              <label className="field-label">{t("Phone number")}
+                <input value={session.user.phone || t("Not verified")} readOnly />
               </label>
-              <SubmitButton busy={profileBusy || profileImageBusy} busyLabel={profileImageBusy ? "Preparing picture…" : "Saving…"}>Save profile</SubmitButton>
+              <SubmitButton busy={profileBusy || profileImageBusy} busyLabel={profileImageBusy ? t("Preparing picture…") : t("Saving…")}>{t("Save profile")}</SubmitButton>
             </form>
             </section>
           )}
           {view === "security" && (
             <section className="profile-security">
-            <p className="eyebrow">Account security</p>
-            <h2>{session.user.mustChangePassword ? "Change your temporary password" : "Set or change password"}</h2>
-            {session.user.mustChangePassword && <p className="form-error">Set a new password before accessing your account features.</p>}
-            {!session.user.email && !session.user.phoneVerified && <p className="demo-warning">Verify a phone number before setting a password.</p>}
+            <p className="eyebrow">{t("Account security")}</p>
+            <h2>{session.user.mustChangePassword ? t("Change your temporary password") : t("Set or change password")}</h2>
+            {session.user.mustChangePassword && <p className="form-error">{t("Set a new password before accessing your account features.")}</p>}
+            {!session.user.email && !session.user.phoneVerified && <p className="demo-warning">{t("Verify a phone number before setting a password.")}</p>}
             <form className="phone-signin-form" onSubmit={(event) => void updatePassword(event)} noValidate>
               {!session.user.mustChangePassword && (
-                <label className="field-label">Current password
+                <label className="field-label">{t("Current password")}
                   <input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" {...passwordForm.field("currentPassword", "security")} />
                   {passwordForm.errors.currentPassword
                     ? <FieldError idPrefix="security" name="currentPassword" message={passwordForm.errors.currentPassword} />
-                    : <FieldHint>Signed up with phone or Google and never set one? Leave this empty.</FieldHint>}
+                    : <FieldHint>{t("Signed up with phone or Google and never set one? Leave this empty.")}</FieldHint>}
                 </label>
               )}
-              <label className="field-label">New password
+              <label className="field-label">{t("New password")}
                 <input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} {...passwordForm.field("newPassword", "security")} />
                 <PasswordStrengthMeter value={newPassword} />
                 {passwordForm.errors.newPassword
                   ? <FieldError idPrefix="security" name="newPassword" message={passwordForm.errors.newPassword} />
-                  : <FieldHint>At least {limits.accountPassword.min} characters. A short sentence is easy to remember.</FieldHint>}
+                  : <FieldHint>{t("At least {min} characters. A short sentence is easy to remember.", { min: limits.accountPassword.min })}</FieldHint>}
               </label>
-              <label className="field-label">Confirm new password
+              <label className="field-label">{t("Confirm new password")}
                 <input type="password" value={confirmNewPassword} onChange={(event) => setConfirmNewPassword(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} {...passwordForm.field("confirmNewPassword", "security")} />
                 <FieldError idPrefix="security" name="confirmNewPassword" message={passwordForm.errors.confirmNewPassword} />
               </label>
-              <SubmitButton busy={passwordBusy} busyLabel="Saving…" disabled={!session.user.email && !session.user.phoneVerified}>Update password</SubmitButton>
+              <SubmitButton busy={passwordBusy} busyLabel={t("Saving…")} disabled={!session.user.email && !session.user.phoneVerified}>{t("Update password")}</SubmitButton>
             </form>
             </section>
           )}
@@ -695,80 +699,80 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
 
       {view === "home" && !customer && session?.user?.mustChangePassword ? (
         <section className="signin-card">
-          <p className="eyebrow">One last setup step</p>
-          <h2>Change your temporary password.</h2>
-          <p className="demo-warning">Your admin access will be enabled as soon as you set a new password.</p>
-          <a className="button button-dark" href="/account/security">Go to account security <span>↗</span></a>
+          <p className="eyebrow">{t("One last setup step")}</p>
+          <h2>{t("Change your temporary password.")}</h2>
+          <p className="demo-warning">{t("Your admin access will be enabled as soon as you set a new password.")}</p>
+          <a className="button button-dark" href="/account/security">{t("Go to account security")} <span>↗</span></a>
         </section>
       ) : view === "home" && !customer ? (
         <section className="signin-card">
           <p className="eyebrow">
             {codeVerified
-              ? "Phone verified ✓"
+              ? t("Phone verified ✓")
               : codeSent
-              ? "Phone verification"
+              ? t("Phone verification")
               : session?.user?.id
-              ? "Finish setting up your account"
-              : authMode === "email-login" ? "Welcome back" : "Create your account"}
+              ? t("Finish setting up your account")
+              : authMode === "email-login" ? t("Welcome back") : t("Create your account")}
           </p>
           <h2>
             {codeVerified
-              ? codeVerified.hasPassword ? "Choose a new password." : "Create your password."
+              ? codeVerified.hasPassword ? t("Choose a new password.") : t("Create your password.")
               : codeSent
-              ? "Check your phone."
+              ? t("Check your phone.")
               : session?.user?.id
-              ? "Verify your phone."
-              : authMode === "email-login" ? "Sign in to Mesbo." : "Let's make it personal."}
+              ? t("Verify your phone.")
+              : authMode === "email-login" ? t("Sign in to Mesbo.") : t("Let's make it personal.")}
           </h2>
           {!codeSent && !session?.user?.id && authMode !== "phone" ? (
             authMode === "email-signup" ? (
               <form className="phone-signin-form" onSubmit={registerWithEmail} noValidate>
-                <label className="field-label">Your full name
+                <label className="field-label">{t("Your full name")}
                   <input value={name} onChange={(event) => setName(event.target.value)} maxLength={limits.personName.max} autoComplete="name" {...emailSignupForm.field("name", "signup")} />
                   <FieldError idPrefix="signup" name="name" message={emailSignupForm.errors.name} />
                 </label>
-                <label className="field-label">Email
+                <label className="field-label">{t("Email")}
                   <input type="email" inputMode="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" placeholder="name@example.com" {...emailSignupForm.field("email", "signup")} />
                   <FieldError idPrefix="signup" name="email" message={emailSignupForm.errors.email} />
                 </label>
-                <label className="field-label">Password
+                <label className="field-label">{t("Password")}
                   <input type="password" value={emailPassword} onChange={(event) => setEmailPassword(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} {...emailSignupForm.field("password", "signup")} />
                   <PasswordStrengthMeter value={emailPassword} />
                   {emailSignupForm.errors.password
                     ? <FieldError idPrefix="signup" name="password" message={emailSignupForm.errors.password} />
-                    : <FieldHint>At least {limits.accountPassword.min} characters.</FieldHint>}
+                    : <FieldHint>{t("At least {min} characters.", { min: limits.accountPassword.min })}</FieldHint>}
                 </label>
-                <label className="field-label">Confirm password
+                <label className="field-label">{t("Confirm password")}
                   <input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} {...emailSignupForm.field("confirmPassword", "signup")} />
                   <FieldError idPrefix="signup" name="confirmPassword" message={emailSignupForm.errors.confirmPassword} />
                 </label>
-                <SubmitButton busy={authBusy} busyLabel="Creating your account…">Create account</SubmitButton>
-                <p className="form-footnote">You&apos;ll verify a phone number before your first order.</p>
+                <SubmitButton busy={authBusy} busyLabel={t("Creating your account…")}>{t("Create account")}</SubmitButton>
+                <p className="form-footnote">{t("You'll verify a phone number before your first order.")}</p>
                 <div className="auth-switch">
-                  <button type="button" className="text-button" onClick={() => { setError(""); emailSignupForm.reset(); setAuthMode("email-login"); }}>Already have an account? <b>Sign in</b></button>
-                  <button type="button" className="text-button" onClick={() => { setError(""); emailSignupForm.reset(); setAuthMode("phone"); }}>Sign up with phone instead</button>
+                  <button type="button" className="text-button" onClick={() => { setError(""); emailSignupForm.reset(); setAuthMode("email-login"); }}>{t("Already have an account?")} <b>{t("Sign in")}</b></button>
+                  <button type="button" className="text-button" onClick={() => { setError(""); emailSignupForm.reset(); setAuthMode("phone"); }}>{t("Sign up with phone instead")}</button>
                 </div>
               </form>
             ) : (
               <form className="phone-signin-form" onSubmit={signInWithEmail} noValidate>
-                <label className="field-label">Email or phone number
-                  <input value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="username" placeholder="name@example.com or 0912 345 678" {...signInForm.field("login", "signin")} />
+                <label className="field-label">{t("Email or phone number")}
+                  <input value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="username" placeholder={t("name@example.com or 0912 345 678")} {...signInForm.field("login", "signin")} />
                   <FieldError idPrefix="signin" name="login" message={signInForm.errors.login} />
                 </label>
-                <label className="field-label">Password
+                <label className="field-label">{t("Password")}
                   <input type="password" value={emailPassword} onChange={(event) => setEmailPassword(event.target.value)} autoComplete="current-password" {...signInForm.field("password", "signin")} />
                   <FieldError idPrefix="signin" name="password" message={signInForm.errors.password} />
                 </label>
-                <SubmitButton busy={authBusy} busyLabel="Signing in…">Sign in</SubmitButton>
+                <SubmitButton busy={authBusy} busyLabel={t("Signing in…")}>{t("Sign in")}</SubmitButton>
                 <div className="auth-switch">
-                  <button type="button" className="text-button" onClick={() => { setError(""); signInForm.reset(); setAuthMode("phone"); }}>New to Mesbo? <b>Create an account</b></button>
-                  <button type="button" className="text-button" onClick={() => { setError(""); signInForm.reset(); setAuthMode("phone"); }}>Forgot your password? <b>Reset it with a phone code</b></button>
+                  <button type="button" className="text-button" onClick={() => { setError(""); signInForm.reset(); setAuthMode("phone"); }}>{t("New to Mesbo?")} <b>{t("Create an account")}</b></button>
+                  <button type="button" className="text-button" onClick={() => { setError(""); signInForm.reset(); setAuthMode("phone"); }}>{t("Forgot your password?")} <b>{t("Reset it with a phone code")}</b></button>
                 </div>
                 {googleOAuthEnabled && (
                   <>
-                    <div className="signin-divider"><span>or continue with</span></div>
+                    <div className="signin-divider"><span>{t("or continue with")}</span></div>
                     <button type="button" className="google-demo-button" onClick={() => void signInWithGoogle()}>
-                      <span className="google-mark">G</span> Continue with Google
+                      <span className="google-mark">G</span> {t("Continue with Google")}
                     </button>
                   </>
                 )}
@@ -777,30 +781,30 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
           ) : !codeSent ? (
             <>
               <form className="phone-signin-form" onSubmit={requestPhoneCode} noValidate>
-                <label className="field-label">Your full name
-                  <input value={name} onChange={(event) => setName(event.target.value)} placeholder="How should we say hello?" maxLength={limits.personName.max} autoComplete="name" {...phoneForm.field("name", "phone")} />
+                <label className="field-label">{t("Your full name")}
+                  <input value={name} onChange={(event) => setName(event.target.value)} placeholder={t("How should we say hello?")} maxLength={limits.personName.max} autoComplete="name" {...phoneForm.field("name", "phone")} />
                   <FieldError idPrefix="phone" name="name" message={phoneForm.errors.name} />
                 </label>
-                <label className="field-label">Phone number
+                <label className="field-label">{t("Phone number")}
                   <input type="tel" inputMode="tel" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="0912 345 678" autoComplete="tel" {...phoneForm.field("phone", "phone")} />
                   {phoneForm.errors.phone
                     ? <FieldError idPrefix="phone" name="phone" message={phoneForm.errors.phone} />
-                    : <FieldHint>We&apos;ll text you a 6-digit code. Ethiopian numbers can start with 09 or 07.</FieldHint>}
+                    : <FieldHint>{t("We'll text you a 6-digit code. Ethiopian numbers can start with 09 or 07.")}</FieldHint>}
                 </label>
-                <SubmitButton busy={authBusy} busyLabel="Sending code…">Send phone code</SubmitButton>
+                <SubmitButton busy={authBusy} busyLabel={t("Sending code…")}>{t("Send phone code")}</SubmitButton>
               </form>
               {!session?.user?.id && googleOAuthEnabled && (
                 <>
-                  <div className="signin-divider"><span>or sign up with</span></div>
+                  <div className="signin-divider"><span>{t("or sign up with")}</span></div>
                   <button type="button" className="google-demo-button" onClick={() => void signInWithGoogle()}>
-                    <span className="google-mark">G</span> Sign up with Google
+                    <span className="google-mark">G</span> {t("Sign up with Google")}
                   </button>
                 </>
               )}
               {!session?.user?.id && (
                 <div className="auth-switch">
-                  <button type="button" className="text-button" onClick={() => { setError(""); phoneForm.reset(); setAuthMode("email-login"); }}>Already have an account? <b>Sign in</b></button>
-                  <button type="button" className="text-button" onClick={() => { setError(""); phoneForm.reset(); setAuthMode("email-signup"); }}>Sign up with email instead</button>
+                  <button type="button" className="text-button" onClick={() => { setError(""); phoneForm.reset(); setAuthMode("email-login"); }}>{t("Already have an account?")} <b>{t("Sign in")}</b></button>
+                  <button type="button" className="text-button" onClick={() => { setError(""); phoneForm.reset(); setAuthMode("email-signup"); }}>{t("Sign up with email instead")}</button>
                 </div>
               )}
             </>
@@ -809,109 +813,109 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
               <p className="demo-code-note" aria-live="polite">
                 {codeVerified.existingAccount
                   ? codeVerified.hasPassword
-                    ? <><b>{phone}</b> already has a Mesbo account. Choose a new password to sign in. It replaces your old one.</>
-                    : <><b>{phone}</b> already has a Mesbo account. Set a password so you can sign in with your phone number next time.</>
-                  : <>Next time, sign in with <b>{phone}</b> and this password.</>}
+                    ? t("{phone} already has a Mesbo account. Choose a new password to sign in. It replaces your old one.", { phone })
+                    : t("{phone} already has a Mesbo account. Set a password so you can sign in with your phone number next time.", { phone })
+                  : t("Next time, sign in with {phone} and this password.", { phone })}
               </p>
-              <label className="field-label">Password
+              <label className="field-label">{t("Password")}
                 <input type="password" value={phonePassword} onChange={(event) => setPhonePassword(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} autoFocus {...phonePasswordForm.field("password", "phonepw")} />
                 <PasswordStrengthMeter value={phonePassword} />
                 {phonePasswordForm.errors.password
                   ? <FieldError idPrefix="phonepw" name="password" message={phonePasswordForm.errors.password} />
-                  : <FieldHint>At least {limits.accountPassword.min} characters. A short sentence is easy to remember.</FieldHint>}
+                  : <FieldHint>{t("At least {min} characters. A short sentence is easy to remember.", { min: limits.accountPassword.min })}</FieldHint>}
               </label>
-              <label className="field-label">Confirm password
+              <label className="field-label">{t("Confirm password")}
                 <input type="password" value={phonePasswordConfirm} onChange={(event) => setPhonePasswordConfirm(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} {...phonePasswordForm.field("confirmPassword", "phonepw")} />
                 <FieldError idPrefix="phonepw" name="confirmPassword" message={phonePasswordForm.errors.confirmPassword} />
               </label>
               <input type="text" value={phone} autoComplete="username" readOnly hidden />
-              <SubmitButton busy={authBusy} busyLabel="Creating your account…">{codeVerified.existingAccount ? "Save password and sign in" : "Create account"}</SubmitButton>
+              <SubmitButton busy={authBusy} busyLabel={t("Creating your account…")}>{codeVerified.existingAccount ? t("Save password and sign in") : t("Create account")}</SubmitButton>
               <div className="auth-switch">
-                <button type="button" className="text-button" onClick={() => { setCodeVerified(null); setCodeSent(false); setCode(""); setDemoCode(""); setPhonePassword(""); setPhonePasswordConfirm(""); setError(""); phonePasswordForm.reset(); setChallengePurpose(null); }}>Start over with another number</button>
+                <button type="button" className="text-button" onClick={() => { setCodeVerified(null); setCodeSent(false); setCode(""); setDemoCode(""); setPhonePassword(""); setPhonePasswordConfirm(""); setError(""); phonePasswordForm.reset(); setChallengePurpose(null); }}>{t("Start over with another number")}</button>
               </div>
             </form>
           ) : (
             <form className="phone-signin-form otp-verification-form" onSubmit={verifyPhoneCode} noValidate>
               <p className="demo-code-note" aria-live="polite">
                 {demoCode
-                  ? <>Test mode: your code is <b>{demoCode}</b>. No SMS was sent to <b>{phone}</b>.</>
-                  : <>We sent a 6-digit code to <b>{phone}</b>. It expires in 10 minutes.</>}
+                  ? t("Test mode: your code is {code}. No SMS was sent to {phone}.", { code: demoCode, phone })
+                  : t("We sent a 6-digit code to {phone}. It expires in 10 minutes.", { phone })}
               </p>
-              <label className="field-label">Verification code
+              <label className="field-label">{t("Verification code")}
                 <input className="otp-input" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="••••••" maxLength={6} autoFocus {...otpForm.field("code", "otp")} />
                 <FieldError idPrefix="otp" name="code" message={otpForm.errors.code} />
               </label>
-              <SubmitButton busy={authBusy} busyLabel="Verifying…">{challengePurpose === "signup" ? "Verify and continue" : "Verify phone"}</SubmitButton>
+              <SubmitButton busy={authBusy} busyLabel={t("Verifying…")}>{challengePurpose === "signup" ? t("Verify and continue") : t("Verify phone")}</SubmitButton>
               <div className="auth-switch">
                 <button type="button" className="text-button" disabled={resendIn > 0 || authBusy} onClick={() => void sendPhoneCode(challengePurpose || "signup")}>
-                  {resendIn > 0 ? `Resend code in ${resendIn}s` : "Resend code"}
+                  {resendIn > 0 ? t("Resend code in {seconds}s", { seconds: resendIn }) : t("Resend code")}
                 </button>
-                <button type="button" className="text-button" onClick={() => { setCodeSent(false); setCode(""); setDemoCode(""); setError(""); otpForm.reset(); setChallengePurpose(null); }}>Change phone number</button>
+                <button type="button" className="text-button" onClick={() => { setCodeSent(false); setCode(""); setDemoCode(""); setError(""); otpForm.reset(); setChallengePurpose(null); }}>{t("Change phone number")}</button>
               </div>
             </form>
           )}
           <p className="demo-warning">
             {session?.user?.id
-              ? "Verify your phone number to complete setup and place orders."
+              ? t("Verify your phone number to complete setup and place orders.")
               : authMode === "email-login"
-                ? "Sign in with your email or phone number and password."
+                ? t("Sign in with your email or phone number and password.")
                 : codeVerified
-                  ? "Your password keeps your account safe. You'll use it with your phone number to sign in."
-                  : "Sign up with your phone number: we text you a code, then you create a password."}
+                  ? t("Your password keeps your account safe. You'll use it with your phone number to sign in.")
+                  : t("Sign up with your phone number: we text you a code, then you create a password.")}
           </p>
         </section>
       ) : view === "orders" && customer ? (
         <section className="account-content" id="orders">
           <div className="account-summary">
             <div>
-              <p className="eyebrow">Signed in with {customer.provider === "google" ? "Google" : customer.provider === "email" ? (customer.email ? "email and password" : "phone and password") : "verified phone"}</p>
+              <p className="eyebrow">{customer.provider === "google" ? t("Signed in with Google") : customer.provider === "email" ? (customer.email ? t("Signed in with email and password") : t("Signed in with phone and password")) : t("Signed in with verified phone")}</p>
               <h2>{customer.email || customer.phone}</h2>
               <p>{customer.name} · {customer.phone}</p>
             </div>
-            <button type="button" className="button button-outline" onClick={() => void handleSignOut()}>Sign out</button>
+            <button type="button" className="button button-outline" onClick={() => void handleSignOut()}>{t("Sign out")}</button>
           </div>
           <div className="orders-heading">
-            <div><p className="eyebrow">The happy anticipation</p><h2>Your orders <span>{customerOrders.length}</span></h2></div>
-            <a className="text-button" href="/">Find another gift <span>→</span></a>
+            <div><p className="eyebrow">{t("The happy anticipation")}</p><h2>{t("Your orders")} <span>{customerOrders.length}</span></h2></div>
+            <a className="text-button" href="/">{t("Find another gift")} <span>→</span></a>
           </div>
           {notifications.length > 0 && (
-            <section className="account-notifications" aria-label="Delivery notifications">
-              <p className="eyebrow">Delivery updates</p>
+            <section className="account-notifications" aria-label={t("Delivery notifications")}>
+              <p className="eyebrow">{t("Delivery updates")}</p>
               {notifications.map((notification) => (
                 <article className={`account-notification${notification.readAt ? " read" : ""} event-${notification.eventType || "update"}`} key={notification.id}>
                   <span className="notification-icon" aria-hidden="true">{notificationIcons[notification.eventType || ""] || "•"}</span>
-                  <p>{notification.message}</p>
-                  <span>{new Date(notification.createdAt).toLocaleString()}</span>
-                  {!notification.readAt && <button type="button" onClick={() => void markNotificationRead(notification)}>Mark read</button>}
+                  <p>{t(notification.message)}</p>
+                  <span>{new Date(notification.createdAt).toLocaleString(dateLocale)}</span>
+                  {!notification.readAt && <button type="button" onClick={() => void markNotificationRead(notification)}>{t("Mark read")}</button>}
                 </article>
               ))}
             </section>
           )}
           {customerOrders.length === 0 ? (
-            <div className="orders-empty"><span>♡</span><h3>No orders just yet.</h3><p>Your gifts and delivery updates will find a home here.</p><a className="button button-dark" href="/">Browse the shop <span>↗</span></a></div>
+            <div className="orders-empty"><span>♡</span><h3>{t("No orders just yet.")}</h3><p>{t("Your gifts and delivery updates will find a home here.")}</p><a className="button button-dark" href="/">{t("Browse the shop")} <span>↗</span></a></div>
           ) : (
             <div className="customer-order-list">
               {customerOrders.map((order) => (
                 <article className={`customer-order${selectedOrder === order.id ? " selected" : ""}`} key={order.id}>
                   <div className="customer-order-heading">
-                    <div><span className="order-number">{order.orderNumber}</span><span className="order-date">{new Date(order.placedAt).toLocaleDateString([], { dateStyle: "long" })}</span></div>
-                    <span className={`status-pill status-${order.status.toLowerCase()}`}>{order.status}</span>
+                    <div><span className="order-number">{order.orderNumber}</span><span className="order-date">{new Date(order.placedAt).toLocaleDateString(dateLocale, { dateStyle: "long" })}</span></div>
+                    <span className={`status-pill status-${order.status.toLowerCase()}`}>{t(order.status)}</span>
                   </div>
                   <div className="customer-order-products">
                     {order.items.map((item, index) => (
                       <div className="customer-order-item" key={`${order.id}-${item.id}-${index}`}>
                         <img src={item.image} alt="" />
-                        <span>{item.name} <small>× {item.quantity}</small>{item.options && Object.entries(item.options).map(([name, value]) => <small className="order-option" key={name}>{name}: {value}</small>)}</span>
+                        <span>{item.name} <small>× {item.quantity}</small>{item.options && Object.entries(item.options).map(([name, value]) => <small className="order-option" key={name}>{t(name)}: {t(value)}</small>)}</span>
                         <b>{orderMoney(order, item.price * item.quantity)}</b>
                       </div>
                     ))}
                   </div>
                   {order.gift && (
-                    <section className="customer-gift-message" aria-label="Gift message preview">
+                    <section className="customer-gift-message" aria-label={t("Gift message preview")}>
                       <div className="customer-gift-preview">
-                        <p className="eyebrow">Your private gift message</p>
-                        <h3>For {order.gift.recipient}</h3>
-                        <p className="customer-gift-for">Attached to {order.items.map((item) => item.name).join(", ")}</p>
+                        <p className="eyebrow">{t("Your private gift message")}</p>
+                        <h3>{t("For {name}", { name: order.gift.recipient })}</h3>
+                        <p className="customer-gift-for">{t("Attached to {items}", { items: order.items.map((item) => item.name).join(", ") })}</p>
                         {order.gift.note && <p className="customer-gift-note">{order.gift.note}</p>}
                         {order.gift.mediaType === "video" ? (
                           <video
@@ -929,24 +933,24 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                             preload="metadata"
                           />
                         )}
-                        <div className="gift-journey" aria-label="Gift message progress">
-                          <span className="done">✓ Message saved</span>
-                          <span className={order.giftRecipientNotifiedAt ? "done" : ""}>{order.giftRecipientNotifiedAt ? `✓ ${order.gift.recipient.split(" ")[0]} was texted` : "○ Not texted (surprise)"}</span>
-                          <span className={order.status === "Delivered" ? "done" : ""}>{order.status === "Delivered" ? "✓" : "○"} Gift delivered</span>
-                          <span className={order.giftOpenedAt ? "done" : ""}>{order.giftOpenedAt ? "✓" : "○"} {order.giftOpenedAt ? `Opened ${new Date(order.giftOpenedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "Not opened yet"}</span>
-                          <span className={order.gift.replies?.length ? "done" : ""}>{order.gift.replies?.length ? "♥ They said thank you" : "○ No thank-you yet"}</span>
+                        <div className="gift-journey" aria-label={t("Gift message progress")}>
+                          <span className="done">✓ {t("Message saved")}</span>
+                          <span className={order.giftRecipientNotifiedAt ? "done" : ""}>{order.giftRecipientNotifiedAt ? `✓ ${t("{name} was texted", { name: order.gift.recipient.split(" ")[0] })}` : `○ ${t("Not texted (surprise)")}`}</span>
+                          <span className={order.status === "Delivered" ? "done" : ""}>{order.status === "Delivered" ? "✓" : "○"} {t("Gift delivered")}</span>
+                          <span className={order.giftOpenedAt ? "done" : ""}>{order.giftOpenedAt ? "✓" : "○"} {order.giftOpenedAt ? t("Opened {date}", { date: new Date(order.giftOpenedAt).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" }) }) : t("Not opened yet")}</span>
+                          <span className={order.gift.replies?.length ? "done" : ""}>{order.gift.replies?.length ? `♥ ${t("They said thank you")}` : `○ ${t("No thank-you yet")}`}</span>
                         </div>
                         {order.gift.replies && order.gift.replies.length > 0 && (
-                          <div className="gift-replies" aria-label={`Thank-you messages from ${order.gift.recipient}`}>
+                          <div className="gift-replies" aria-label={t("Thank-you messages from {name}", { name: order.gift.recipient })}>
                             {order.gift.replies.map((reply) => (
                               <article className="gift-reply" key={reply.id}>
                                 <header className="gift-reply-tag">
                                   <span className="gift-reply-avatar" aria-hidden="true">{order.gift!.recipient.trim().charAt(0).toUpperCase() || "♥"}</span>
                                   <span>
-                                    <b>Thank you from {order.gift!.recipient}</b>
-                                    <small>{reply.mediaType === "video" ? "Video" : "Voice"} reply · {new Date(reply.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</small>
+                                    <b>{t("Thank you from {name}", { name: order.gift!.recipient })}</b>
+                                    <small>{reply.mediaType === "video" ? t("Video reply") : t("Voice reply")} · {new Date(reply.createdAt).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" })}</small>
                                   </span>
-                                  {!reply.seen && <span className="gift-reply-new">New</span>}
+                                  {!reply.seen && <span className="gift-reply-new">{t("New")}</span>}
                                 </header>
                                 {reply.note && <p className="gift-reply-note">“{reply.note}”</p>}
                                 {reply.mediaType === "video" ? (
@@ -959,48 +963,51 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                           </div>
                         )}
                         <small className="customer-gift-unlock">
-                          Recipient access opens {new Date(order.gift.unlockAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}.
-                          Your preview is private to your account. Remember to share the password with them.
+                          {t("Recipient access opens {date}.", { date: new Date(order.gift.unlockAt).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" }) })}{" "}
+                          {t("Your preview is private to your account. Remember to share the password with them.")}
                         </small>
                       </div>
                       <aside className="customer-gift-qr">
                         <GiftQrCard giftId={order.gift.id} recipientName={order.gift.recipient.split(" ")[0]} messageCode={order.giftMessageCode} compact />
-                        <a href={`/gift/${encodeURIComponent(order.gift.id)}`} target="_blank" rel="noreferrer">Open recipient page ↗</a>
+                        <a href={`/gift/${encodeURIComponent(order.gift.id)}`} target="_blank" rel="noreferrer">{t("Open recipient page")} ↗</a>
                       </aside>
                     </section>
                   )}
-                  <div className="delivery-progress" aria-label={`Delivery status: ${order.status}`}>
+                  <div className="delivery-progress" aria-label={t("Delivery status: {status}", { status: t(order.status) })}>
                     {orderStatuses.map((status, index) => {
                       const currentIndex = orderStatuses.indexOf(order.status);
                       return (
                         <div className={`delivery-step${index <= currentIndex ? " complete" : ""}`} key={status}>
                           <span className="delivery-dot">{index < currentIndex || (index === currentIndex && order.status === "Delivered") ? "✓" : index + 1}</span>
-                          <span>{status}</span>
+                          <span>{t(status)}</span>
                         </div>
                       );
                     })}
                   </div>
                   {order.delivery && (
                     <div className="customer-delivery-address">
-                      <span>DELIVERING TO</span>
+                      <span>{t("DELIVERING TO")}</span>
                       <b>{order.delivery.recipientName} · {order.delivery.phone}</b>
                       <p>{order.delivery.addressLine1}{order.delivery.addressLine2 ? `, ${order.delivery.addressLine2}` : ""}, {order.delivery.city}, {order.delivery.region}{order.delivery.postalCode ? ` ${order.delivery.postalCode}` : ""}, {order.delivery.country}</p>
+                      {deliveryMapLink(order.delivery) && (
+                        <a className="map-link" href={deliveryMapLink(order.delivery)!} target="_blank" rel="noreferrer">📍 {t("Pinned location on map")}</a>
+                      )}
                     </div>
                   )}
-                  {order.status === "Delivered" && <p className="delivered-banner">✓ Delivered and confirmed by {order.delivery?.recipientName || "the recipient"} with their phone code.</p>}
-                  {order.trackingNumber && <p className="tracking-info">Carrier tracking: <b>{order.trackingNumber}</b></p>}
+                  {order.status === "Delivered" && <p className="delivered-banner">✓ {t("Delivered and confirmed by {name} with their phone code.", { name: order.delivery?.recipientName || t("the recipient") })}</p>}
+                  {order.trackingNumber && <p className="tracking-info">{t("Carrier tracking:")} <b>{order.trackingNumber}</b></p>}
                   <div className="customer-order-total">
-                    <span>Order total{order.paymentStatus ? <small className={`payment-pill payment-${order.paymentStatus}`}>{paymentLabels[order.paymentStatus] || order.paymentStatus}</small> : null}</span>
+                    <span>{t("Order total")}{order.paymentStatus ? <small className={`payment-pill payment-${order.paymentStatus}`}>{t(paymentLabels[order.paymentStatus] || order.paymentStatus)}</small> : null}</span>
                     <b>{formatMoney(order.amountDue ?? order.items.reduce((sum, item) => sum + item.price * item.quantity, 0), order.currency || "ETB")}</b>
                   </div>
                   {order.currency === "USD" && order.exchangeRate && (
-                    <p className="order-rate-note">Charged in US dollars at the National Bank of Ethiopia rate of {formatMoney(order.exchangeRate, "ETB")} per USD{order.exchangeRateDate ? ` (${order.exchangeRateDate})` : ""}.</p>
+                    <p className="order-rate-note">{t("Charged in US dollars at the National Bank of Ethiopia rate of {rate} per USD{date}.", { rate: formatMoney(order.exchangeRate, "ETB"), date: order.exchangeRateDate ? ` (${order.exchangeRateDate})` : "" })}</p>
                   )}
                   {order.paymentStatus === "pending" && (
                     <div className="order-pay-again">
-                      <p>This order is waiting for payment. It&apos;s held for 2 hours, then cancelled.</p>
+                      <p>{t("This order is waiting for payment. It's held for 2 hours, then cancelled.")}</p>
                       <button type="button" className="button button-dark" disabled={payingOrderId === order.id} onClick={() => void payAgain(order.id)}>
-                        {payingOrderId === order.id ? "Opening Chapa…" : <>Pay now <span>↗</span></>}
+                        {payingOrderId === order.id ? t("Opening Chapa…") : <>{t("Pay now")} <span>↗</span></>}
                       </button>
                     </div>
                   )}
@@ -1013,20 +1020,20 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
       ) : view === "orders" ? (
         <section className="orders-empty">
           <span>♡</span>
-          <h3>{session?.user?.id ? "Verify your phone to see your orders." : "Sign in to track your orders."}</h3>
+          <h3>{session?.user?.id ? t("Verify your phone to see your orders.") : t("Sign in to track your orders.")}</h3>
           <p>{session?.user?.id
-            ? "Complete phone verification to view your order history and delivery updates."
-            : "Sign in with the account you used to place your order."}</p>
-          <a className="button button-dark" href="/account">{session?.user?.id ? "Verify phone" : "Sign in"} <span>↗</span></a>
+            ? t("Complete phone verification to view your order history and delivery updates.")
+            : t("Sign in with the account you used to place your order.")}</p>
+          <a className="button button-dark" href="/account">{session?.user?.id ? t("Verify phone") : t("Sign in")} <span>↗</span></a>
         </section>
       ) : view !== "home" && !session?.user?.id ? (
         <section className="orders-empty">
-          <h3>Sign in to manage your account.</h3>
-          <p>Your profile and security settings are available after you sign in.</p>
-          <a className="button button-dark" href="/account">Sign in <span>↗</span></a>
+          <h3>{t("Sign in to manage your account.")}</h3>
+          <p>{t("Your profile and security settings are available after you sign in.")}</p>
+          <a className="button button-dark" href="/account">{t("Sign in")} <span>↗</span></a>
         </section>
       ) : null}
-      <footer className="portal-footer"><a href="/">← Back to the shop</a><a href="/delivery">Delivery person portal</a></footer>
+      <footer className="portal-footer"><a href="/">← {t("Back to the shop")}</a><a href="/delivery">{t("Delivery person portal")}</a></footer>
     </main>
   );
 }
