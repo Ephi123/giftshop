@@ -8,7 +8,9 @@ import { FieldError, FieldHint, PasswordStrengthMeter, SubmitButton, useFormVali
 import { customerStorageKey, formatPrice } from "../lib/shop";
 import {
   limits,
+  validateConfirmation,
   validateEmailSignup,
+  validateNewPassword,
   validateOtp,
   validatePasswordChange,
   validatePersonName,
@@ -79,6 +81,10 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
   const [codeSent, setCodeSent] = useState(false);
   const [challengePurpose, setChallengePurpose] = useState<"signup" | "profile" | null>(null);
   const [demoCode, setDemoCode] = useState("");
+  // Phone sign-up step 3: after the code is checked, the person chooses a password.
+  const [codeVerified, setCodeVerified] = useState<null | { existingAccount: boolean; hasPassword: boolean }>(null);
+  const [phonePassword, setPhonePassword] = useState("");
+  const [phonePasswordConfirm, setPhonePasswordConfirm] = useState("");
   const [error, setError] = useState("");
   const [selectedOrder, setSelectedOrder] = useState("");
   const [notice, setNotice] = useState("");
@@ -99,6 +105,13 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
   );
   const phoneForm = useFormValidation({ name, phone }, validatePhoneSignup);
   const otpForm = useFormValidation({ code }, (values) => ({ code: validateOtp(values.code) }));
+  const phonePasswordForm = useFormValidation(
+    { password: phonePassword, confirmPassword: phonePasswordConfirm },
+    (values) => ({
+      password: validateNewPassword(values.password),
+      confirmPassword: validateConfirmation(values.password, values.confirmPassword),
+    }),
+  );
   const profileForm = useFormValidation({ name: profileName }, (values) => ({ name: validatePersonName(values.name, "full name") }));
   const passwordForm = useFormValidation(
     // The server knows whether a current password exists; phone/Google sign-ups may not have one.
@@ -458,34 +471,63 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
       }
       return;
     }
-    const result = await signIn("phone-otp", {
-      phone,
-      code,
-      name,
-      redirect: false,
-    });
-    if (result?.error) {
-      setError("That code is invalid or expired. Request a new code and try again.");
-      return;
+    // New phone sign-up: check the code first, then ask for a password.
+    try {
+      const response = await fetch("/api/phone/verify-code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: phone.trim(), code }),
+      });
+      const result = await response.json().catch(() => ({})) as { error?: string; existingAccount?: boolean; hasPassword?: boolean };
+      if (!response.ok) throw new Error(result.error || "That code is invalid or expired. Request a new code and try again.");
+      setCodeVerified({ existingAccount: Boolean(result.existingAccount), hasPassword: Boolean(result.hasPassword) });
+      setError("");
+    } catch (verifyError) {
+      setError(verifyError instanceof Error ? verifyError.message : "That code is invalid or expired.");
     }
-    const refreshed = await update();
-    const authenticatedUser = refreshed?.user;
-    if (!authenticatedUser?.id || !authenticatedUser.phoneVerified) {
-      setError("Your phone verification couldn't be confirmed.");
-      return;
+  }
+
+  async function finishPhoneSignup(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    if (!phonePasswordForm.check(event)) return;
+    setAuthBusy(true);
+    try {
+      const result = await signIn("phone-otp", {
+        phone,
+        code,
+        name,
+        password: phonePassword,
+        redirect: false,
+      });
+      if (result?.error) {
+        setCodeVerified(null);
+        setError("Your code expired before the account was finished. Request a new code and try again.");
+        return;
+      }
+      const refreshed = await update();
+      const authenticatedUser = refreshed?.user;
+      if (!authenticatedUser?.id || !authenticatedUser.phoneVerified) {
+        setError("Your phone verification couldn't be confirmed.");
+        return;
+      }
+      window.localStorage.setItem(
+        customerStorageKey,
+        JSON.stringify({
+          id: authenticatedUser.id,
+          name: authenticatedUser.name || "Mesbo customer",
+          ...(authenticatedUser.email ? { email: authenticatedUser.email } : {}),
+          ...(authenticatedUser.phone ? { phone: authenticatedUser.phone } : {}),
+          provider: authenticatedUser.authMethod,
+        } satisfies CustomerAccount),
+      );
+      setPhonePassword("");
+      setPhonePasswordConfirm("");
+      const returnTo = new URL(window.location.href).searchParams.get("return");
+      window.location.href = getAccountDestination(returnTo);
+    } finally {
+      setAuthBusy(false);
     }
-    window.localStorage.setItem(
-      customerStorageKey,
-      JSON.stringify({
-        id: authenticatedUser.id,
-        name: authenticatedUser.name || "Mesbo customer",
-        ...(authenticatedUser.email ? { email: authenticatedUser.email } : {}),
-        ...(authenticatedUser.phone ? { phone: authenticatedUser.phone } : {}),
-        provider: authenticatedUser.authMethod,
-      } satisfies CustomerAccount),
-    );
-    const returnTo = new URL(window.location.href).searchParams.get("return");
-    window.location.href = getAccountDestination(returnTo);
   }
 
   async function handleSignOut() {
@@ -622,14 +664,18 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
       ) : view === "home" && !customer ? (
         <section className="signin-card">
           <p className="eyebrow">
-            {codeSent
+            {codeVerified
+              ? "Phone verified ✓"
+              : codeSent
               ? "Phone verification"
               : session?.user?.id
               ? "Finish setting up your account"
               : authMode === "email-login" ? "Welcome back" : "Create your account"}
           </p>
           <h2>
-            {codeSent
+            {codeVerified
+              ? codeVerified.hasPassword ? "Choose a new password." : "Create your password."
+              : codeSent
               ? "Check your phone."
               : session?.user?.id
               ? "Verify your phone."
@@ -677,6 +723,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                 <SubmitButton busy={authBusy} busyLabel="Signing in…">Sign in</SubmitButton>
                 <div className="auth-switch">
                   <button type="button" className="text-button" onClick={() => { setError(""); signInForm.reset(); setAuthMode("phone"); }}>New to Mesbo? <b>Create an account</b></button>
+                  <button type="button" className="text-button" onClick={() => { setError(""); signInForm.reset(); setAuthMode("phone"); }}>Forgot your password? <b>Reset it with a phone code</b></button>
                 </div>
                 {googleOAuthEnabled && (
                   <>
@@ -718,6 +765,32 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                 </div>
               )}
             </>
+          ) : codeVerified ? (
+            <form className="phone-signin-form" onSubmit={finishPhoneSignup} noValidate>
+              <p className="demo-code-note" aria-live="polite">
+                {codeVerified.existingAccount
+                  ? codeVerified.hasPassword
+                    ? <><b>{phone}</b> already has a Mesbo account. Choose a new password to sign in. It replaces your old one.</>
+                    : <><b>{phone}</b> already has a Mesbo account. Set a password so you can sign in with your phone number next time.</>
+                  : <>Next time, sign in with <b>{phone}</b> and this password.</>}
+              </p>
+              <label className="field-label">Password
+                <input type="password" value={phonePassword} onChange={(event) => setPhonePassword(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} autoFocus {...phonePasswordForm.field("password", "phonepw")} />
+                <PasswordStrengthMeter value={phonePassword} />
+                {phonePasswordForm.errors.password
+                  ? <FieldError idPrefix="phonepw" name="password" message={phonePasswordForm.errors.password} />
+                  : <FieldHint>At least {limits.accountPassword.min} characters. A short sentence is easy to remember.</FieldHint>}
+              </label>
+              <label className="field-label">Confirm password
+                <input type="password" value={phonePasswordConfirm} onChange={(event) => setPhonePasswordConfirm(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} {...phonePasswordForm.field("confirmPassword", "phonepw")} />
+                <FieldError idPrefix="phonepw" name="confirmPassword" message={phonePasswordForm.errors.confirmPassword} />
+              </label>
+              <input type="text" value={phone} autoComplete="username" readOnly hidden />
+              <SubmitButton busy={authBusy} busyLabel="Creating your account…">{codeVerified.existingAccount ? "Save password and sign in" : "Create account"}</SubmitButton>
+              <div className="auth-switch">
+                <button type="button" className="text-button" onClick={() => { setCodeVerified(null); setCodeSent(false); setCode(""); setDemoCode(""); setPhonePassword(""); setPhonePasswordConfirm(""); setError(""); phonePasswordForm.reset(); setChallengePurpose(null); }}>Start over with another number</button>
+              </div>
+            </form>
           ) : (
             <form className="phone-signin-form otp-verification-form" onSubmit={verifyPhoneCode} noValidate>
               <p className="demo-code-note" aria-live="polite">
@@ -729,7 +802,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                 <input className="otp-input" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="••••••" maxLength={6} autoFocus {...otpForm.field("code", "otp")} />
                 <FieldError idPrefix="otp" name="code" message={otpForm.errors.code} />
               </label>
-              <SubmitButton busy={authBusy} busyLabel="Verifying…">Verify phone</SubmitButton>
+              <SubmitButton busy={authBusy} busyLabel="Verifying…">{challengePurpose === "signup" ? "Verify and continue" : "Verify phone"}</SubmitButton>
               <div className="auth-switch">
                 <button type="button" className="text-button" disabled={resendIn > 0 || authBusy} onClick={() => void sendPhoneCode(challengePurpose || "signup")}>
                   {resendIn > 0 ? `Resend code in ${resendIn}s` : "Resend code"}
@@ -743,14 +816,16 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
               ? "Verify your phone number to complete setup and place orders."
               : authMode === "email-login"
                 ? "Sign in with your email or phone number and password."
-                : "Sign up with your phone number and a one-time code, or continue with Google."}
+                : codeVerified
+                  ? "Your password keeps your account safe. You'll use it with your phone number to sign in."
+                  : "Sign up with your phone number: we text you a code, then you create a password."}
           </p>
         </section>
       ) : view === "orders" && customer ? (
         <section className="account-content" id="orders">
           <div className="account-summary">
             <div>
-              <p className="eyebrow">Signed in with {customer.provider === "google" ? "Google" : customer.provider === "email" ? "email and password" : "verified phone"}</p>
+              <p className="eyebrow">Signed in with {customer.provider === "google" ? "Google" : customer.provider === "email" ? (customer.email ? "email and password" : "phone and password") : "verified phone"}</p>
               <h2>{customer.email || customer.phone}</h2>
               <p>{customer.name} · {customer.phone}</p>
             </div>

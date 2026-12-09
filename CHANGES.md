@@ -1,3 +1,26 @@
+# Changes — phone sign-up sets a password
+
+- Phone sign-up now asks the person to **create a password** after the SMS
+  code is verified (with confirmation and strength meter). The account is
+  created only when the password is saved; afterwards they sign in with phone
+  number + password.
+- New `POST /api/phone/verify-code` checks the code without using it up (wrong
+  codes still count toward the 5-try limit). The `phone-otp` sign-in accepts a
+  `password` and saves it, in the same transaction that uses the code.
+- A number that already has an account (including older code-only accounts, or
+  an email/Google account with that verified phone) is told so and sets a new
+  password: this doubles as **Forgot your password?**, now linked from sign-in.
+- Gift recipients opening a message with an SMS code are not asked for a
+  password.
+- My orders shows "Signed in with phone and password" for these accounts.
+
+Tested with a headless browser against PostgreSQL 16: wrong code, short and
+mismatched passwords, account creation, sign-in with phone + password, wrong
+password, reset via code (old password stops working), code-only gift sign-in,
+and an older code-only account setting a password (18 checks passed).
+
+---
+
 # Changes — video recording and thank-you replies
 
 ## Gifter: record a video

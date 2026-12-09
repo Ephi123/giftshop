@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import type { PoolClient } from "pg";
 import { getDb } from "./db";
 import { sendSms } from "./sms";
-import { toE164Phone, validatePersonName } from "../validation";
+import { toE164Phone, validateNewPassword, validatePersonName } from "../validation";
 
 const scrypt = promisify(scryptCallback);
 
@@ -407,13 +407,122 @@ export async function sendPhoneVerification(
   }
 }
 
+type PhoneAccount = { id: string; display_name: string; account_status: string; has_password: boolean };
+
+// The account that owns a phone number: a phone sign-up, or an email/Google
+// account whose phone was verified later.
+async function findPhoneAccount(client: PoolClient, phone: string, lock: boolean): Promise<PhoneAccount | undefined> {
+  const result = await client.query<PhoneAccount>(
+    `SELECT users.id::text, users.display_name, users.account_status,
+            EXISTS (
+              SELECT 1 FROM auth_identities password_identity
+               WHERE password_identity.user_id = users.id
+                 AND password_identity.provider = 'email_password'
+                 AND password_identity.password_hash IS NOT NULL
+            ) AS has_password
+       FROM app_users users
+      WHERE users.id IN (
+              SELECT identity.user_id FROM auth_identities identity
+               WHERE identity.provider = 'phone' AND identity.provider_subject = $1
+              UNION
+              SELECT profiles.user_id FROM customer_profiles profiles
+               WHERE profiles.phone_e164 = $1 AND profiles.phone_verified_at IS NOT NULL
+            )
+      ORDER BY users.created_at
+      LIMIT 1
+      ${lock ? "FOR UPDATE OF users" : ""}`,
+    [phone],
+  );
+  return result.rows[0];
+}
+
+/**
+ * Step 2 of phone sign-up: checks the SMS code without using it up, so the
+ * person can go on to choose a password. Wrong codes count toward the
+ * 5-try limit. The code is used up when the account is created.
+ */
+export async function checkSignupCode(
+  phoneValue: string,
+  code: string,
+): Promise<{ ok: true; existingAccount: boolean; hasPassword: boolean } | { ok: false; error: string }> {
+  let phone: string;
+  try {
+    phone = normalizePhone(phoneValue);
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Enter a valid phone number." };
+  }
+  if (!/^\d{6}$/.test(code)) return { ok: false, error: "The verification code is exactly 6 digits." };
+
+  const client = await getDb().connect();
+  try {
+    await client.query("BEGIN");
+    const verification = await client.query<{ id: string; code_hash: string; attempts: number }>(
+      `SELECT id, code_hash, attempts
+         FROM phone_verifications
+        WHERE phone_e164 = $1 AND purpose = 'signup'
+          AND consumed_at IS NULL AND expires_at > now()
+        ORDER BY created_at DESC
+        LIMIT 1
+        FOR UPDATE`,
+      [phone],
+    );
+    const challenge = verification.rows[0];
+    if (!challenge || challenge.attempts >= 5) {
+      await client.query("ROLLBACK");
+      return { ok: false, error: "That code has expired or had too many tries. Request a new code." };
+    }
+    if (!phoneCodeMatches(code, challenge.code_hash)) {
+      await client.query("UPDATE phone_verifications SET attempts = attempts + 1 WHERE id = $1", [challenge.id]);
+      await client.query("COMMIT");
+      return { ok: false, error: "That code is incorrect. Check the SMS and try again." };
+    }
+    const account = await findPhoneAccount(client, phone, false);
+    await client.query("COMMIT");
+    if (account && account.account_status !== "active") {
+      return { ok: false, error: "This account can't be used. Contact Mesbo support." };
+    }
+    return { ok: true, existingAccount: Boolean(account), hasPassword: Boolean(account?.has_password) };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function setPhoneAccountPassword(client: PoolClient, userId: string, phone: string, password: string) {
+  const hash = await hashPassword(password);
+  const updated = await client.query(
+    `UPDATE auth_identities SET password_hash = $2
+      WHERE user_id = $1 AND provider = 'email_password'`,
+    [userId, hash],
+  );
+  if (!updated.rowCount) {
+    await client.query(
+      `INSERT INTO auth_identities (user_id, provider, provider_subject, phone_e164, phone_verified_at, password_hash)
+       VALUES ($1, 'email_password', $2, $2, now(), $3)`,
+      [userId, phone, hash],
+    );
+  }
+  await client.query("UPDATE app_users SET must_change_password = false WHERE id = $1", [userId]);
+  // A fresh password starts with a clean sign-in record for this number.
+  await client.query("DELETE FROM email_login_attempts WHERE email = $1", [phone]);
+}
+
+/**
+ * Signs in with a phone code. Account sign-up always passes a password, which
+ * becomes the password for signing in with this phone number later (or
+ * replaces a forgotten one). Gift recipients opening a message pass no password.
+ */
 export async function verifySignupCode(
   phoneValue: string,
   code: string,
   name: string,
+  password?: string,
 ) {
   const phone = normalizePhone(phoneValue);
   if (!/^\d{6}$/.test(code) || !name.trim()) return null;
+  if (password !== undefined && validateNewPassword(password)) return null;
 
   const client = await getDb().connect();
   try {
@@ -448,33 +557,19 @@ export async function verifySignupCode(
       return null;
     }
 
-    const existing = await client.query<{
-      id: string;
-      display_name: string;
-      account_status: string;
-    }>(
-      `SELECT users.id, users.display_name, users.account_status
-         FROM auth_identities identity
-         JOIN app_users users ON users.id = identity.user_id
-        WHERE identity.provider = 'phone' AND identity.provider_subject = $1
-        FOR UPDATE OF users`,
-      [phone],
+    await client.query(
+      "UPDATE phone_verifications SET consumed_at = now() WHERE id = $1",
+      [challenge.id],
     );
-    if (existing.rows[0]) {
-      if (existing.rows[0].account_status !== "active") {
-        await client.query(
-          "UPDATE phone_verifications SET consumed_at = now() WHERE id = $1",
-          [challenge.id],
-        );
+    const existing = await findPhoneAccount(client, phone, true);
+    if (existing) {
+      if (existing.account_status !== "active") {
         await client.query("COMMIT");
         return null;
       }
-      await client.query(
-        "UPDATE phone_verifications SET consumed_at = now() WHERE id = $1",
-        [challenge.id],
-      );
+      if (password !== undefined) await setPhoneAccountPassword(client, existing.id, phone, password);
       await client.query("COMMIT");
-      return { id: existing.rows[0].id, name: existing.rows[0].display_name, phone };
+      return { id: existing.id, name: existing.display_name, phone };
     }
 
     const account = await client.query<{ id: string; display_name: string }>(
@@ -497,10 +592,7 @@ export async function verifySignupCode(
        VALUES ($1, 'phone', $2, $2, now())`,
       [user.id, phone],
     );
-    await client.query(
-      "UPDATE phone_verifications SET consumed_at = now() WHERE id = $1",
-      [challenge.id],
-    );
+    if (password !== undefined) await setPhoneAccountPassword(client, user.id, phone, password);
     await client.query("COMMIT");
     return { id: user.id, name: user.display_name, phone };
   } catch (error) {

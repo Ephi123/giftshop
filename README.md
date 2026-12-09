@@ -52,6 +52,13 @@ Open `http://localhost:3000`.
 - Phone sign-up and Google sign-in both require a verified phone before
   checkout. Codes are HMAC-hashed in PostgreSQL, expire after ten minutes, and
   have attempt and resend limits.
+- Phone sign-up has three steps: name + phone → SMS code → **create a
+  password**. The account is only created once the password is set, and the
+  person then signs in with phone number + password. Entering a number that
+  already has an account goes through the same steps and sets a new password,
+  which is also how "Forgot your password?" works. Gift recipients opening a
+  message by SMS code are not asked for a password; if they later sign up with
+  that number, they are asked to set one.
 
 ## Database mapping
 
