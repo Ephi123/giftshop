@@ -27,6 +27,8 @@ export const limits = {
   giftPassword: { min: 4, max: 32 },
   giftMediaBytes: 2 * 1024 * 1024,
   giftMaxDaysAhead: 365,
+  giftReplyNote: { max: 240 },
+  giftRepliesPerGift: 3,
   productName: { min: 2, max: 90 },
   productCategory: { min: 2, max: 40 },
   productDescription: { min: 10, max: 180 },
@@ -249,6 +251,24 @@ export function validateGiftMessage(values: {
     note: text(values.note).length > limits.giftNote.max ? `Keep the note under ${limits.giftNote.max} characters.` : "",
     password: passwordError,
     unlockAt: unlockError,
+    media: mediaError,
+  };
+}
+
+export type GiftReplyFields = "note" | "media";
+
+/** A recipient's thank-you reply: a video or voice message plus an optional short note. */
+export function validateGiftReply(values: {
+  note: string;
+  media?: { type: string; size: number } | null;
+}): FieldErrors<GiftReplyFields> {
+  let mediaError = "";
+  if (!values.media) mediaError = "Record or upload a video or voice message.";
+  else if (!/^(video|audio)\//.test(values.media.type)) mediaError = "Choose a video or audio file (MP4, MOV, MP3, M4A, WAV, OGG, WEBM).";
+  else if (values.media.size <= 0) mediaError = "That file is empty. Choose another one.";
+  else if (values.media.size > limits.giftMediaBytes) mediaError = "Choose a file smaller than 2 MB. Short clips (about 20–30 seconds) work best.";
+  return {
+    note: text(values.note).length > limits.giftReplyNote.max ? `Keep the note under ${limits.giftReplyNote.max} characters.` : "",
     media: mediaError,
   };
 }

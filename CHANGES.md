@@ -1,3 +1,52 @@
+# Changes — video recording and thank-you replies
+
+## Gifter: record a video
+- The gift composer now has **Record a video** next to **Record a voice note**
+  and the file upload. Video opens a live camera preview first (with Flip
+  camera for phones), records up to 30 seconds, and stops early before the
+  2 MB limit. Recording is tuned (about 640×480, low bitrate) so a full clip fits.
+- `app/components/MessageRecorder.tsx` replaces `VoiceRecorder.tsx` and handles
+  both kinds.
+
+## Recipient: say thank you
+- After the message plays, the gift page shows **Send a little love back**:
+  record a video, record a voice note, or upload a file from the phone, add an
+  optional note, and send. Up to 3 thank-yous per gift.
+- Works for both ways of opening: first time with the SMS code, and later with
+  phone number + gift password. Unlocking returns a signed reply token
+  (HMAC with `AUTH_SECRET`, valid 3 hours), so no password is needed again to
+  send or replay replies.
+- Returning recipients see the thank-yous they already sent and can replay them.
+
+## Gifter: see the reply
+- My orders shows each reply under the gift message, tagged with the
+  recipient's name, the date, their note, a video/audio player and a **New**
+  badge until it is played. The progress line adds "♥ They said thank you".
+- The buyer gets a "gift_replied" notification and an SMS with a link to My
+  orders; admins get a notification and see "✉ Thank-you sent" on the order.
+
+## Server
+- New table `gift_replies` and notification type `gift_replied`
+  (`database/migrations/008-gift-thank-you-replies.sql`; `schema.sql` and the
+  automatic schema upgrade include it).
+- `POST /api/gifts/[id]/replies` saves a reply (token required, gift must be
+  opened, same file rules as gift messages).
+- `GET /api/gifts/[id]/replies/[replyId]/media` plays a reply for the buyer's
+  account or the recipient's token only.
+- Gift and reply media now answer HTTP Range requests (206), which iPhone
+  Safari needs to play video.
+
+## Tested
+`tsc` and `next build` pass. A headless Chrome test with a fake camera and
+microphone ran against PostgreSQL 16: buyer records a video in the composer and
+orders → recipient unlocks, records a video thank-you with a note, uploads an
+audio thank-you → returning recipient (phone + password) sees both → buyer sees
+both tagged replies, plays the video, gets the notification → strangers and
+forged tokens are refused (18 checks passed). Migration 008 also applied
+cleanly to a database built from the previous schema.
+
+---
+
 # Changes — UI polish, form validation and gift-flow completion
 
 ## Gift concept: what was completed

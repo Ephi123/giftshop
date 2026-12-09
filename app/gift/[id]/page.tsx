@@ -4,6 +4,8 @@ import { FormEvent, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { signIn, signOut, useSession } from "next-auth/react";
 import { FieldError, FieldHint, SubmitButton, readApiError, useFormValidation } from "../../components/form";
+import ThankYouReply from "../../components/ThankYouReply";
+import type { GiftReply } from "../../lib/shop";
 import { validateGiftPasswordEntry, validateGiftReopen, validateOtp, validatePhoneSignup } from "../../lib/validation";
 
 type GiftDetails = {
@@ -19,6 +21,8 @@ type GiftDetails = {
 type UnlockedGift = Pick<GiftDetails, "recipient" | "mediaType" | "mediaName" | "senderName"> & {
   note: string;
   mediaData: string;
+  replyToken?: string;
+  replies?: GiftReply[];
 };
 
 function countdown(ms: number): string {
@@ -245,6 +249,14 @@ export default function GiftPage() {
             )}
             <span className="recipient-media-caption">TAKE A MOMENT. THIS ONE&apos;S FOR YOU.</span>
             <p className="recipient-hint">Watch it again any time: scan the QR code and enter your phone number and password.</p>
+            {unlockedGift.replyToken && (
+              <ThankYouReply
+                giftId={params.id}
+                token={unlockedGift.replyToken}
+                senderName={unlockedGift.senderName}
+                initialReplies={Array.isArray(unlockedGift.replies) ? unlockedGift.replies : []}
+              />
+            )}
           </>
         ) : status === "loading" || !loaded ? (
           <div className="recipient-loading"><span className="spinner spinner-dark" aria-hidden="true" /><p className="eyebrow">Opening your little surprise…</p></div>

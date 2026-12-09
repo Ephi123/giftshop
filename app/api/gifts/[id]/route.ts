@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { requireRoles } from "../../../lib/server/access";
 import { normalizePhone } from "../../../lib/server/accounts";
 import { ensureSchema, getDb } from "../../../lib/server/db";
+import { createGiftReplyToken, listGiftReplies } from "../../../lib/server/giftReplies";
 import { validateGiftPasswordEntry } from "../../../lib/validation";
 
 const scrypt = promisify(scryptCallback);
@@ -169,7 +170,10 @@ export async function POST(
       }
     }
     await client.query("COMMIT");
+    const replies = await listGiftReplies(getDb(), gift.id).catch(() => []);
     return NextResponse.json({
+      replyToken: createGiftReplyToken(gift.id),
+      replies,
       senderName: firstName(gift.sender_name),
       recipient: gift.recipient_name,
       note: gift.note,

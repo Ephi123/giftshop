@@ -1192,7 +1192,7 @@ export default function AdminPage() {
               </div>
               {notifications.slice(0, 8).map((notification) => (
                 <article className={`account-notification${notification.readAt ? " read" : ""} event-${notification.eventType || "update"}`} key={notification.id}>
-                  <span className="notification-icon" aria-hidden="true">{{ order_placed: "✳", order_status_updated: "→", delivery_completed: "✓", gift_opened: "♥" }[notification.eventType || ""] || "•"}</span>
+                  <span className="notification-icon" aria-hidden="true">{{ order_placed: "✳", order_status_updated: "→", delivery_completed: "✓", gift_opened: "♥", gift_replied: "✉" }[notification.eventType || ""] || "•"}</span>
                   <p>{notification.message}</p><span>{new Date(notification.createdAt).toLocaleString()}</span>
                   {!notification.readAt && <button type="button" onClick={() => void markAdminNotificationRead(notification)}>Mark read</button>}
                 </article>
@@ -1270,6 +1270,7 @@ export default function AdminPage() {
                           onPrint={() => { setPrintingOrderId(order.id); window.setTimeout(() => window.print(), 100); }}
                         />
                         <small className={`gift-open-state${order.giftOpenedAt ? " opened" : ""}`}>{order.giftOpenedAt ? `♥ Opened ${new Date(order.giftOpenedAt).toLocaleDateString()}` : "Not opened yet"}</small>
+                        {order.giftReplyCount ? <small className="gift-open-state opened">✉ Thank-you sent ({order.giftReplyCount})</small> : null}
                         <span className="admin-qr-note">Print and attach to the parcel.</span>
                       </>
                     ) : (

@@ -58,6 +58,14 @@ export type OrderItem = {
   options?: Record<string, string>;
 };
 
+export type GiftReply = {
+  id: string;
+  mediaType: "video" | "audio";
+  note: string;
+  createdAt: string;
+  seen: boolean;
+};
+
 export type OrderGift = {
   id: string;
   recipient: string;
@@ -65,6 +73,7 @@ export type OrderGift = {
   unlockAt: string;
   mediaType: "video" | "audio";
   mediaName: string;
+  replies?: GiftReply[];
 };
 
 export type ShopOrder = {
@@ -75,6 +84,7 @@ export type ShopOrder = {
   delivery?: DeliveryAddress;
   giftId?: string;
   giftOpenedAt?: string;
+  giftReplyCount?: number;
   gift?: OrderGift;
   deliveryPersonId?: string;
   items: OrderItem[];

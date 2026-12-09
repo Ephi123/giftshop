@@ -4,7 +4,7 @@ import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import type { GiftRecord } from "./lib/gifts";
 import SiteHeader from "./components/SiteHeader";
-import VoiceRecorder from "./components/VoiceRecorder";
+import MessageRecorder from "./components/MessageRecorder";
 import { CharacterCount, FieldError, FieldHint, SubmitButton, readApiError, useFormValidation } from "./components/form";
 import { limits, validateDelivery, validateGiftMessage } from "./lib/validation";
 import {
@@ -712,7 +712,7 @@ export default function Home() {
                 <div className="composer-intro">
                   <p className="eyebrow"><span className="eyebrow-mark">✳</span> A keepsake, from you</p>
                   <h2 id="composer-title">Add a little<br /><em>you</em> to their gift.</h2>
-                  <p>Add a video or voice note to this order, then choose when and how they can open it.</p>
+                  <p>Record a short video or voice note right here, or upload one from your files. Then choose when and how they can open it. They can send you a thank-you back.</p>
                 </div>
                 <form className="gift-form" onSubmit={createGift} noValidate>
                   <label className="field-label">Their name <span>OPTIONAL</span>
@@ -727,10 +727,15 @@ export default function Home() {
                     <label className="upload-field">
                       <input type="file" accept="video/*,audio/*" onChange={handleMediaChange} {...giftForm.field("media", "gift")} />
                       <span className="upload-icon">↑</span>
-                      <span><b>{mediaFile ? mediaFile.name : "Upload a video or voice note"}</b><small>{mediaFile ? `${mediaFile.type.startsWith("video/") ? "Video" : "Audio"} · ${formatBytes(mediaFile.size)}` : "MP4, MOV, MP3, M4A · up to 2 MB (about 20–30 s of video)"}</small></span>
+                      <span><b>{mediaFile ? mediaFile.name : "Upload a video or voice file"}</b><small>{mediaFile ? `${mediaFile.type.startsWith("video/") ? "Video" : "Audio"} · ${formatBytes(mediaFile.size)}` : "From your phone or computer · MP4, MOV, WEBM, MP3, M4A · up to 2 MB"}</small></span>
                       <span className="upload-action">{mediaFile ? "Change" : "Browse"}</span>
                     </label>
-                    {!mediaFile && <VoiceRecorder onRecorded={acceptMediaFile} />}
+                    {!mediaFile && (
+                      <div className="recorder-row">
+                        <MessageRecorder kind="video" onRecorded={acceptMediaFile} />
+                        <MessageRecorder kind="audio" onRecorded={acceptMediaFile} />
+                      </div>
+                    )}
                     {mediaPreview && mediaFile && (
                       <div className="media-preview">
                         {mediaFile.type.startsWith("video/")
