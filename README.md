@@ -25,8 +25,9 @@ Open `http://localhost:3000`.
   `database/migrations/` once, in order. Migration
   `006-gift-opened-and-order-notifications.sql` adds gift "opened" tracking
   and the new notification types.
-- Set `NEXT_PUBLIC_CURRENCY` (for example `ETB`) to choose the currency shown
-  on prices. The default is `USD`.
+- **Prices are in Ethiopian Birr.** Enter product prices in ETB in the admin.
+  Buyers in Ethiopia see and pay ETB; buyers abroad see and pay the US dollar
+  equivalent (see Payments below).
 - For a local demo catalog, apply `database/seed.sql` after the schema. It adds
   six example products and can be re-run safely.
 - Register this Google OAuth callback URL with Google:
@@ -192,3 +193,34 @@ message under each field after the first submit and focuses the first problem;
 the API routes run the same rules, so limits always match. Phone numbers
 accept Ethiopian local formats (`0912 345 678`, `912345678`) as well as
 international `+251…` and are stored in E.164 form.
+
+
+## Payments (Chapa) and currency
+
+- Set `CHAPA_SECRET_KEY` (test key `CHASECK_TEST-…` first, then the live key)
+  to require online payment. Without it, orders are taken as before, unpaid.
+- **Where is the buyer?** The site reads the visitor's country from the host:
+  Cloudflare (`cf-ipcountry`), Vercel (`x-vercel-ip-country`), CloudFront or
+  App Engine, or a header named in `GEO_COUNTRY_HEADER`. Ethiopia → ETB;
+  anywhere else → USD. With no country header, `DEFAULT_BUYER_COUNTRY` (ET).
+- **Exchange rate:** USD prices = birr price ÷ the National Bank of Ethiopia
+  USD rate, from NBE's daily indicative rates feed
+  (`https://api.nbe.gov.et/api/filter-exchange-rates?date=YYYY-MM-DD`, the
+  data behind https://nbe.gov.et/exchange/). The **buying** rate is used by
+  default (`NBE_RATE_TYPE` = buying | selling | weighted_average), rounded up
+  to the cent. NBE publishes on working days only, so weekends and holidays
+  use the last published day. Rates are saved in `exchange_rates`; if NBE
+  can't be reached, the last saved rate (up to 10 days old) is used, and if
+  there is none, buyers abroad are charged in birr rather than at a guessed rate.
+- **Checkout:** placing an order reserves the stock and sends the buyer to
+  Chapa's hosted checkout (telebirr, CBE Birr, M-Pesa, banks, cards). Chapa
+  sends them back to `/checkout/complete`. An order counts as paid only after
+  Chapa's verify API confirms a successful payment for the exact amount and
+  currency. Callbacks (`/api/payments/chapa/callback`) and webhooks
+  (`/api/payments/chapa/webhook`, signed with `CHAPA_WEBHOOK_SECRET`) only
+  trigger that check.
+- After payment: the admin is notified, the gift recipient gets their SMS,
+  the gift message can be opened, and the order appears for delivery.
+  Unpaid orders are held for 2 hours ("Pay now" in My orders), then cancelled
+  and their stock returned.
+- Apply `database/migrations/010-chapa-payments-and-nbe-rates.sql`.

@@ -5,6 +5,7 @@ import { useSession } from "next-auth/react";
 import type { GiftRecord } from "./lib/gifts";
 import SiteHeader from "./components/SiteHeader";
 import MessageRecorder from "./components/MessageRecorder";
+import { usePricing } from "./lib/usePricing";
 import { CharacterCount, FieldError, FieldHint, SubmitButton, readApiError, useFormValidation } from "./components/form";
 import { limits, validateDelivery, validateGiftMessage } from "./lib/validation";
 import {
@@ -70,6 +71,7 @@ export default function Home() {
   });
   const [mediaFile, setMediaFile] = useState<File | null>(null);
   const [mediaData, setMediaData] = useState("");
+  const { pricing, price, rateNote } = usePricing();
   const [gift, setGift] = useState<GiftRecord | null>(null);
   const [checkoutGift, setCheckoutGift] = useState<GiftRecord | null>(null);
   const [delivery, setDelivery] = useState<DeliveryAddress>(emptyDelivery);
@@ -309,7 +311,7 @@ export default function Home() {
         }),
       });
       if (!response.ok) throw new Error(await readApiError(response, "Your order couldn't be placed."));
-      const order = await response.json() as { orderNumber: string; giftId?: string; recipientNotified?: boolean };
+      const order = await response.json() as { id: string; orderNumber: string; giftId?: string; recipientNotified?: boolean; paymentRequired?: boolean; checkoutUrl?: string };
       let cartCleared = true;
       try {
         window.localStorage.removeItem(cartStorageKey);
@@ -317,6 +319,11 @@ export default function Home() {
         cartCleared = false;
       }
       setCart({});
+      if (order.paymentRequired && order.checkoutUrl) {
+        // Off to Chapa's checkout page; it returns to /checkout/complete.
+        window.location.assign(order.checkoutUrl);
+        return;
+      }
       void fetch("/api/products")
         .then((catalogResponse) => catalogResponse.json())
         .then((catalog: unknown) => {
@@ -543,7 +550,7 @@ export default function Home() {
                 <span className="image-index">0{index + 1}</span>
               </div>
               <div className="product-details">
-                <div><a className="product-title-link" href={`/product/${product.id}`}><h3>{product.name}</h3></a><span className="product-price">{formatPrice(product.price)}</span></div>
+                <div><a className="product-title-link" href={`/product/${product.id}`}><h3>{product.name}</h3></a><span className="product-price">{price(product.price)}</span></div>
                 <p>{product.description}</p>
               </div>
             </article>
@@ -615,11 +622,11 @@ export default function Home() {
                   {cartItems.map(({ key, line, product }) => (
                     <div className="cart-item" key={key}>
                       <img src={productImageForOptions(product, line.options)} alt="" />
-                      <div className="cart-item-info"><h3>{product.name}</h3>{Object.entries(line.options).map(([name, value]) => <small className="cart-option" key={name}>{name}: {value}</small>)}<span>{formatPrice(product.price)}</span><div className="quantity-control"><button aria-label={`Remove one ${product.name}`} onClick={() => updateQuantity(key, -1)}>−</button><span>{line.quantity}</span><button aria-label={`Add one ${product.name}`} onClick={() => updateQuantity(key, 1)}>+</button></div></div>
+                      <div className="cart-item-info"><h3>{product.name}</h3>{Object.entries(line.options).map(([name, value]) => <small className="cart-option" key={name}>{name}: {value}</small>)}<span>{price(product.price)}</span><div className="quantity-control"><button aria-label={`Remove one ${product.name}`} onClick={() => updateQuantity(key, -1)}>−</button><span>{line.quantity}</span><button aria-label={`Add one ${product.name}`} onClick={() => updateQuantity(key, 1)}>+</button></div></div>
                     </div>
                   ))}
                 </div>
-                <div className="cart-summary"><div><span>Subtotal</span><b>{formatPrice(cartTotal)}</b></div><p>{customer ? "Add their delivery details before placing your order." : "Create an account and verify your phone before checkout."}</p><button type="button" className="button button-dark checkout-button" onClick={beginCheckout}>{customer ? "Add delivery details" : "Sign in to checkout"} <span>↗</span></button><small>Online payment isn&apos;t connected yet</small></div>
+                <div className="cart-summary"><div><span>Subtotal</span><b>{price(cartTotal)}</b></div><p>{customer ? "Add their delivery details before placing your order." : "Create an account and verify your phone before checkout."}</p><button type="button" className="button button-dark checkout-button" onClick={beginCheckout}>{customer ? "Add delivery details" : "Sign in to checkout"} <span>↗</span></button><small>{pricing.onlinePayment ? `Pay securely with Chapa${pricing.currency === "USD" ? " in US dollars" : " in birr"}` : "Online payment isn\u2019t connected yet"}</small></div>
               </>
             )}
           </aside>
@@ -695,10 +702,20 @@ export default function Home() {
                 </button>
               )}
 
-              <div className="checkout-order-total"><span>{cartCount} item{cartCount === 1 ? "" : "s"} · subtotal</span><b>{formatPrice(cartTotal)}</b></div>
+              <div className="checkout-order-total"><span>{cartCount} item{cartCount === 1 ? "" : "s"} · {pricing.onlinePayment ? "to pay" : "subtotal"}</span><b>{price(cartTotal)}</b></div>
+              {pricing.currency === "USD" && (
+                <p className="checkout-currency-note">
+                  You&apos;re shopping from outside Ethiopia, so you pay in <b>US dollars</b>. {rateNote} That is {formatPrice(cartTotal)}.
+                </p>
+              )}
+              {pricing.rateUnavailable && (
+                <p className="checkout-currency-note">We couldn&apos;t load today&apos;s US dollar rate, so this order is priced in birr.</p>
+              )}
               {checkoutError && <p className="form-error form-error-banner" role="alert">{checkoutError}</p>}
-              <SubmitButton busy={placingOrder} busyLabel="Placing your order…" className="button button-dark place-order-button" arrow="↗">Place order</SubmitButton>
-              <p className="privacy-note">Your order, recipient details, and attached message are saved securely. No payment is taken online yet.</p>
+              <SubmitButton busy={placingOrder} busyLabel={pricing.onlinePayment ? "Opening secure payment…" : "Placing your order…"} className="button button-dark place-order-button" arrow="↗">{pricing.onlinePayment ? `Pay ${price(cartTotal)} with Chapa` : "Place order"}</SubmitButton>
+              <p className="privacy-note">{pricing.onlinePayment
+                ? `You'll finish paying on Chapa's secure page${pricing.currency === "USD" ? " by card" : " with telebirr, CBE Birr, M-Pesa, a bank or a card"}. Your order is confirmed once the payment goes through.`
+                : "Your order, recipient details, and attached message are saved securely. No payment is taken online yet."}</p>
             </form>
           </section>
         </div>

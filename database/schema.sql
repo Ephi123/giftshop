@@ -194,8 +194,16 @@ CREATE TABLE orders (
   order_number text NOT NULL UNIQUE,
   status order_status NOT NULL DEFAULT 'placed',
   tracking_number text,
-  currency char(3) NOT NULL DEFAULT 'USD',
+  -- Currency the buyer pays in. Prices and subtotal are always in birr.
+  currency char(3) NOT NULL DEFAULT 'ETB',
   subtotal numeric(12, 2) NOT NULL CHECK (subtotal >= 0),
+  amount_due numeric(12, 2),
+  exchange_rate numeric(12, 4),
+  exchange_rate_date date,
+  buyer_country char(2),
+  payment_status text NOT NULL DEFAULT 'unpaid'
+    CONSTRAINT orders_payment_status_check CHECK (payment_status IN ('unpaid', 'pending', 'paid', 'cancelled')),
+  paid_at timestamptz,
   placed_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -291,6 +299,7 @@ CREATE TABLE gifts (
   message_code text UNIQUE,
   -- When the recipient was texted that a gift is on the way.
   recipient_notified_at timestamptz,
+  notify_recipient boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -362,3 +371,34 @@ CREATE TRIGGER orders_set_updated_at
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
 COMMIT;
+
+-- Chapa payments and National Bank of Ethiopia USD rates.
+CREATE TABLE payment_attempts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id uuid NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  provider text NOT NULL DEFAULT 'chapa',
+  tx_ref text NOT NULL UNIQUE,
+  currency char(3) NOT NULL CHECK (currency IN ('ETB', 'USD')),
+  amount numeric(12, 2) NOT NULL CHECK (amount > 0),
+  exchange_rate numeric(12, 4),
+  exchange_rate_date date,
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'success', 'failed')),
+  provider_reference text,
+  checkout_url text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  verified_at timestamptz
+);
+CREATE INDEX payment_attempts_order_idx ON payment_attempts(order_id, created_at DESC);
+
+CREATE TABLE exchange_rates (
+  rate_date date NOT NULL,
+  currency char(3) NOT NULL,
+  buying numeric(14, 4) NOT NULL,
+  selling numeric(14, 4) NOT NULL,
+  weighted_average numeric(14, 4) NOT NULL,
+  source text NOT NULL DEFAULT 'NBE',
+  fetched_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (rate_date, currency)
+);
+
+

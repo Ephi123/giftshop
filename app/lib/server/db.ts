@@ -21,7 +21,7 @@ export function getDb(): Pool {
 
 /**
  * Applies small, idempotent schema upgrades the current code depends on, once per
- * server process. Mirrors database/migrations/006, 007, 008 and 009
+ * server process. Mirrors database/migrations/006 to 010
  * so an installation that skipped that file keeps working. Safe to run repeatedly.
  */
 export function ensureSchema(): Promise<void> {
@@ -75,6 +75,47 @@ export function ensureSchema(): Promise<void> {
             WHERE message_code IS NULL`,
         );
         await client.query("CREATE UNIQUE INDEX IF NOT EXISTS gifts_message_code_key ON gifts(message_code)");
+        await client.query(`ALTER TABLE orders ALTER COLUMN currency SET DEFAULT 'ETB'`);
+        await client.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS amount_due numeric(12, 2)`);
+        await client.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS exchange_rate numeric(12, 4)`);
+        await client.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS exchange_rate_date date`);
+        await client.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS buyer_country char(2)`);
+        await client.query(``);
+        await client.query(`paid`);
+        await client.query(`cancelled: payment never completed
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status text NOT NULL DEFAULT 'unpaid'`);
+        await client.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_at timestamptz`);
+        await client.query(`ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_payment_status_check`);
+        await client.query(`ALTER TABLE orders ADD CONSTRAINT orders_payment_status_check
+  CHECK (payment_status IN ('unpaid', 'pending', 'paid', 'cancelled'))`);
+        await client.query(`UPDATE orders SET currency = 'ETB', amount_due = subtotal WHERE amount_due IS NULL`);
+        await client.query(`ALTER TABLE gifts ADD COLUMN IF NOT EXISTS notify_recipient boolean NOT NULL DEFAULT true`);
+        await client.query(`CREATE TABLE IF NOT EXISTS payment_attempts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id uuid NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  provider text NOT NULL DEFAULT 'chapa',
+  tx_ref text NOT NULL UNIQUE,
+  currency char(3) NOT NULL CHECK (currency IN ('ETB', 'USD')),
+  amount numeric(12, 2) NOT NULL CHECK (amount > 0),
+  exchange_rate numeric(12, 4),
+  exchange_rate_date date,
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'success', 'failed')),
+  provider_reference text,
+  checkout_url text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  verified_at timestamptz
+)`);
+        await client.query(`CREATE INDEX IF NOT EXISTS payment_attempts_order_idx ON payment_attempts(order_id, created_at DESC)`);
+        await client.query(`CREATE TABLE IF NOT EXISTS exchange_rates (
+  rate_date date NOT NULL,
+  currency char(3) NOT NULL,
+  buying numeric(14, 4) NOT NULL,
+  selling numeric(14, 4) NOT NULL,
+  weighted_average numeric(14, 4) NOT NULL,
+  source text NOT NULL DEFAULT 'NBE',
+  fetched_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (rate_date, currency)
+)`);
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK").catch(() => undefined);

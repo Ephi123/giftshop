@@ -5,7 +5,8 @@ import { signIn, signOut, useSession } from "next-auth/react";
 import SiteHeader from "../components/SiteHeader";
 import GiftQrCard from "../components/GiftQrCard";
 import { FieldError, FieldHint, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
-import { customerStorageKey, formatPrice } from "../lib/shop";
+import { customerStorageKey } from "../lib/shop";
+import { formatForBuyer, formatMoney } from "../lib/money";
 import {
   limits,
   validateConfirmation,
@@ -65,6 +66,23 @@ function getAccountDestination(returnTo: string | null): string {
   return "/account/orders";
 }
 
+function orderMoney(order: ShopOrder, amountEtb: number): string {
+  return formatForBuyer(amountEtb, {
+    currency: order.currency === "USD" ? "USD" : "ETB",
+    etbPerUsd: order.exchangeRate ?? null,
+    country: null,
+    rateDate: order.exchangeRateDate ?? null,
+    rateType: null,
+  });
+}
+
+const paymentLabels: Record<string, string> = {
+  paid: "Paid",
+  pending: "Waiting for payment",
+  cancelled: "Payment not completed",
+  unpaid: "Pay on delivery",
+};
+
 export default function AccountView({ view }: { view: "home" | "profile" | "security" | "orders" }) {
   const { data: session, status, update } = useSession();
   const googleOAuthEnabled = process.env.NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED === "true";
@@ -86,6 +104,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
   const [phonePassword, setPhonePassword] = useState("");
   const [phonePasswordConfirm, setPhonePasswordConfirm] = useState("");
   const [error, setError] = useState("");
+  const [payingOrderId, setPayingOrderId] = useState("");
   const [selectedOrder, setSelectedOrder] = useState("");
   const [notice, setNotice] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
@@ -221,6 +240,26 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
         }),
     [customer, orders, selectedOrder],
   );
+
+  async function payAgain(orderId: string) {
+    setPayingOrderId(orderId);
+    setError("");
+    try {
+      const response = await fetch(`/api/orders/${encodeURIComponent(orderId)}/pay`, { method: "POST" });
+      const result = await response.json().catch(() => ({})) as { checkoutUrl?: string; paid?: boolean; error?: string };
+      if (!response.ok) throw new Error(result.error || "We couldn't open the payment page.");
+      if (result.checkoutUrl) {
+        window.location.assign(result.checkoutUrl);
+        return;
+      }
+      window.location.reload();
+    } catch (payError) {
+      setError(payError instanceof Error ? payError.message : "We couldn't open the payment page.");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } finally {
+      setPayingOrderId("");
+    }
+  }
 
   async function sendPhoneCode(purpose: "signup" | "profile") {
     setAuthBusy(true);
@@ -863,7 +902,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                       <div className="customer-order-item" key={`${order.id}-${item.id}-${index}`}>
                         <img src={item.image} alt="" />
                         <span>{item.name} <small>× {item.quantity}</small>{item.options && Object.entries(item.options).map(([name, value]) => <small className="order-option" key={name}>{name}: {value}</small>)}</span>
-                        <b>{formatPrice(item.price * item.quantity)}</b>
+                        <b>{orderMoney(order, item.price * item.quantity)}</b>
                       </div>
                     ))}
                   </div>
@@ -950,7 +989,21 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                   )}
                   {order.status === "Delivered" && <p className="delivered-banner">✓ Delivered and confirmed by {order.delivery?.recipientName || "the recipient"} with their phone code.</p>}
                   {order.trackingNumber && <p className="tracking-info">Carrier tracking: <b>{order.trackingNumber}</b></p>}
-                  <div className="customer-order-total"><span>Order total</span><b>{formatPrice(order.items.reduce((sum, item) => sum + item.price * item.quantity, 0))}</b></div>
+                  <div className="customer-order-total">
+                    <span>Order total{order.paymentStatus ? <small className={`payment-pill payment-${order.paymentStatus}`}>{paymentLabels[order.paymentStatus] || order.paymentStatus}</small> : null}</span>
+                    <b>{formatMoney(order.amountDue ?? order.items.reduce((sum, item) => sum + item.price * item.quantity, 0), order.currency || "ETB")}</b>
+                  </div>
+                  {order.currency === "USD" && order.exchangeRate && (
+                    <p className="order-rate-note">Charged in US dollars at the National Bank of Ethiopia rate of {formatMoney(order.exchangeRate, "ETB")} per USD{order.exchangeRateDate ? ` (${order.exchangeRateDate})` : ""}.</p>
+                  )}
+                  {order.paymentStatus === "pending" && (
+                    <div className="order-pay-again">
+                      <p>This order is waiting for payment. It&apos;s held for 2 hours, then cancelled.</p>
+                      <button type="button" className="button button-dark" disabled={payingOrderId === order.id} onClick={() => void payAgain(order.id)}>
+                        {payingOrderId === order.id ? "Opening Chapa…" : <>Pay now <span>↗</span></>}
+                      </button>
+                    </div>
+                  )}
                 </article>
               ))}
             </div>

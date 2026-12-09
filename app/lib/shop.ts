@@ -1,3 +1,4 @@
+import { formatMoney } from "./money";
 export type Product = {
   id: string;
   createdAt?: string;
@@ -92,6 +93,14 @@ export type ShopOrder = {
   items: OrderItem[];
   status: OrderStatus;
   trackingNumber: string;
+  /** unpaid: no online payment; pending: waiting for Chapa; paid; cancelled. */
+  paymentStatus?: "unpaid" | "pending" | "paid" | "cancelled";
+  /** What the buyer pays in, and how much (prices and items are in ETB). */
+  currency?: "ETB" | "USD";
+  amountDue?: number;
+  exchangeRate?: number;
+  exchangeRateDate?: string;
+  paidAt?: string;
 };
 
 export const productsStorageKey = "little-moments-products";
@@ -477,16 +486,8 @@ export function addProductToCart(
   };
 }
 
-const priceCurrency = process.env.NEXT_PUBLIC_CURRENCY || "USD";
-const priceFormatter = (() => {
-  try {
-    return new Intl.NumberFormat("en-US", { style: "currency", currency: priceCurrency, minimumFractionDigits: 2 });
-  } catch {
-    return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
-  }
-})();
-
-/** Formats a price in the shop currency (set NEXT_PUBLIC_CURRENCY=ETB to show Birr). */
+/** Formats a catalog price. Catalog prices are always in Ethiopian Birr (ETB);
+ *  shoppers abroad see USD through usePricing(). */
 export function formatPrice(value: number): string {
-  return priceFormatter.format(Number.isFinite(value) ? value : 0);
+  return formatMoney(value, "ETB");
 }

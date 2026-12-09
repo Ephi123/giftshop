@@ -1,0 +1,43 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { birrPricing, formatForBuyer, formatMoney, type Pricing } from "./money";
+
+export type ClientPricing = Pricing & { onlinePayment: boolean; loaded: boolean };
+
+let request: Promise<ClientPricing> | null = null;
+const fallback: ClientPricing = { ...birrPricing, onlinePayment: false, loaded: false };
+
+function loadPricing(): Promise<ClientPricing> {
+  if (!request) {
+    request = fetch("/api/pricing", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error("pricing"))))
+      .then((value: Pricing & { onlinePayment?: boolean }) => ({ ...value, onlinePayment: Boolean(value.onlinePayment), loaded: true }))
+      .catch(() => {
+        request = null;
+        return { ...fallback, loaded: true };
+      });
+  }
+  return request;
+}
+
+/** The buyer's currency (ETB in Ethiopia, USD abroad) and a price formatter for birr amounts. */
+export function usePricing() {
+  const [pricing, setPricing] = useState<ClientPricing>(fallback);
+  useEffect(() => {
+    let active = true;
+    void loadPricing().then((value) => {
+      if (active) setPricing(value);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+  return {
+    pricing,
+    price: (amountEtb: number) => formatForBuyer(amountEtb, pricing),
+    rateNote: pricing.currency === "USD" && pricing.etbPerUsd
+      ? `Prices in US dollars at the National Bank of Ethiopia rate: 1 USD = ${formatMoney(pricing.etbPerUsd, "ETB")}${pricing.rateDate ? ` (${new Date(`${pricing.rateDate}T12:00:00Z`).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })})` : ""}.`
+      : "",
+  };
+}
