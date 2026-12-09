@@ -1,8 +1,9 @@
 "use client";
 
-import { ChangeEvent, FormEvent, useEffect, useState } from "react";
+import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { useSession } from "next-auth/react";
+import ProfileMenu from "../components/ProfileMenu";
 import {
   getProductStock,
   sortProductsByNewest,
@@ -30,7 +31,23 @@ type OrderDraft = {
   driverId: string;
 };
 
+type DeliveryAccountDraft = { name: string; email: string; phone: string; password: string };
 type DeliveryPerson = { id: string; name: string; phone: string; active: boolean };
+type AdminUserRole = "customer" | "admin" | "delivery";
+type AdminUser = {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  phoneVerified: boolean;
+  mustChangePassword: boolean;
+  status: "active" | "suspended" | "deleted";
+  deliveryActive: boolean | null;
+  createdAt: string;
+  roles: AdminUserRole[];
+};
+type AdminUserDraft = { name: string; roles: AdminUserRole[] };
+type UserAction = "reset-password" | "suspend" | "restore" | "delete";
 type AdminNotification = { id: string; orderId: string; message: string; createdAt: string; readAt: string | null };
 const emptyDraft: ProductDraft = {
   name: "",
@@ -46,10 +63,13 @@ const emptyDraft: ProductDraft = {
   colors: [],
   sizes: "",
 };
+const emptyDeliveryAccount: DeliveryAccountDraft = { name: "", email: "", phone: "", password: "" };
 
 const maxSourceImageBytes = 15 * 1024 * 1024;
 const maxUploadedImageCharacters = 500_000;
 const maxProductImageCharacters = 2_000_000;
+const productsPerPage = 8;
+const usersPerPage = 10;
 const statuses: Exclude<OrderStatus, "Delivered">[] = ["Placed", "Processing", "Shipped"];
 
 function draftFromProduct(product: Product): ProductDraft {
@@ -125,9 +145,18 @@ export default function AdminPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<ShopOrder[]>([]);
   const [deliveryPeople, setDeliveryPeople] = useState<DeliveryPerson[]>([]);
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [userDrafts, setUserDrafts] = useState<Record<string, AdminUserDraft>>({});
+  const [usersTotal, setUsersTotal] = useState(0);
+  const [userPage, setUserPage] = useState(1);
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [savingUserId, setSavingUserId] = useState("");
+  const [userActionId, setUserActionId] = useState("");
+  const [temporaryPassword, setTemporaryPassword] = useState<{ userId: string; value: string } | null>(null);
   const [siteOrigin, setSiteOrigin] = useState("");
   const [orderDrafts, setOrderDrafts] = useState<Record<string, OrderDraft>>({});
-  const [activeTab, setActiveTab] = useState<"products" | "orders" | "delivery">("orders");
+  const [activeTab, setActiveTab] = useState<"products" | "orders" | "delivery" | "users">("orders");
+  const [productPage, setProductPage] = useState(1);
   const [printingOrderId, setPrintingOrderId] = useState("");
   const [editingId, setEditingId] = useState("");
   const [draft, setDraft] = useState<ProductDraft>(emptyDraft);
@@ -135,6 +164,31 @@ export default function AdminPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [notifications, setNotifications] = useState<AdminNotification[]>([]);
+  const [deliveryAccount, setDeliveryAccount] = useState<DeliveryAccountDraft>(emptyDeliveryAccount);
+  const [creatingDeliveryAccount, setCreatingDeliveryAccount] = useState(false);
+  const sortedProducts = useMemo(() => sortProductsByNewest(products), [products]);
+  const productPageCount = Math.max(1, Math.ceil(sortedProducts.length / productsPerPage));
+  const visibleProducts = sortedProducts.slice(
+    (productPage - 1) * productsPerPage,
+    productPage * productsPerPage,
+  );
+  const firstVisibleProduct = sortedProducts.length ? (productPage - 1) * productsPerPage + 1 : 0;
+  const lastVisibleProduct = Math.min(productPage * productsPerPage, sortedProducts.length);
+  const pageWindowStart = Math.max(1, Math.min(productPage - 2, productPageCount - 4));
+  const visiblePageNumbers = Array.from(
+    { length: Math.min(5, productPageCount) },
+    (_, index) => pageWindowStart + index,
+  );
+  const userPageCount = Math.max(1, Math.ceil(usersTotal / usersPerPage));
+  const userPageWindowStart = Math.max(1, Math.min(userPage - 2, userPageCount - 4));
+  const visibleUserPageNumbers = Array.from(
+    { length: Math.min(5, userPageCount) },
+    (_, index) => userPageWindowStart + index,
+  );
+
+  useEffect(() => {
+    if (productPage > productPageCount) setProductPage(productPageCount);
+  }, [productPage, productPageCount]);
 
   useEffect(() => {
     setSiteOrigin(window.location.origin);
@@ -179,7 +233,11 @@ export default function AdminPage() {
     void fetch("/api/notifications")
       .then(async (response) => {
         const result: unknown = await response.json();
-        if (!response.ok) throw new Error("Admin notifications could not be loaded.");
+        if (!response.ok) {
+          const message = typeof result === "object" && result !== null && "error" in result &&
+            typeof result.error === "string" ? result.error : "Admin notifications could not be loaded.";
+          throw new Error(message);
+        }
         if (!Array.isArray(result)) throw new Error("The notifications response was invalid.");
         setNotifications(result as AdminNotification[]);
       })
@@ -188,10 +246,54 @@ export default function AdminPage() {
       });
   }, [authStatus, session]);
 
+  useEffect(() => {
+    if (activeTab !== "users" || authStatus !== "authenticated" ||
+        !session?.user?.roles.includes("admin")) return;
+    let active = true;
+    setUsersLoading(true);
+    void fetch(`/api/admin/users?page=${userPage}&pageSize=${usersPerPage}`)
+      .then(async (response) => {
+        const result: unknown = await response.json();
+        if (!response.ok) {
+          const message = typeof result === "object" && result !== null && "error" in result &&
+            typeof result.error === "string" ? result.error : "User accounts could not be loaded.";
+          throw new Error(message);
+        }
+        if (
+          typeof result !== "object" || result === null ||
+          !("users" in result) || !Array.isArray(result.users) ||
+          !("total" in result) || typeof result.total !== "number"
+        ) throw new Error("The user list response was invalid.");
+        const nextUsers = result.users as AdminUser[];
+        if (!active) return;
+        setUsers(nextUsers);
+        setUsersTotal(result.total);
+        setUserDrafts((current) => {
+          const next = { ...current };
+          for (const user of nextUsers) {
+            if (!next[user.id]) next[user.id] = { name: user.name, roles: user.roles };
+          }
+          return next;
+        });
+      })
+      .catch((loadError: unknown) => {
+        if (active) setError(loadError instanceof Error ? loadError.message : "User accounts could not be loaded.");
+      })
+      .finally(() => {
+        if (active) setUsersLoading(false);
+      });
+    return () => { active = false; };
+  }, [activeTab, authStatus, session?.user?.id, session?.user?.roles, userPage]);
+
+  useEffect(() => {
+    if (userPage > userPageCount) setUserPage(userPageCount);
+  }, [userPage, userPageCount]);
+
   function startNewProduct() {
     setEditingId("");
     setDraft(emptyDraft);
     setError("");
+    setProductPage(1);
     setActiveTab("products");
     document.querySelector("#product-editor")?.scrollIntoView({ behavior: "smooth" });
   }
@@ -361,6 +463,7 @@ export default function AdminPage() {
       const catalog: unknown = await catalogResponse.json();
       if (!Array.isArray(catalog)) throw new Error("The refreshed product catalog response was invalid.");
       setProducts(catalog as Product[]);
+      if (!editingId) setProductPage(1);
       setEditingId("");
       setDraft(emptyDraft);
       setError("");
@@ -461,6 +564,133 @@ export default function AdminPage() {
     }
   }
 
+  async function createDeliveryPerson(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setCreatingDeliveryAccount(true);
+    try {
+      const response = await fetch("/api/delivery/people", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(deliveryAccount),
+      });
+      const payload: unknown = await response.json();
+      if (!response.ok) {
+        const message = typeof payload === "object" && payload !== null && "error" in payload &&
+          typeof payload.error === "string" ? payload.error : "The delivery account could not be created.";
+        throw new Error(message);
+      }
+      const result = payload as { account: { id: string; name: string; phone: string } };
+      setDeliveryPeople((current) => [...current, { ...result.account, active: true }]);
+      setDeliveryAccount(emptyDeliveryAccount);
+      setNotice("Delivery account created and activated. Share the temporary sign-in details securely; the person must change the password at first sign-in.");
+    } catch (createError) {
+      setError(createError instanceof Error ? createError.message : "The delivery account could not be created.");
+    } finally {
+      setCreatingDeliveryAccount(false);
+    }
+  }
+
+  async function saveUser(user: AdminUser) {
+    const userDraft = userDrafts[user.id];
+    if (!userDraft) return;
+    setError("");
+    setSavingUserId(user.id);
+    try {
+      const response = await fetch("/api/admin/users", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: user.id, ...userDraft }),
+      });
+      const result: unknown = await response.json();
+      if (!response.ok) {
+        const message = typeof result === "object" && result !== null && "error" in result &&
+          typeof result.error === "string" ? result.error : "The user account could not be updated.";
+        throw new Error(message);
+      }
+      const updatedUser: AdminUser = {
+        ...user,
+        name: userDraft.name.trim(),
+        roles: userDraft.roles,
+        deliveryActive: userDraft.roles.includes("delivery"),
+      };
+      setUsers((current) => current.map((item) => item.id === user.id ? updatedUser : item));
+      setUserDrafts((current) => ({ ...current, [user.id]: { name: updatedUser.name, roles: updatedUser.roles } }));
+      setNotice(`${updatedUser.name}'s account access was updated.`);
+      window.setTimeout(() => setNotice(""), 2600);
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "The user account could not be updated.");
+    } finally {
+      setSavingUserId("");
+    }
+  }
+
+  async function performUserAction(user: AdminUser, action: UserAction) {
+    const confirmations: Record<UserAction, string> = {
+      "reset-password": `Reset ${user.name}'s password? A new temporary password will be shown once and must be shared securely.`,
+      suspend: `Suspend ${user.name}'s account? They will lose access until an admin restores it.`,
+      restore: `Restore ${user.name}'s account access?`,
+      delete: `Delete ${user.name}'s account? Login/contact data will be removed, and the account cannot be restored. Order history will be retained.`,
+    };
+    if (!window.confirm(confirmations[action])) return;
+
+    setError("");
+    setTemporaryPassword(null);
+    setUserActionId(user.id);
+    try {
+      const response = await fetch(`/api/admin/users/${encodeURIComponent(user.id)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const result: unknown = await response.json();
+      if (!response.ok) {
+        const message = typeof result === "object" && result !== null && "error" in result &&
+          typeof result.error === "string" ? result.error : "The account action could not be completed.";
+        throw new Error(message);
+      }
+
+      if (action === "reset-password") {
+        if (
+          typeof result !== "object" || result === null ||
+          !("temporaryPassword" in result) || typeof result.temporaryPassword !== "string"
+        ) throw new Error("The temporary password was not returned.");
+        setUsers((current) => current.map((item) =>
+          item.id === user.id ? { ...item, mustChangePassword: true } : item,
+        ));
+        setTemporaryPassword({ userId: user.id, value: result.temporaryPassword });
+        setNotice("Temporary password created. Copy it now and share it through a secure channel.");
+        return;
+      }
+
+      setUsers((current) => current.map((item) => item.id !== user.id ? item : {
+        ...item,
+        status: action === "suspend" ? "suspended" : action === "restore" ? "active" : "deleted",
+        ...(action === "delete" ? {
+          name: "Deleted account",
+          email: null,
+          phone: null,
+          phoneVerified: false,
+          roles: [],
+          deliveryActive: false,
+          mustChangePassword: true,
+        } : {}),
+      }));
+      if (action === "delete") {
+        setUserDrafts((current) => ({
+          ...current,
+          [user.id]: { name: "Deleted account", roles: [] },
+        }));
+      }
+      setNotice(action === "suspend" ? "Account suspended." : action === "restore" ? "Account restored." : "Account deleted. Order history was retained.");
+      window.setTimeout(() => setNotice(""), 3000);
+    } catch (actionError) {
+      setError(actionError instanceof Error ? actionError.message : "The account action could not be completed.");
+    } finally {
+      setUserActionId("");
+    }
+  }
+
   async function markAdminNotificationRead(notification: AdminNotification) {
     try {
       const response = await fetch("/api/notifications", {
@@ -472,6 +702,7 @@ export default function AdminPage() {
       setNotifications((current) => current.map((item) =>
         item.id === notification.id ? { ...item, readAt: new Date().toISOString() } : item,
       ));
+      window.dispatchEvent(new Event("mesbo:notifications-changed"));
     } catch (readError) {
       setError(readError instanceof Error ? readError.message : "This notification could not be marked as read.");
     }
@@ -485,14 +716,24 @@ export default function AdminPage() {
       <main className="portal-shell">
         <header className="portal-header">
           <a className="wordmark" href="/"><span className="brand-en">Mesbo</span><span className="brand-am" lang="am">መስቦ</span></a>
-          <nav className="portal-nav"><a href="/">Shop</a><a href="/account">Customer account</a></nav>
+          <nav className="portal-nav"><a href="/">Shop</a><ProfileMenu /></nav>
         </header>
         <section className="orders-empty">
-          <h1>{googleOAuthEnabled ? "Admin sign-in required." : "Admin access isn’t configured yet."}</h1>
-          <p>{googleOAuthEnabled
-            ? "Sign in with an authorized Google account to manage the catalog."
-            : "Configure Google OAuth and add your Google email to MESBO_ADMIN_EMAILS in .env.local, then restart the app."}</p>
-          {googleOAuthEnabled && <a className="button button-dark" href="/account">Go to account <span>↗</span></a>}
+          {session?.user?.mustChangePassword ? (
+            <>
+              <h1>Change your temporary password.</h1>
+              <p>Admin access is locked until you set a new password in your account security settings.</p>
+              <a className="button button-dark" href="/account/security">Update password <span>↗</span></a>
+            </>
+          ) : (
+            <>
+              <h1>{googleOAuthEnabled ? "Admin sign-in required." : "Admin access isn’t configured yet."}</h1>
+              <p>{googleOAuthEnabled
+                ? "Sign in with the allowlisted Google account or the initialized admin email/password account."
+                : "Configure Google OAuth or initialize the allowlisted admin email/password account in .env.local."}</p>
+              {googleOAuthEnabled && <a className="button button-dark" href="/account">Go to account <span>↗</span></a>}
+            </>
+          )}
         </section>
       </main>
     );
@@ -506,7 +747,7 @@ export default function AdminPage() {
         </a>
         <nav className="portal-nav">
           <a href="/">Shop</a>
-          <a href="/account">Customer account</a>
+          <ProfileMenu />
         </nav>
       </header>
       <section className="portal-hero admin-hero">
@@ -522,6 +763,7 @@ export default function AdminPage() {
             <button type="button" className={activeTab === "orders" ? "selected" : ""} onClick={() => setActiveTab("orders")} role="tab" aria-selected={activeTab === "orders"}>Orders <span>{orders.length}</span></button>
             <button type="button" className={activeTab === "products" ? "selected" : ""} onClick={() => setActiveTab("products")} role="tab" aria-selected={activeTab === "products"}>Products <span>{products.length}</span></button>
             <button type="button" className={activeTab === "delivery" ? "selected" : ""} onClick={() => setActiveTab("delivery")} role="tab" aria-selected={activeTab === "delivery"}>Delivery people <span>{deliveryPeople.filter((person) => !person.active).length}</span></button>
+            <button type="button" className={activeTab === "users" ? "selected" : ""} onClick={() => { setUserPage(1); setActiveTab("users"); }} role="tab" aria-selected={activeTab === "users"}>Users <span>{usersTotal}</span></button>
           </div>
           {activeTab === "products" && <button type="button" className="button button-dark" onClick={startNewProduct}>Add a product <span>+</span></button>}
         </div>
@@ -532,7 +774,7 @@ export default function AdminPage() {
         {activeTab === "products" ? (
           <div className="admin-products-layout">
             <div className="admin-product-list">
-              {sortProductsByNewest(products).map((product) => (
+              {visibleProducts.map((product) => (
                 <article className="admin-product-row" key={product.id}>
                   <img src={product.image} alt="" />
                   <div className="admin-product-info">
@@ -551,6 +793,43 @@ export default function AdminPage() {
                 </article>
               ))}
               {products.length === 0 && <div className="orders-empty"><h3>Your catalog is ready for its first product.</h3><button className="button button-dark" onClick={startNewProduct}>Add a product <span>+</span></button></div>}
+              {productPageCount > 1 && (
+                <nav className="admin-pagination" aria-label="Product list pages">
+                  <span className="admin-pagination-summary">
+                    Showing {firstVisibleProduct}–{lastVisibleProduct} of {sortedProducts.length} products
+                  </span>
+                  <button
+                    type="button"
+                    className="admin-page-arrow"
+                    onClick={() => setProductPage((page) => Math.max(1, page - 1))}
+                    disabled={productPage === 1}
+                  >
+                    Previous
+                  </button>
+                  <div className="admin-page-numbers">
+                    {visiblePageNumbers.map((page) => (
+                      <button
+                        type="button"
+                        key={page}
+                        className={page === productPage ? "selected" : ""}
+                        aria-current={page === productPage ? "page" : undefined}
+                        aria-label={`Page ${page}`}
+                        onClick={() => setProductPage(page)}
+                      >
+                        {page}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className="admin-page-arrow"
+                    onClick={() => setProductPage((page) => Math.min(productPageCount, page + 1))}
+                    disabled={productPage === productPageCount}
+                  >
+                    Next
+                  </button>
+                </nav>
+              )}
             </div>
             <form className="product-editor" id="product-editor" onSubmit={saveProduct}>
               <p className="eyebrow">{editingId ? "Edit the details" : "Add something lovely"}</p>
@@ -669,8 +948,173 @@ export default function AdminPage() {
               {editingId && <button type="button" className="text-button cancel-edit" disabled={uploadingImages} onClick={() => { setEditingId(""); setDraft(emptyDraft); setError(""); }}>Cancel editing</button>}
             </form>
           </div>
+        ) : activeTab === "users" ? (
+          <section className="admin-users" aria-label="User accounts">
+            <div className="admin-users-heading">
+              <div><p className="eyebrow">Account directory</p><h2>Users and access</h2><p>Review account details and manage each person’s name and roles.</p></div>
+              <span>{usersTotal} total {usersTotal === 1 ? "account" : "accounts"}</span>
+            </div>
+            {usersLoading ? (
+              <p className="admin-users-loading">Loading user accounts…</p>
+            ) : users.length === 0 ? (
+              <div className="orders-empty"><h3>No user accounts found.</h3></div>
+            ) : (
+              <div className="admin-users-list">
+                {users.map((user) => {
+                  const userDraft = userDrafts[user.id] || { name: user.name, roles: user.roles };
+                  const rolesChanged = userDraft.roles.length !== user.roles.length ||
+                    userDraft.roles.some((role) => !user.roles.includes(role));
+                  const hasChanges = userDraft.name.trim() !== user.name || rolesChanged;
+                  return (
+                    <article className="admin-user-card" key={user.id}>
+                      <div className="admin-user-details">
+                        <div className="admin-user-title">
+                          <div><h3>{user.name}</h3><span>{user.roles.length ? user.roles.join(" · ") : "No access role"}</span></div>
+                          <div className="admin-user-badges">
+                            <span className={`admin-user-status status-${user.status}`}>{user.status}</span>
+                            {user.mustChangePassword && <span className="admin-user-password-warning">Password change required</span>}
+                          </div>
+                        </div>
+                        <p>{user.email || "No email address"} <span>·</span> {user.phone || "No phone number"}</p>
+                        <small>
+                          {user.phone ? user.phoneVerified ? "Phone verified" : "Phone not verified" : "No phone to verify"}
+                          {user.deliveryActive !== null && ` · Delivery ${user.deliveryActive ? "active" : "inactive"}`}
+                        </small>
+                        {temporaryPassword?.userId === user.id && (
+                          <div className="admin-temporary-password" role="status">
+                            <b>One-time temporary password</b>
+                            <code>{temporaryPassword.value}</code>
+                            <span>Copy it now and share it privately. It will not be shown again after leaving this page.</span>
+                          </div>
+                        )}
+                        {user.status !== "deleted" && (
+                          <div className="admin-user-actions">
+                            <button type="button" disabled={userActionId === user.id} onClick={() => void performUserAction(user, "reset-password")}>
+                              Reset password
+                            </button>
+                            {user.status === "active" ? (
+                              <button type="button" disabled={userActionId === user.id} onClick={() => void performUserAction(user, "suspend")}>
+                                Suspend account
+                              </button>
+                            ) : (
+                              <button type="button" disabled={userActionId === user.id} onClick={() => void performUserAction(user, "restore")}>
+                                Restore account
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="danger"
+                              disabled={userActionId === user.id}
+                              onClick={() => void performUserAction(user, "delete")}
+                            >
+                              Delete account
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      <div className="admin-user-editor">
+                        <label className="field-label">Display name
+                          <input
+                            value={userDraft.name}
+                            maxLength={70}
+                            disabled={user.status === "deleted"}
+                            onChange={(event) => setUserDrafts((current) => ({
+                              ...current,
+                              [user.id]: { ...userDraft, name: event.target.value },
+                            }))}
+                          />
+                        </label>
+                        <fieldset className="admin-user-roles">
+                          <legend>Account access</legend>
+                          {(["customer", "admin", "delivery"] as const).map((role) => (
+                            <label key={role}>
+                              <input
+                                type="checkbox"
+                                checked={userDraft.roles.includes(role)}
+                                disabled={user.status === "deleted"}
+                                onChange={(event) => setUserDrafts((current) => {
+                                  const currentDraft = current[user.id] || userDraft;
+                                  const nextRoles = event.target.checked
+                                    ? [...currentDraft.roles, role]
+                                    : currentDraft.roles.filter((item) => item !== role);
+                                  return { ...current, [user.id]: { ...currentDraft, roles: nextRoles } };
+                                })}
+                              />
+                              {role === "admin" ? "Administrator" : role === "delivery" ? "Delivery" : "Customer"}
+                            </label>
+                          ))}
+                        </fieldset>
+                        <button
+                          type="button"
+                          className="button button-dark"
+                          disabled={!hasChanges || user.status === "deleted" || savingUserId === user.id}
+                          onClick={() => void saveUser(user)}
+                        >
+                          {savingUserId === user.id ? "Saving…" : "Save user changes"} <span>→</span>
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+            <nav className="admin-pagination" aria-label="User list pages">
+              <span className="admin-pagination-summary">
+                Showing {usersTotal ? (userPage - 1) * usersPerPage + 1 : 0}–{Math.min(userPage * usersPerPage, usersTotal)} of {usersTotal} users
+              </span>
+              {userPageCount > 1 && <>
+                <button
+                  type="button"
+                  className="admin-page-arrow"
+                  onClick={() => setUserPage((page) => Math.max(1, page - 1))}
+                  disabled={userPage === 1 || usersLoading}
+                >Previous</button>
+                <div className="admin-page-numbers">
+                  {visibleUserPageNumbers.map((page) => (
+                    <button
+                      type="button"
+                      key={page}
+                      className={page === userPage ? "selected" : ""}
+                      aria-current={page === userPage ? "page" : undefined}
+                      aria-label={`Page ${page}`}
+                      disabled={usersLoading}
+                      onClick={() => setUserPage(page)}
+                    >{page}</button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="admin-page-arrow"
+                  onClick={() => setUserPage((page) => Math.min(userPageCount, page + 1))}
+                  disabled={userPage === userPageCount || usersLoading}
+                >Next</button>
+              </>}
+            </nav>
+          </section>
         ) : activeTab === "delivery" ? (
           <div className="admin-delivery-people">
+            <form className="delivery-account-form" onSubmit={(event) => void createDeliveryPerson(event)}>
+              <p className="eyebrow">Add your delivery team</p>
+              <h2>Create a delivery account</h2>
+              <div className="form-pair">
+                <label className="field-label">Full name
+                  <input value={deliveryAccount.name} onChange={(event) => setDeliveryAccount({ ...deliveryAccount, name: event.target.value })} maxLength={70} autoComplete="name" required />
+                </label>
+                <label className="field-label">Email
+                  <input type="email" value={deliveryAccount.email} onChange={(event) => setDeliveryAccount({ ...deliveryAccount, email: event.target.value })} autoComplete="email" required />
+                </label>
+              </div>
+              <div className="form-pair">
+                <label className="field-label">Phone number
+                  <input type="tel" value={deliveryAccount.phone} onChange={(event) => setDeliveryAccount({ ...deliveryAccount, phone: event.target.value })} placeholder="+251 912 345 678" autoComplete="tel" required />
+                </label>
+                <label className="field-label">Temporary password
+                  <input type="password" value={deliveryAccount.password} onChange={(event) => setDeliveryAccount({ ...deliveryAccount, password: event.target.value })} minLength={12} autoComplete="new-password" required />
+                </label>
+              </div>
+              <p className="demo-warning">Use at least 12 characters. The account is active immediately and requires a password change at first sign-in. Share credentials only through a private channel.</p>
+              <button type="submit" className="button button-dark" disabled={creatingDeliveryAccount}>{creatingDeliveryAccount ? "Creating…" : "Create delivery account"} <span>→</span></button>
+            </form>
             {deliveryPeople.length === 0 ? (
               <div className="orders-empty"><h3>No delivery applications yet.</h3><p>Verified customers can apply from the delivery portal.</p><a className="button button-outline" href="/delivery">Open delivery portal <span>↗</span></a></div>
             ) : deliveryPeople.map((person) => (

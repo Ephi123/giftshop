@@ -33,7 +33,7 @@ export type CustomerAccount = {
   name: string;
   email?: string;
   phone?: string;
-  provider: "google-demo" | "phone-demo" | "google" | "phone";
+  provider: "google-demo" | "phone-demo" | "google" | "phone" | "email";
 };
 
 export type OrderStatus = "Placed" | "Processing" | "Shipped" | "Delivered";
@@ -58,6 +58,15 @@ export type OrderItem = {
   options?: Record<string, string>;
 };
 
+export type OrderGift = {
+  id: string;
+  recipient: string;
+  note: string;
+  unlockAt: string;
+  mediaType: "video" | "audio";
+  mediaName: string;
+};
+
 export type ShopOrder = {
   id: string;
   orderNumber: string;
@@ -65,6 +74,7 @@ export type ShopOrder = {
   customer: CustomerAccount;
   delivery?: DeliveryAddress;
   giftId?: string;
+  gift?: OrderGift;
   deliveryPersonId?: string;
   items: OrderItem[];
   status: OrderStatus;
@@ -250,7 +260,8 @@ export function isCustomerAccount(value: unknown): value is CustomerAccount {
     (record.provider === "google-demo" ||
       record.provider === "phone-demo" ||
       record.provider === "google" ||
-      record.provider === "phone")
+      record.provider === "phone" ||
+      record.provider === "email")
   );
 }
 
@@ -270,6 +281,7 @@ export function isShopOrder(value: unknown): value is ShopOrder {
     isCustomerAccount(record.customer) &&
     (record.delivery === undefined || isDeliveryAddress(record.delivery)) &&
     (record.giftId === undefined || typeof record.giftId === "string") &&
+    (record.gift === undefined || isOrderGift(record.gift)) &&
     (record.deliveryPersonId === undefined || typeof record.deliveryPersonId === "string") &&
     Array.isArray(record.items) &&
     record.items.every((item) => {
@@ -294,6 +306,18 @@ export function isShopOrder(value: unknown): value is ShopOrder {
       record.status === "Delivered") &&
     typeof record.trackingNumber === "string"
   );
+}
+
+function isOrderGift(value: unknown): value is OrderGift {
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return typeof record.id === "string" &&
+    typeof record.recipient === "string" &&
+    typeof record.note === "string" &&
+    typeof record.unlockAt === "string" &&
+    Number.isFinite(Date.parse(record.unlockAt)) &&
+    (record.mediaType === "video" || record.mediaType === "audio") &&
+    typeof record.mediaName === "string";
 }
 
 function isDeliveryAddress(value: unknown): value is DeliveryAddress {

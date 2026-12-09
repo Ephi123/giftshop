@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { auth } from "../../../../../auth";
+import { requireAuthenticatedSession } from "../../../../lib/server/access";
 import { attachVerifiedPhone } from "../../../../lib/server/accounts";
 
 type VerifyBody = {
@@ -9,10 +9,9 @@ type VerifyBody = {
 };
 
 export async function POST(request: Request) {
-  const session = await auth();
-  if (!session?.user?.id) {
-    return NextResponse.json({ error: "Sign in before verifying a phone number." }, { status: 401 });
-  }
+  const access = await requireAuthenticatedSession();
+  if (!access.ok) return access.response;
+  const { session } = access;
 
   let body: VerifyBody;
   try {

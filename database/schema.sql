@@ -4,7 +4,7 @@
 
 BEGIN;
 
-CREATE TYPE auth_provider AS ENUM ('google', 'phone');
+CREATE TYPE auth_provider AS ENUM ('google', 'phone', 'email_password');
 CREATE TYPE account_role AS ENUM ('customer', 'admin', 'delivery');
 CREATE TYPE order_status AS ENUM ('placed', 'processing', 'shipped', 'delivered');
 CREATE TYPE cart_status AS ENUM ('active', 'converted', 'abandoned');
@@ -13,6 +13,10 @@ CREATE TYPE gift_media_type AS ENUM ('video', 'audio');
 CREATE TABLE app_users (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   display_name text NOT NULL,
+  profile_image text,
+  must_change_password boolean NOT NULL DEFAULT false,
+  account_status text NOT NULL DEFAULT 'active'
+    CHECK (account_status IN ('active', 'suspended', 'deleted')),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -32,6 +36,7 @@ CREATE TABLE auth_identities (
   email text,
   phone_e164 text,
   phone_verified_at timestamptz,
+  password_hash text,
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (provider, provider_subject),
   CHECK (provider <> 'phone' OR phone_e164 IS NOT NULL)
@@ -50,6 +55,15 @@ CREATE TABLE customer_profiles (
 
 CREATE UNIQUE INDEX customer_profiles_phone_unique_idx
   ON customer_profiles(phone_e164) WHERE phone_e164 IS NOT NULL;
+CREATE UNIQUE INDEX customer_profiles_email_unique_idx
+  ON customer_profiles(lower(email)) WHERE email IS NOT NULL;
+
+CREATE TABLE email_login_attempts (
+  email text PRIMARY KEY,
+  failed_attempts integer NOT NULL DEFAULT 0 CHECK (failed_attempts >= 0),
+  locked_until timestamptz,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
 
 CREATE TABLE delivery_profiles (
   user_id uuid PRIMARY KEY REFERENCES app_users(id) ON DELETE CASCADE,
@@ -225,7 +239,7 @@ CREATE TABLE user_notifications (
   recipient_user_id uuid REFERENCES app_users(id) ON DELETE CASCADE,
   recipient_role account_role,
   order_id uuid NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-  event_type text NOT NULL CHECK (event_type IN ('delivery_completed')),
+  event_type text NOT NULL CHECK (event_type IN ('order_status_updated', 'delivery_completed')),
   message text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   read_at timestamptz,

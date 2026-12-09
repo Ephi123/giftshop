@@ -26,9 +26,9 @@ export default function GiftPage() {
   const [loaded, setLoaded] = useState(false);
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState<number | null>(null);
   const customer = session?.user?.id && session.user.phoneVerified && session.user.phone;
-  const isAvailable = gift ? now >= new Date(gift.unlockAt).getTime() : false;
+  const isAvailable = gift && now !== null ? now >= new Date(gift.unlockAt).getTime() : false;
 
   useEffect(() => {
     if (status === "loading") return;
@@ -64,7 +64,9 @@ export default function GiftPage() {
   }, [customer, params.id, status]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 15_000);
+    const updateTime = () => setNow(Date.now());
+    updateTime();
+    const timer = window.setInterval(updateTime, 15_000);
     return () => window.clearInterval(timer);
   }, []);
 

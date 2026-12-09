@@ -1,12 +1,11 @@
 import { NextResponse } from "next/server";
-import { auth } from "../../../../auth";
+import { requireRoles } from "../../../lib/server/access";
 import { getDb } from "../../../lib/server/db";
 
 export async function GET() {
-  const session = await auth();
-  if (!session?.user?.id) {
-    return NextResponse.json({ error: "Sign in to view your delivery application." }, { status: 401 });
-  }
+  const access = await requireRoles("customer", "delivery");
+  if (!access.ok) return access.response;
+  const { session } = access;
   try {
     const result = await getDb().query<{ active: boolean }>(
       "SELECT active FROM delivery_profiles WHERE user_id = $1",
@@ -19,15 +18,13 @@ export async function GET() {
 }
 
 export async function POST() {
-  const session = await auth();
-  if (
-    !session?.user?.id ||
-    !session.user.phoneVerified ||
-    !session.user.roles.includes("customer")
-  ) {
+  const access = await requireRoles("customer");
+  if (!access.ok) return access.response;
+  const { session } = access;
+  if (!session.user.phoneVerified) {
     return NextResponse.json(
       { error: "Sign in with a verified customer account before applying." },
-      { status: 401 },
+      { status: 403 },
     );
   }
 

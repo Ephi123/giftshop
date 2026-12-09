@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { auth } from "../../../../auth";
+import { requireRoles } from "../../../lib/server/access";
 import { getDb } from "../../../lib/server/db";
 
 type UpdateBody = {
@@ -14,10 +14,9 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const session = await auth();
-  if (!session?.user?.roles.includes("admin")) {
-    return NextResponse.json({ error: "Admin access is required." }, { status: 403 });
-  }
+  const access = await requireRoles("admin");
+  if (!access.ok) return access.response;
+  const { session } = access;
   const { id } = await context.params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) {
     return NextResponse.json({ error: "Order not found." }, { status: 404 });
@@ -44,8 +43,13 @@ export async function PATCH(
   const client = await getDb().connect();
   try {
     await client.query("BEGIN");
-    const current = await client.query<{ status: string }>(
-      "SELECT status FROM orders WHERE id = $1 FOR UPDATE",
+    const current = await client.query<{
+      status: string;
+      tracking_number: string | null;
+      customer_id: string;
+      order_number: string;
+    }>(
+      "SELECT status, tracking_number, customer_id::text, order_number FROM orders WHERE id = $1 FOR UPDATE",
       [id],
     );
     if (!current.rows[0]) {
@@ -85,7 +89,10 @@ export async function PATCH(
         body.deliveryPersonId || null,
       ],
     );
-    if (current.rows[0].status !== body.status.toLowerCase()) {
+    const trackingNumber = body.trackingNumber.trim() || null;
+    const statusChanged = current.rows[0].status !== body.status.toLowerCase();
+    const trackingChanged = current.rows[0].tracking_number !== trackingNumber;
+    if (statusChanged || trackingChanged) {
       await client.query(
         `INSERT INTO order_status_events
            (order_id, previous_status, status, tracking_number, changed_by)
@@ -93,9 +100,24 @@ export async function PATCH(
         [
           id,
           current.rows[0].status,
-          body.status.toLowerCase(),
-          body.trackingNumber.trim() || null,
+          statusChanged ? body.status.toLowerCase() : current.rows[0].status,
+          trackingNumber,
           session.user.id,
+        ],
+      );
+      const updateMessage = statusChanged
+        ? `Order ${current.rows[0].order_number} is now ${body.status}.`
+        : `Tracking information for order ${current.rows[0].order_number} was updated.`;
+      const trackingNote = trackingNumber
+        ? ` Tracking number: ${trackingNumber}.`
+        : "";
+      await client.query(
+        `INSERT INTO user_notifications (recipient_user_id, order_id, event_type, message)
+         VALUES ($1, $2, 'order_status_updated', $3)`,
+        [
+          current.rows[0].customer_id,
+          id,
+          `${updateMessage}${trackingNote}`,
         ],
       );
     }

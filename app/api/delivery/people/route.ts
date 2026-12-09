@@ -1,12 +1,44 @@
 import { NextResponse } from "next/server";
-import { auth } from "../../../../auth";
+import { requireRoles } from "../../../lib/server/access";
+import { createDeliveryAccount } from "../../../lib/server/accounts";
 import { getDb } from "../../../lib/server/db";
 
-export async function GET() {
-  const session = await auth();
-  if (!session?.user?.roles.includes("admin")) {
-    return NextResponse.json({ error: "Admin access is required." }, { status: 403 });
+export async function POST(request: Request) {
+  const access = await requireRoles("admin");
+  if (!access.ok) return access.response;
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Request body must be valid JSON." }, { status: 400 });
   }
+  if (
+    typeof body !== "object" || body === null ||
+    !("name" in body) || typeof body.name !== "string" ||
+    !("email" in body) || typeof body.email !== "string" ||
+    !("phone" in body) || typeof body.phone !== "string" ||
+    !("password" in body) || typeof body.password !== "string"
+  ) {
+    return NextResponse.json({ error: "Name, email, phone, and a temporary password are required." }, { status: 400 });
+  }
+  try {
+    const account = await createDeliveryAccount(body.name, body.email, body.phone, body.password);
+    return NextResponse.json({ created: true, account }, { status: 201 });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (message.startsWith("Enter ") || message.startsWith("Choose ") || message.startsWith("Use a different")) {
+      return NextResponse.json({ error: message }, { status: 400 });
+    }
+    if (message.startsWith("An account already uses")) {
+      return NextResponse.json({ error: message }, { status: 409 });
+    }
+    return NextResponse.json({ error: "The delivery account could not be created." }, { status: 500 });
+  }
+}
+
+export async function GET() {
+  const access = await requireRoles("admin");
+  if (!access.ok) return access.response;
   try {
     const result = await getDb().query(
       `SELECT users.id::text, users.display_name AS name, profiles.phone_e164 AS phone,
@@ -24,10 +56,8 @@ export async function GET() {
 }
 
 export async function PATCH(request: Request) {
-  const session = await auth();
-  if (!session?.user?.roles.includes("admin")) {
-    return NextResponse.json({ error: "Admin access is required." }, { status: 403 });
-  }
+  const access = await requireRoles("admin");
+  if (!access.ok) return access.response;
   let body: unknown;
   try {
     body = await request.json();

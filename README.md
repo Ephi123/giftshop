@@ -21,6 +21,8 @@ Open `http://localhost:3000`.
 - `database/schema.sql` is the complete starting schema for PostgreSQL 13+.
   Apply it once to a **new, empty database** before starting the application.
   It is not an incremental migration for a database with an older schema.
+- For an existing installation, apply each numbered SQL file in
+  `database/migrations/` once, in order.
 - For a local demo catalog, apply `database/seed.sql` after the schema. It adds
   six example products and can be re-run safely.
 - Register this Google OAuth callback URL with Google:
@@ -28,6 +30,15 @@ Open `http://localhost:3000`.
   in deployment).
 - Set `MESBO_ADMIN_EMAILS` to a comma-separated allowlist of Google account
   emails. Only those accounts receive admin access.
+- Email/password customer registration is supported. Customers must still
+  verify a phone number before checkout. Passwords require at least 12
+  characters and are stored as salted scrypt hashes.
+- To initialize an allowlisted admin without Google sign-in, set a unique
+  `MESBO_ADMIN_INITIAL_PASSWORD`, create an email account using the admin
+  email and that exact password, then immediately change it in Account
+  Security. The first admin sign-in is forced to change its password before
+  admin permissions are granted; remove the bootstrap value from `.env.local`
+  afterward. Never use `admin` or another shared/default password.
 - Until Google OAuth credentials and `NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED=true` are
   configured, phone sign-in is available but the admin portal remains locked.
 - `SMS_PROVIDER=mock` sends no SMS and exposes development codes only outside
@@ -49,20 +60,40 @@ Open `http://localhost:3000`.
   password hash, scheduled unlock time, recipient phone match, account
   verification, and password-attempt limits. Use private object storage
   instead of database blobs before production scale.
-- `/account` provides Google/phone sign-in, database-backed order history, and
-  delivery notifications.
+- `/account` handles sign-in and signup. Signed-in users manage their name and
+  profile picture at `/account/profile`, passwords at `/account/security`, and
+  order tracking and delivery notifications at `/account/orders`. The profile
+  menu links to each page. Profile pictures are stored as compressed JPEG data
+  in PostgreSQL. Password sign-in accepts the account email or phone number.
 - `/product/[id]` shows a product gallery, color/size choices, and related
   products.
-- `/admin` is restricted to the configured admin email allowlist. Admins can
+- `/admin` is restricted to authorized administrator accounts. Admins can
   manage products and inventory, update order tracking/status, assign approved
-  delivery people, approve delivery applications, and print order/gift QR
-  codes. Add initial products after applying the schema; the database starts
-  without a catalog seed.
+  delivery people, create active delivery accounts with temporary passwords,
+  approve delivery applications, and print order/gift QR codes. New delivery
+  accounts must change their password at first sign-in. The paginated Users
+  section lists accounts and lets admins update display names and access roles;
+  contact details are read-only, delivery access requires a verified phone, and
+  admins can also issue a one-time temporary password, suspend/restore accounts,
+  or delete an account. Deletion disables sign-in and removes login/contact data
+  while retaining order history; deleted accounts cannot be restored. The last
+  active administrator cannot be suspended or deleted. Apply migration
+  `005-user-account-status.sql` to existing databases before using these
+  account controls. Add initial products after applying the schema; the database
+  starts without a catalog seed.
+- API access is role-based: administrators manage products, all orders, and
+  delivery accounts; customers can place orders and access their own orders and
+  recipient gifts; delivery users can view assigned active deliveries and
+  confirm delivery. APIs enforce roles and ownership even if a client UI is
+  bypassed.
 - `/delivery` lets verified customers apply for delivery access. An admin must
   approve the application and assign shipped orders. Delivery people request a
   recipient code by SMS, enter the code provided at the destination, and only
   then can the order become delivered. Successful confirmation writes a
-  status event and notifies the sender and admin in their accounts.
+  status event and notifies the sender and admin in their accounts. Senders
+  also receive account notifications when the admin changes an order's status
+  or tracking number; the order page displays each delivery stage and tracking
+  details.
 - Gift recipients scan the QR, sign in with a verified phone matching the
   delivery recipient phone, wait until the scheduled time, and enter the
   password to view the media. A functioning recipient account must use the

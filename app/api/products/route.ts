@@ -1,20 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
-import { auth } from "../../../auth";
+import { requireRoles } from "../../lib/server/access";
 import { getDb } from "../../lib/server/db";
 import { mapProductRecord, productSelectQuery } from "../../lib/server/products";
 import { isProduct } from "../../lib/shop";
 import type { Product } from "../../lib/shop";
 
-async function isAdmin() {
-  const session = await auth();
-  return Boolean(session?.user?.id && session.user.roles.includes("admin"));
-}
-
 export async function GET(request: Request) {
   const adminView = new URL(request.url).searchParams.get("admin") === "1";
-  if (adminView && !(await isAdmin())) {
-    return NextResponse.json({ error: "Admin access is required." }, { status: 403 });
+  if (adminView) {
+    const access = await requireRoles("admin");
+    if (!access.ok) return access.response;
   }
   try {
     const result = await getDb().query(
@@ -29,9 +25,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (!(await isAdmin())) {
-    return NextResponse.json({ error: "Admin access is required." }, { status: 403 });
-  }
+  const access = await requireRoles("admin");
+  if (!access.ok) return access.response;
   const length = Number(request.headers.get("content-length") || 0);
   if (length > 5_000_000) {
     return NextResponse.json({ error: "Product image data is too large." }, { status: 413 });
@@ -143,9 +138,8 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  if (!(await isAdmin())) {
-    return NextResponse.json({ error: "Admin access is required." }, { status: 403 });
-  }
+  const access = await requireRoles("admin");
+  if (!access.ok) return access.response;
   const id = new URL(request.url).searchParams.get("id");
   if (!id || !/^[0-9a-f-]{36}$/i.test(id)) {
     return NextResponse.json({ error: "A valid product ID is required." }, { status: 400 });

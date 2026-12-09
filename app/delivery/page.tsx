@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
+import ProfileMenu from "../components/ProfileMenu";
 import type { ShopOrder } from "../lib/shop";
 
 type ApplicationState = { applied: boolean; active: boolean };
@@ -142,7 +143,7 @@ export default function DeliveryPage() {
     <main className="portal-shell">
       <header className="portal-header">
         <a className="wordmark" href="/"><span className="brand-en">Mesbo</span><span className="brand-am" lang="am">መስቦ</span></a>
-        <nav className="portal-nav"><a href="/">Shop</a><a href="/account">Customer account</a><a href="/admin">Admin</a></nav>
+        <nav className="portal-nav"><a href="/">Shop</a><ProfileMenu /></nav>
       </header>
       <section className="portal-hero">
         <p className="eyebrow"><span className="eyebrow-mark">✳</span> Mesbo delivery</p>

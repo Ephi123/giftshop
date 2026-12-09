@@ -3,6 +3,7 @@
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import type { GiftRecord } from "./lib/gifts";
+import ProfileMenu from "./components/ProfileMenu";
 import {
   cartStorageKey,
   addProductToCart,
@@ -408,8 +409,7 @@ export default function Home() {
           <button type="button" className="nav-gift-link" onClick={beginGiftCheckout}>
             Add a message with a gift
           </button>
-          <a href="/account">{customer ? "My account" : "Sign in"}</a>
-          <a href="/admin" className="admin-nav-link">Admin</a>
+          <ProfileMenu />
         </nav>
         <button
           className="bag-button"

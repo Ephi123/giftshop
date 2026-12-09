@@ -1,7 +1,323 @@
-import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
+import {
+  createHmac,
+  randomBytes,
+  randomInt,
+  scrypt as scryptCallback,
+  timingSafeEqual,
+} from "node:crypto";
+import { promisify } from "node:util";
 import type { PoolClient } from "pg";
 import { getDb } from "./db";
 import { sendSms } from "./sms";
+
+const scrypt = promisify(scryptCallback);
+
+function normalizeEmail(value: string): string {
+  const email = value.trim().toLowerCase();
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error("Enter a valid email address.");
+  }
+  return email;
+}
+
+function hashPassword(password: string): Promise<string> {
+  const salt = randomBytes(16);
+  return scrypt(password, salt, 64).then((derived) =>
+    `${salt.toString("hex")}:${(derived as Buffer).toString("hex")}`,
+  );
+}
+
+async function passwordMatches(password: string, encoded: string): Promise<boolean> {
+  const [saltHex, hashHex] = encoded.split(":");
+  if (!/^[0-9a-f]{32}$/i.test(saltHex || "") || !/^[0-9a-f]{128}$/i.test(hashHex || "")) {
+    return false;
+  }
+  const actual = await scrypt(password, Buffer.from(saltHex, "hex"), 64) as Buffer;
+  const expected = Buffer.from(hashHex, "hex");
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+function adminEmails(): Set<string> {
+  return new Set(
+    (process.env.MESBO_ADMIN_EMAILS || "")
+      .split(",")
+      .map((email) => email.trim().toLowerCase())
+      .filter(Boolean),
+  );
+}
+
+export async function registerEmailAccount(
+  nameValue: string,
+  emailValue: string,
+  password: string,
+) {
+  const name = nameValue.trim();
+  const email = normalizeEmail(emailValue);
+  if (!name || name.length > 70) throw new Error("Enter your name (up to 70 characters).");
+  if (password.length < 12 || password.length > 128) {
+    throw new Error("Choose a password between 12 and 128 characters.");
+  }
+
+  const isAdmin = adminEmails().has(email);
+  if (isAdmin && (!process.env.MESBO_ADMIN_INITIAL_PASSWORD ||
+      password !== process.env.MESBO_ADMIN_INITIAL_PASSWORD)) {
+    throw new Error("This admin email must be initialized with its private setup password.");
+  }
+
+  const client = await getDb().connect();
+  try {
+    await client.query("BEGIN");
+    const existing = await client.query(
+      "SELECT 1 FROM customer_profiles WHERE lower(email) = $1 FOR UPDATE",
+      [email],
+    );
+    if (existing.rowCount) {
+      await client.query("ROLLBACK");
+      throw new Error("An account already uses this email. Sign in instead.");
+    }
+
+    const created = await client.query<{ id: string }>(
+      `INSERT INTO app_users (display_name, must_change_password)
+       VALUES ($1, $2) RETURNING id`,
+      [name, isAdmin],
+    );
+    const userId = created.rows[0]?.id;
+    if (!userId) throw new Error("Could not create the account.");
+    await client.query(
+      "INSERT INTO user_roles (user_id, role) VALUES ($1, $2)",
+      [userId, isAdmin ? "admin" : "customer"],
+    );
+    await client.query(
+      "INSERT INTO customer_profiles (user_id, email) VALUES ($1, $2)",
+      [userId, email],
+    );
+    await client.query(
+      `INSERT INTO auth_identities (user_id, provider, provider_subject, email, password_hash)
+       VALUES ($1, 'email_password', $2, $2, $3)`,
+      [userId, email, await hashPassword(password)],
+    );
+    await client.query("COMMIT");
+    return { id: userId, name, email, mustChangePassword: isAdmin };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    if (
+      typeof error === "object" && error !== null && "code" in error &&
+      error.code === "23505"
+    ) {
+      throw new Error("An account already uses this email. Sign in instead.");
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function authenticateEmailAccount(loginValue: string, password: string) {
+  let login: string;
+  try {
+    login = loginValue.includes("@")
+      ? normalizeEmail(loginValue)
+      : normalizePhone(loginValue);
+  } catch {
+    return null;
+  }
+  if (!password || password.length > 128) return null;
+
+  const client = await getDb().connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      `INSERT INTO email_login_attempts (email) VALUES ($1)
+       ON CONFLICT (email) DO NOTHING`,
+      [login],
+    );
+    const attempts = await client.query<{ failed_attempts: number; locked_until: Date | null }>(
+      "SELECT failed_attempts, locked_until FROM email_login_attempts WHERE email = $1 FOR UPDATE",
+      [login],
+    );
+    const attempt = attempts.rows[0];
+    if (attempt?.locked_until && attempt.locked_until.getTime() > Date.now()) {
+      await client.query("COMMIT");
+      return null;
+    }
+
+    const identity = await client.query<{ id: string; name: string; email: string | null; password_hash: string }>(
+      `SELECT users.id::text, users.display_name AS name,
+              profiles.email, identity.password_hash
+         FROM auth_identities identity
+         JOIN app_users users ON users.id = identity.user_id
+         JOIN customer_profiles profiles ON profiles.user_id = users.id
+        WHERE identity.provider = 'email_password'
+          AND users.account_status = 'active'
+          AND identity.provider_subject = $1`,
+      [login],
+    );
+    const account = identity.rows[0];
+    const matches = await passwordMatches(
+      password,
+      account?.password_hash || `${"0".repeat(32)}:${"0".repeat(128)}`,
+    );
+    if (!account || !matches) {
+      await client.query(
+        `UPDATE email_login_attempts
+            SET failed_attempts = CASE
+                  WHEN locked_until IS NOT NULL AND locked_until <= now() THEN 1
+                  ELSE failed_attempts + 1
+                END,
+                locked_until = CASE
+                  WHEN (CASE
+                    WHEN locked_until IS NOT NULL AND locked_until <= now() THEN 1
+                    ELSE failed_attempts + 1
+                  END) >= 5 THEN now() + interval '15 minutes'
+                  ELSE NULL
+                END,
+                updated_at = now()
+          WHERE email = $1`,
+        [login],
+      );
+      await client.query("COMMIT");
+      return null;
+    }
+
+    await client.query(
+      "UPDATE email_login_attempts SET failed_attempts = 0, locked_until = NULL, updated_at = now() WHERE email = $1",
+      [login],
+    );
+    await client.query("COMMIT");
+    return { id: account.id, name: account.name, email: account.email };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function changeAccountPassword(
+  userId: string,
+  currentPassword: string,
+  newPassword: string,
+  mustChangePassword: boolean,
+) {
+  if (newPassword.length < 12 || newPassword.length > 128) {
+    throw new Error("Choose a new password between 12 and 128 characters.");
+  }
+  const client = await getDb().connect();
+  try {
+    await client.query("BEGIN");
+    const identity = await client.query<{
+      email: string | null;
+      phone_e164: string | null;
+      phone_verified_at: Date | null;
+      password_hash: string | null;
+    }>(
+      `SELECT profiles.email, profiles.phone_e164, profiles.phone_verified_at,
+              identity.password_hash
+         FROM customer_profiles profiles
+         LEFT JOIN auth_identities identity
+           ON identity.user_id = profiles.user_id
+          AND identity.provider = 'email_password'
+        WHERE profiles.user_id = $1
+        FOR UPDATE OF profiles`,
+      [userId],
+    );
+    const account = identity.rows[0];
+    const login = account?.email?.toLowerCase() ||
+      (account?.phone_verified_at ? account.phone_e164 : null);
+    if (!account || !login) {
+      await client.query("ROLLBACK");
+      throw new Error("Add an email address or verify a phone number before setting a password.");
+    }
+    if (
+      account.password_hash &&
+      !mustChangePassword &&
+      !(await passwordMatches(currentPassword, account.password_hash))
+    ) {
+      await client.query("ROLLBACK");
+      throw new Error("Your current password is incorrect.");
+    }
+
+    const nextHash = await hashPassword(newPassword);
+    await client.query(
+      `INSERT INTO auth_identities
+         (user_id, provider, provider_subject, email, password_hash)
+       VALUES ($1, 'email_password', $2, $4, $3)
+       ON CONFLICT (provider, provider_subject)
+       DO UPDATE SET password_hash = EXCLUDED.password_hash`,
+      [userId, login, nextHash, account.email],
+    );
+    await client.query(
+      "UPDATE app_users SET must_change_password = false WHERE id = $1",
+      [userId],
+    );
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function createDeliveryAccount(
+  nameValue: string,
+  emailValue: string,
+  phoneValue: string,
+  password: string,
+) {
+  const name = nameValue.trim();
+  const email = normalizeEmail(emailValue);
+  const phone = normalizePhone(phoneValue);
+  if (!name || name.length > 70) throw new Error("Enter a name up to 70 characters.");
+  if (password.length < 12 || password.length > 128) {
+    throw new Error("Choose a temporary password between 12 and 128 characters.");
+  }
+  if (adminEmails().has(email)) {
+    throw new Error("Use a different email address for a delivery account.");
+  }
+
+  const client = await getDb().connect();
+  try {
+    await client.query("BEGIN");
+    const created = await client.query<{ id: string }>(
+      `INSERT INTO app_users (display_name, must_change_password)
+       VALUES ($1, true) RETURNING id`,
+      [name],
+    );
+    const userId = created.rows[0]?.id;
+    if (!userId) throw new Error("Could not create the delivery account.");
+
+    await client.query(
+      `INSERT INTO customer_profiles (user_id, email, phone_e164, phone_verified_at)
+       VALUES ($1, $2, $3, now())`,
+      [userId, email, phone],
+    );
+    await client.query(
+      "INSERT INTO user_roles (user_id, role) VALUES ($1, 'delivery')",
+      [userId],
+    );
+    await client.query(
+      `INSERT INTO delivery_profiles (user_id, phone_e164, phone_verified_at, active)
+       VALUES ($1, $2, now(), true)`,
+      [userId, phone],
+    );
+    await client.query(
+      `INSERT INTO auth_identities (user_id, provider, provider_subject, email, password_hash)
+       VALUES ($1, 'email_password', $2, $2, $3)`,
+      [userId, email, await hashPassword(password)],
+    );
+    await client.query("COMMIT");
+    return { id: userId, name, email, phone };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
+      throw new Error("An account already uses this email or phone number.");
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+}
 
 export function normalizePhone(value: string): string {
   const phone = value.replace(/[\s()-]/g, "");
@@ -126,8 +442,12 @@ export async function verifySignupCode(
       return null;
     }
 
-    const existing = await client.query<{ id: string; display_name: string }>(
-      `SELECT users.id, users.display_name
+    const existing = await client.query<{
+      id: string;
+      display_name: string;
+      account_status: string;
+    }>(
+      `SELECT users.id, users.display_name, users.account_status
          FROM auth_identities identity
          JOIN app_users users ON users.id = identity.user_id
         WHERE identity.provider = 'phone' AND identity.provider_subject = $1
@@ -135,6 +455,14 @@ export async function verifySignupCode(
       [phone],
     );
     if (existing.rows[0]) {
+      if (existing.rows[0].account_status !== "active") {
+        await client.query(
+          "UPDATE phone_verifications SET consumed_at = now() WHERE id = $1",
+          [challenge.id],
+        );
+        await client.query("COMMIT");
+        return null;
+      }
       await client.query(
         "UPDATE phone_verifications SET consumed_at = now() WHERE id = $1",
         [challenge.id],
@@ -186,12 +514,18 @@ export async function findGoogleAccount(
   const client = await getDb().connect();
   try {
     await client.query("BEGIN");
-    const existing = await client.query<{ user_id: string }>(
-      `SELECT user_id FROM auth_identities
-        WHERE provider = 'google' AND provider_subject = $1`,
+    const existing = await client.query<{ user_id: string; account_status: string }>(
+      `SELECT identity.user_id, users.account_status
+         FROM auth_identities identity
+         JOIN app_users users ON users.id = identity.user_id
+        WHERE identity.provider = 'google' AND identity.provider_subject = $1`,
       [subject],
     );
     if (existing.rows[0]) {
+      if (existing.rows[0].account_status !== "active") {
+        await client.query("COMMIT");
+        return existing.rows[0].user_id;
+      }
       await client.query(
         "UPDATE app_users SET display_name = $2 WHERE id = $1",
         [existing.rows[0].user_id, name],
@@ -231,6 +565,84 @@ export async function findGoogleAccount(
     );
     await client.query("COMMIT");
     return userId;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function resetAccountPasswordByAdmin(userId: string): Promise<string> {
+  const temporaryPassword = randomBytes(24).toString("base64url");
+  const passwordHash = await hashPassword(temporaryPassword);
+  const client = await getDb().connect();
+  try {
+    await client.query("BEGIN");
+    const account = await client.query<{
+      email: string | null;
+      phone: string | null;
+      phoneVerifiedAt: Date | null;
+      accountStatus: string;
+    }>(
+      `SELECT profiles.email, profiles.phone_e164 AS phone,
+              profiles.phone_verified_at AS "phoneVerifiedAt",
+              users.account_status AS "accountStatus"
+         FROM app_users users
+         LEFT JOIN customer_profiles profiles ON profiles.user_id = users.id
+        WHERE users.id = $1
+        FOR UPDATE OF users`,
+      [userId],
+    );
+    const user = account.rows[0];
+    if (!user || user.accountStatus === "deleted") {
+      await client.query("ROLLBACK");
+      throw new Error("This account cannot have its password reset.");
+    }
+
+    const currentIdentity = await client.query<{ provider_subject: string }>(
+      `SELECT provider_subject FROM auth_identities
+        WHERE user_id = $1 AND provider = 'email_password'
+        FOR UPDATE`,
+      [userId],
+    );
+    const login = currentIdentity.rows[0]?.provider_subject ||
+      user.email?.trim().toLowerCase() ||
+      (user.phoneVerifiedAt ? user.phone : null);
+    if (!login) {
+      await client.query("ROLLBACK");
+      throw new Error("This account needs an email or verified phone number before a password can be set.");
+    }
+
+    const conflictingIdentity = await client.query(
+      `SELECT 1 FROM auth_identities
+        WHERE provider = 'email_password' AND provider_subject = $1 AND user_id <> $2`,
+      [login, userId],
+    );
+    if (conflictingIdentity.rowCount) {
+      await client.query("ROLLBACK");
+      throw new Error("The account login identifier is already linked to another account.");
+    }
+
+    const savedIdentity = await client.query(
+      `INSERT INTO auth_identities
+         (user_id, provider, provider_subject, email, phone_e164, password_hash)
+       VALUES ($1, 'email_password', $2, $3, $4, $5)
+       ON CONFLICT (provider, provider_subject)
+       DO UPDATE SET password_hash = EXCLUDED.password_hash
+        WHERE auth_identities.user_id = EXCLUDED.user_id`,
+      [userId, login, user.email, user.phoneVerifiedAt ? user.phone : null, passwordHash],
+    );
+    if (!savedIdentity.rowCount) {
+      await client.query("ROLLBACK");
+      throw new Error("The account login identifier is already linked to another account.");
+    }
+    await client.query(
+      "UPDATE app_users SET must_change_password = true, updated_at = now() WHERE id = $1",
+      [userId],
+    );
+    await client.query("COMMIT");
+    return temporaryPassword;
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;

@@ -1,7 +1,7 @@
 import { scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { NextResponse } from "next/server";
-import { auth } from "../../../../auth";
+import { requireRoles } from "../../../lib/server/access";
 import { normalizePhone } from "../../../lib/server/accounts";
 import { getDb } from "../../../lib/server/db";
 
@@ -21,9 +21,11 @@ type GiftRow = {
 };
 
 async function findRecipientGift(id: string) {
-  const session = await auth();
-  if (!session?.user?.id || !session.user.phoneVerified || !session.user.phone) {
-    return { response: NextResponse.json({ error: "Sign in with a verified recipient phone number." }, { status: 401 }) };
+  const access = await requireRoles("customer");
+  if (!access.ok) return { response: access.response };
+  const { session } = access;
+  if (!session.user.phoneVerified || !session.user.phone) {
+    return { response: NextResponse.json({ error: "Sign in with a verified recipient phone number." }, { status: 403 }) };
   }
   let phone: string;
   try {

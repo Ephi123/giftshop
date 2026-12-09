@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { auth } from "../../../../../../auth";
+import { requireRoles } from "../../../../../lib/server/access";
 import { phoneCodeMatches } from "../../../../../lib/server/accounts";
 import { getDb } from "../../../../../lib/server/db";
 
@@ -7,10 +7,10 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const session = await auth();
-  if (!session?.user?.id || !session.user.phoneVerified || !session.user.roles.includes("delivery")) {
-    return NextResponse.json({ error: "Sign in with your verified delivery account." }, { status: 403 });
-  }
+  const access = await requireRoles("delivery");
+  if (!access.ok) return access.response;
+  const { session } = access;
+  if (!session.user.phoneVerified) return NextResponse.json({ error: "Verify your phone before accessing deliveries." }, { status: 403 });
   const { id } = await context.params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) {
     return NextResponse.json({ error: "Order not found." }, { status: 404 });

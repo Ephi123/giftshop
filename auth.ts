@@ -2,11 +2,30 @@ import NextAuth from "next-auth";
 import Google from "next-auth/providers/google";
 import Credentials from "next-auth/providers/credentials";
 import { getDb } from "./app/lib/server/db";
-import { findGoogleAccount, verifySignupCode } from "./app/lib/server/accounts";
+import {
+  authenticateEmailAccount,
+  findGoogleAccount,
+  verifySignupCode,
+} from "./app/lib/server/accounts";
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   providers: [
     ...(process.env.AUTH_GOOGLE_ID && process.env.AUTH_GOOGLE_SECRET ? [Google] : []),
+    Credentials({
+      id: "email-password",
+      name: "Email and password",
+      credentials: {
+        email: { label: "Email", type: "email" },
+        password: { label: "Password", type: "password" },
+      },
+      async authorize(credentials) {
+        if (
+          typeof credentials?.email !== "string" ||
+          typeof credentials.password !== "string"
+        ) return null;
+        return authenticateEmailAccount(credentials.email, credentials.password);
+      },
+    }),
     Credentials({
       id: "phone-otp",
       name: "Phone verification",
@@ -52,20 +71,44 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           .map((address) => address.trim().toLowerCase())
           .includes(user.email.toLowerCase()),
       );
-      return true;
+      const accountStatus = await getDb().query<{ account_status: string }>(
+        "SELECT account_status FROM app_users WHERE id = $1",
+        [user.id],
+      );
+      return accountStatus.rows[0]?.account_status === "active";
     },
     async session({ session, token }) {
-      if (!session.user || !token.sub) return session;
+      if (!session.user) return session;
+      session.user.roles = [];
+      session.user.accountStatus = "deleted";
+      if (!token.sub) return session;
       const result = await getDb().query<{
         display_name: string;
+        profile_image: string | null;
         email: string | null;
         phone_e164: string | null;
         phone_verified_at: Date | null;
+        must_change_password: boolean;
+        account_status: "active" | "suspended" | "deleted";
+        auth_method: string;
         roles: string[];
       }>(
-        `SELECT users.display_name, profiles.email, profiles.phone_e164, profiles.phone_verified_at,
+        `SELECT users.display_name, users.profile_image, users.must_change_password,
+                users.account_status,
+                profiles.email, profiles.phone_e164, profiles.phone_verified_at,
                 COALESCE((
-                  SELECT array_agg(user_roles.role)
+                  SELECT identity.provider::text
+                    FROM auth_identities identity
+                   WHERE identity.user_id = users.id
+                   ORDER BY CASE identity.provider
+                     WHEN 'email_password' THEN 0
+                     WHEN 'google' THEN 1
+                     ELSE 2
+                   END
+                   LIMIT 1
+                ), 'phone') AS auth_method,
+                COALESCE((
+                  SELECT array_agg(user_roles.role::text)
                     FROM user_roles WHERE user_roles.user_id = users.id
                 ), '{}') AS roles
            FROM app_users users
@@ -81,10 +124,18 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         );
         session.user.id = token.sub;
         session.user.name = account.display_name;
+        session.user.profileImage = account.profile_image;
         if (account.email) session.user.email = account.email;
         session.user.phone = account.phone_e164;
         session.user.phoneVerified = Boolean(account.phone_verified_at);
-        session.user.roles = validRoles;
+        session.user.mustChangePassword = account.must_change_password;
+        session.user.accountStatus = account.account_status;
+        session.user.authMethod = account.auth_method === "email_password"
+          ? "email"
+          : account.auth_method === "google" ? "google" : "phone";
+        session.user.roles = account.account_status !== "active" || account.must_change_password
+          ? []
+          : validRoles;
       }
       return session;
     },

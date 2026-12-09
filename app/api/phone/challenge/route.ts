@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { auth } from "../../../../auth";
+import { requireRoles } from "../../../lib/server/access";
 import { sendPhoneVerification } from "../../../lib/server/accounts";
 import { getDb } from "../../../lib/server/db";
 
@@ -26,11 +26,9 @@ export async function POST(request: Request) {
 
   let userId: string | undefined;
   if (body.purpose === "profile") {
-    const session = await auth();
-    if (!session?.user?.id) {
-      return NextResponse.json({ error: "Sign in before verifying a phone number." }, { status: 401 });
-    }
-    userId = session.user.id;
+    const access = await requireRoles("customer", "admin", "delivery");
+    if (!access.ok) return access.response;
+    userId = access.session.user.id;
   }
 
   try {

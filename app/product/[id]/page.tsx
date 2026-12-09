@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
+import ProfileMenu from "../../components/ProfileMenu";
 import {
   addProductToCart,
   cartStorageKey,
@@ -129,7 +130,7 @@ export default function ProductDetailPage() {
         </a>
         <nav className="detail-nav" aria-label="Product navigation">
           <a href="/">Shop all</a>
-          <a href="/account">My account</a>
+          <ProfileMenu />
         </nav>
         <a className="detail-back-link" href="/#shop">← Gifts</a>
       </header>

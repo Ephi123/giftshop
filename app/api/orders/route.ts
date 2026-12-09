@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID, scrypt as scryptCallback } from "node:crypto";
 import { promisify } from "node:util";
 import { NextResponse } from "next/server";
-import { auth } from "../../../auth";
+import { requireRoles } from "../../lib/server/access";
 import { isGiftRecord } from "../../lib/gifts";
 import { getDb } from "../../lib/server/db";
 import { normalizePhone } from "../../lib/server/accounts";
@@ -96,23 +96,26 @@ async function hashGiftPassword(password: string): Promise<string> {
 }
 
 export async function GET() {
-  const session = await auth();
-  if (!session?.user?.id) {
-    return NextResponse.json({ error: "Sign in to view orders." }, { status: 401 });
-  }
-
+  const access = await requireRoles("admin", "delivery", "customer");
+  if (!access.ok) return access.response;
+  const { session } = access;
   const isAdmin = session.user.roles.includes("admin");
   const isDriver = session.user.roles.includes("delivery");
-  const filter = isAdmin
-    ? ""
-    : isDriver
-      ? `WHERE orders.delivery_person_id = $1
-           AND EXISTS (
-             SELECT 1 FROM delivery_profiles
-              WHERE delivery_profiles.user_id = orders.delivery_person_id
-                AND delivery_profiles.active = true
-           )`
-      : "WHERE orders.customer_id = $1";
+  const filters = [];
+  if (isDriver) {
+    filters.push(
+      `orders.delivery_person_id = $1
+       AND EXISTS (
+         SELECT 1 FROM delivery_profiles
+          WHERE delivery_profiles.user_id = orders.delivery_person_id
+            AND delivery_profiles.active = true
+       )`,
+    );
+  }
+  if (session.user.roles.includes("customer")) {
+    filters.push("orders.customer_id = $1");
+  }
+  const filter = isAdmin ? "" : `WHERE (${filters.join(" OR ")})`;
   try {
     const orderResult = await getDb().query(
       `SELECT orders.id::text, orders.order_number, orders.status, orders.placed_at,
@@ -129,7 +132,9 @@ export async function GET() {
               deliveries.recipient_name, deliveries.phone AS recipient_phone,
               deliveries.address_line_1, deliveries.address_line_2, deliveries.city,
               deliveries.region, deliveries.postal_code, deliveries.country,
-              gifts.id::text AS gift_id
+              gifts.id::text AS gift_id, gifts.recipient_name AS gift_recipient_name,
+              gifts.note AS gift_note, gifts.unlock_at AS gift_unlock_at,
+              gifts.media_type AS gift_media_type, gifts.media_file_name AS gift_media_name
          FROM orders
          JOIN app_users users ON users.id = orders.customer_id
          JOIN customer_profiles profiles ON profiles.user_id = orders.customer_id
@@ -186,6 +191,16 @@ export async function GET() {
         },
       } : {}),
       ...(row.gift_id ? { giftId: row.gift_id } : {}),
+      ...(row.gift_id && session.user.roles.includes("customer") ? {
+        gift: {
+          id: row.gift_id,
+          recipient: row.gift_recipient_name,
+          note: row.gift_note,
+          unlockAt: new Date(row.gift_unlock_at).toISOString(),
+          mediaType: row.gift_media_type,
+          mediaName: row.gift_media_name,
+        },
+      } : {}),
       ...(row.delivery_person_id ? { deliveryPersonId: row.delivery_person_id } : {}),
       items: itemsByOrder.get(row.id) || [],
       status: `${row.status[0].toUpperCase()}${row.status.slice(1)}` as ShopOrder["status"],
@@ -198,15 +213,13 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const session = await auth();
-  if (
-    !session?.user?.id ||
-    !session.user.phoneVerified ||
-    !session.user.roles.includes("customer")
-  ) {
+  const access = await requireRoles("customer");
+  if (!access.ok) return access.response;
+  const { session } = access;
+  if (!session.user.phoneVerified) {
     return NextResponse.json(
       { error: "Sign in with a verified customer account before placing an order." },
-      { status: 401 },
+      { status: 403 },
     );
   }
 

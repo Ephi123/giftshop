@@ -1,13 +1,23 @@
 import { NextResponse } from "next/server";
-import { auth } from "../../../auth";
+import { requireRoles } from "../../lib/server/access";
 import { getDb } from "../../lib/server/db";
 
-export async function GET() {
-  const session = await auth();
-  if (!session?.user?.id) {
-    return NextResponse.json({ error: "Sign in to view notifications." }, { status: 401 });
-  }
+export async function GET(request: Request) {
+  const access = await requireRoles("customer", "admin", "delivery");
+  if (!access.ok) return access.response;
+  const { session } = access;
   try {
+    if (new URL(request.url).searchParams.get("summary") === "1") {
+      const result = await getDb().query<{ unreadCount: string }>(
+        `SELECT count(*)::text AS "unreadCount"
+           FROM user_notifications
+          WHERE read_at IS NULL
+            AND (recipient_user_id = $1 OR recipient_role = ANY($2::account_role[]))`,
+        [session.user.id, session.user.roles],
+      );
+      return NextResponse.json({ unreadCount: Number(result.rows[0]?.unreadCount || 0) });
+    }
+
     const result = await getDb().query(
       `SELECT id::text, order_id::text AS "orderId", event_type AS "eventType",
               message, created_at AS "createdAt", read_at AS "readAt"
@@ -17,16 +27,16 @@ export async function GET() {
       [session.user.id, session.user.roles],
     );
     return NextResponse.json(result.rows);
-  } catch {
+  } catch (error) {
+    console.error("Failed to load notifications:", error instanceof Error ? error.message : "Unknown error");
     return NextResponse.json({ error: "Notifications could not be loaded." }, { status: 500 });
   }
 }
 
 export async function PATCH(request: Request) {
-  const session = await auth();
-  if (!session?.user?.id) {
-    return NextResponse.json({ error: "Sign in to update notifications." }, { status: 401 });
-  }
+  const access = await requireRoles("customer", "admin", "delivery");
+  if (!access.ok) return access.response;
+  const { session } = access;
   let body: unknown;
   try {
     body = await request.json();
@@ -51,7 +61,8 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: "Notification not found." }, { status: 404 });
     }
     return NextResponse.json({ updated: true });
-  } catch {
+  } catch (error) {
+    console.error("Failed to update notification:", error instanceof Error ? error.message : "Unknown error");
     return NextResponse.json({ error: "Notification could not be updated." }, { status: 500 });
   }
 }
