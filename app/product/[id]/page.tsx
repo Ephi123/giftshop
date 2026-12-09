@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
-import ProfileMenu from "../../components/ProfileMenu";
+import SiteHeader from "../../components/SiteHeader";
 import {
   addProductToCart,
   cartStorageKey,
@@ -17,6 +17,14 @@ import type { Product } from "../../lib/shop";
 export default function ProductDetailPage() {
   const params = useParams<{ id: string }>();
   const [products, setProducts] = useState<Product[]>([]);
+  const [bagCount, setBagCount] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    try {
+      setBagCount(Object.values(readCart()).reduce((sum, line) => sum + line.quantity, 0));
+    } catch {
+      setBagCount(undefined);
+    }
+  }, []);
   const [product, setProduct] = useState<Product | null>(null);
   const [activeImage, setActiveImage] = useState(0);
   const [zoomOpen, setZoomOpen] = useState(false);
@@ -99,6 +107,7 @@ export default function ProductDetailPage() {
       const currentProduct = await response.json() as Product;
       const next = addProductToCart(readCart(), currentProduct, selectedOptions, quantity);
       window.localStorage.setItem(cartStorageKey, JSON.stringify(next));
+      setBagCount(Object.values(next).reduce((sum, line) => sum + line.quantity, 0));
       setNotice(`${product.name} added to your bag.`);
       setError("");
     } catch (error) {
@@ -125,16 +134,7 @@ export default function ProductDetailPage() {
 
   return (
     <main className="product-detail-page">
-      <header className="detail-header">
-        <a className="wordmark" href="/">
-          <span className="brand-en">Mesbo</span><span className="brand-am" lang="am">መስቦ</span>
-        </a>
-        <nav className="detail-nav" aria-label="Product navigation">
-          <a href="/">Shop all</a>
-          <ProfileMenu />
-        </nav>
-        <a className="detail-back-link" href="/#shop">← Gifts</a>
-      </header>
+      <SiteHeader active="shop" bagCount={bagCount} />
 
       <div className="ethiopian-color-band" aria-label="Ethiopian-inspired green, gold, and red accent" />
       <div className="detail-breadcrumb"><a href="/">Home</a><span>/</span><a href="/#shop">Gifts</a><span>/</span><span>{product.category}</span></div>

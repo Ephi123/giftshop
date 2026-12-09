@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
-import ProfileMenu from "../components/ProfileMenu";
+import SiteHeader from "../components/SiteHeader";
 import { FieldError, Spinner } from "../components/form";
 import { validateOtp } from "../lib/validation";
 import type { ShopOrder } from "../lib/shop";
@@ -167,10 +167,7 @@ export default function DeliveryPage() {
   const isDelivery = session?.user?.roles.includes("delivery");
   return (
     <main className="portal-shell">
-      <header className="portal-header">
-        <a className="wordmark" href="/"><span className="brand-en">Mesbo</span><span className="brand-am" lang="am">መስቦ</span></a>
-        <nav className="portal-nav"><a href="/">Shop</a><ProfileMenu /></nav>
-      </header>
+      <SiteHeader active="delivery" />
       <section className="portal-hero">
         <p className="eyebrow"><span className="eyebrow-mark">✳</span> Mesbo delivery</p>
         <h1>Every gift,<br /><em>arriving with care.</em></h1>

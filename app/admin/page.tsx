@@ -3,7 +3,7 @@
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { useSession } from "next-auth/react";
-import ProfileMenu from "../components/ProfileMenu";
+import SiteHeader from "../components/SiteHeader";
 import { CharacterCount, FieldError, FieldHint, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
 import {
   firstError,
@@ -759,10 +759,7 @@ export default function AdminPage() {
   if (!session?.user?.roles.includes("admin")) {
     return (
       <main className="portal-shell">
-        <header className="portal-header">
-          <a className="wordmark" href="/"><span className="brand-en">Mesbo</span><span className="brand-am" lang="am">መስቦ</span></a>
-          <nav className="portal-nav"><a href="/">Shop</a><ProfileMenu /></nav>
-        </header>
+      <SiteHeader active="admin" />
         <section className="orders-empty">
           {session?.user?.mustChangePassword ? (
             <>
@@ -786,15 +783,7 @@ export default function AdminPage() {
 
   return (
     <main className="portal-shell admin-shell">
-      <header className="portal-header">
-        <a className="wordmark" href="/">
-          <span className="brand-en">Mesbo</span><span className="brand-am" lang="am">መስቦ</span>
-        </a>
-        <nav className="portal-nav">
-          <a href="/">Shop</a>
-          <ProfileMenu />
-        </nav>
-      </header>
+      <SiteHeader active="admin" />
       <section className="portal-hero admin-hero">
         <p className="eyebrow"><span className="eyebrow-mark">✳</span> Shop management</p>
         <h1>Good things,<br /><em>behind the scenes.</em></h1>
