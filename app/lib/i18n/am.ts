@@ -1,4 +1,4 @@
-﻿// Amharic (አማርኛ) text for the customer-facing screens, keyed by the English
+// Amharic (አማርኛ) text for the customer-facing screens, keyed by the English
 // text. Check coverage with: node scripts/check-translations.mjs
 // {name}-style placeholders must stay exactly as they are in the English key.
 
@@ -220,7 +220,15 @@ export const am: Record<string, string> = {
   "Pinned.": "ተመልክቷል።",
   "Near {place}": "በ{place} አካባቢ።",
   "Drag the pin to adjust.": "ለማስተካከል ምልክቱን ይጎትቱ።",
-  "Zoom in with + and tap the exact spot: their house, office or gate.": "በ+ አጉልተው ትክክለኛውን ቦታ ይንኩ፦ ቤታቸውን፣ ቢሯቸውን ወይም በሩን።",
+  "Search for a place, or zoom in with + and tap the exact spot: their house, office or gate.": "ቦታ ይፈልጉ፣ ወይም በ+ አጉልተው ትክክለኛውን ቦታ ይንኩ፦ ቤታቸውን፣ ቢሯቸውን ወይም በሩን።",
+  "Search a place, e.g. Edna Mall, Bole": "ቦታ ይፈልጉ፣ ለምሳሌ ኤድና ሞል፣ ቦሌ",
+  "Search the map for a place": "በካርታው ላይ ቦታ ይፈልጉ",
+  "Search": "ፈልግ",
+  "Searching…": "በመፈለግ ላይ…",
+  "Places found": "የተገኙ ቦታዎች",
+  "Type a place, street or landmark to search.": "ለመፈለግ የቦታ፣ የመንገድ ወይም የምልክት ስም ይጻፉ።",
+  "No places found for \"{query}\". Try another name, or zoom in and tap the map.": "ለ\"{query}\" ምንም ቦታ አልተገኘም። ሌላ ስም ይሞክሩ፣ ወይም አጉልተው ካርታውን ይንኩ።",
+  "Search isn't available right now. Zoom in and tap the map instead.": "ፍለጋ አሁን አይሰራም። በምትኩ አጉልተው ካርታውን ይንኩ።",
   "This browser can't share its location. Tap the map instead.": "ይህ ብሮውዘር ቦታን ማጋራት አይችልም። በምትኩ ካርታውን ይንኩ።",
   "We couldn't get your location. Tap the map instead.": "ቦታዎን ማግኘት አልቻልንም። በምትኩ ካርታውን ይንኩ።",
   "Pinned location on map": "በካርታ ላይ የተመለከተው ቦታ",

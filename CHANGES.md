@@ -4,6 +4,11 @@
   starting over Addis Ababa). The customer zooms in and taps the exact spot,
   drags the pin to adjust it, or uses "Use my current location". The pin is
   optional, and the written address is still required.
+- **Search the map.** A search box above the map finds places by name in
+  English or Amharic ("Edna Mall", "መስቀል አደባባይ"), looking in Ethiopia
+  first. Picking a result zooms there and drops the pin, which the customer
+  then drags to the exact door. Searches run on Enter or the Search button,
+  not on every keystroke, as OpenStreetMap's rules ask.
 - **Address filled in for them.** After a pin is dropped, OpenStreetMap's
   address lookup fills the street/landmark, sub-city and city boxes. It only
   fills boxes the customer left empty; the city is replaced only while it

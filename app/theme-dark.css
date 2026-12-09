@@ -1573,6 +1573,21 @@ html[data-theme="dark"] .location-map {
 html[data-theme="dark"] .location-map-loading {
     color: #6d7168
 }
+html[data-theme="dark"] .location-results {
+    border: 1px solid #2b2e25;
+    background: #1b201c;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.268)
+}
+html[data-theme="dark"] .location-results button {
+    color: #bdc5bc
+}
+html[data-theme="dark"] .location-results button:hover,
+html[data-theme="dark"] .location-results button:focus-visible {
+    background: #171814
+}
+html[data-theme="dark"] .location-results span {
+    color: #6d7168
+}
 html[data-theme="dark"] .location-button {
     border: 1px solid #2b2e25;
     background: #11100e;

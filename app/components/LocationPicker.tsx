@@ -49,6 +49,45 @@ async function lookUpAddress(point: MapPoint, lang: string, signal: AbortSignal)
   };
 }
 
+export type PlaceResult = MapPoint & { name: string; detail: string };
+
+/** Finds places by name (OpenStreetMap / Nominatim), in Ethiopia first, then anywhere. */
+async function searchPlaces(query: string, lang: string, signal: AbortSignal): Promise<PlaceResult[]> {
+  const run = async (inEthiopia: boolean) => {
+    const url = new URL("https://nominatim.openstreetmap.org/search");
+    url.search = new URLSearchParams({
+      q: query,
+      format: "jsonv2",
+      limit: "6",
+      addressdetails: "0",
+      "accept-language": lang === "am" ? "am,en" : "en",
+      ...(inEthiopia ? { countrycodes: "et" } : {}),
+    }).toString();
+    const response = await fetch(url, { signal });
+    if (!response.ok) throw new Error("search failed");
+    const rows = await response.json() as { lat: string; lon: string; name?: string; display_name: string }[];
+    const seen = new Set<string>();
+    return rows.map((row) => {
+      const parts = row.display_name.split(", ");
+      const name = row.name || parts[0];
+      return {
+        latitude: round(Number(row.lat)),
+        longitude: round(Number(row.lon)),
+        name,
+        detail: parts.filter((part) => part !== name).slice(0, 4).join(", "),
+      };
+    }).filter((place) => {
+      // The same building is often mapped twice (as a point and as an outline).
+      const key = `${place.name}|${place.detail}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
+  const local = await run(true);
+  return local.length ? local : run(false);
+}
+
 export default function LocationPicker({ value, onChange, onAddressFound }: Props) {
   const { t, lang } = usePreferences();
   const element = useRef<HTMLDivElement>(null);
@@ -60,6 +99,10 @@ export default function LocationPicker({ value, onChange, onAddressFound }: Prop
   const [locating, setLocating] = useState(false);
   const [message, setMessage] = useState("");
   const [foundLabel, setFoundLabel] = useState("");
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<PlaceResult[] | null>(null);
+  const [searching, setSearching] = useState(false);
+  const search = useRef<AbortController | null>(null);
 
   // Latest callbacks, so the map's event handlers never use stale ones.
   const callbacks = useRef({ onChange, onAddressFound, lang });
@@ -101,6 +144,7 @@ export default function LocationPicker({ value, onChange, onAddressFound }: Prop
     return () => {
       cancelled = true;
       lookup.current?.abort();
+      search.current?.abort();
       map.current?.remove();
       map.current = null;
       marker.current = null;
@@ -124,6 +168,36 @@ export default function LocationPicker({ value, onChange, onAddressFound }: Prop
         callbacks.current.onAddressFound?.(address);
       })
       .catch(() => undefined);
+  }
+
+  function runSearch() {
+    const text = query.trim();
+    if (text.length < 2) {
+      setMessage(t("Type a place, street or landmark to search."));
+      return;
+    }
+    search.current?.abort();
+    const controller = new AbortController();
+    search.current = controller;
+    setSearching(true);
+    setMessage("");
+    searchPlaces(text, lang, controller.signal)
+      .then((places) => {
+        if (controller.signal.aborted) return;
+        setResults(places);
+        if (!places.length) setMessage(t("No places found for \"{query}\". Try another name, or zoom in and tap the map.", { query: text }));
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setMessage(t("Search isn't available right now. Zoom in and tap the map instead."));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setSearching(false);
+      });
+  }
+
+  function pickResult(place: PlaceResult) {
+    setResults(null);
+    choose(place, true);
   }
 
   function locateMe() {
@@ -156,6 +230,37 @@ export default function LocationPicker({ value, onChange, onAddressFound }: Prop
 
   return (
     <div className="location-picker">
+      <div className="location-search" role="search">
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            // Enter searches the map; it must not submit the checkout form.
+            if (event.key === "Enter") { event.preventDefault(); runSearch(); }
+            if (event.key === "Escape" && results) { event.preventDefault(); event.stopPropagation(); setResults(null); }
+          }}
+          placeholder={t("Search a place, e.g. Edna Mall, Bole")}
+          aria-label={t("Search the map for a place")}
+          enterKeyHint="search"
+          maxLength={120}
+        />
+        <button type="button" className="location-button" onClick={runSearch} disabled={searching}>
+          {searching ? t("Searching…") : t("Search")}
+        </button>
+        {results && results.length > 0 && (
+          <ul className="location-results" aria-label={t("Places found")}>
+            {results.map((place) => (
+              <li key={`${place.latitude},${place.longitude}`}>
+                <button type="button" onClick={() => pickResult(place)}>
+                  <b>{place.name}</b>
+                  {place.detail && <span>{place.detail}</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
       <div className="location-map-wrap">
         <div ref={element} className="location-map" role="application" aria-label={t("Map: tap where the gift should be delivered")} />
         {!ready && <span className="location-map-loading">{t("Loading map…")}</span>}
@@ -169,7 +274,7 @@ export default function LocationPicker({ value, onChange, onAddressFound }: Prop
       <p className="location-status" aria-live="polite">
         {message || (value
           ? <>✓ {t("Pinned.")} {foundLabel && <span className="location-found">{t("Near {place}", { place: foundLabel })}</span>} {t("Drag the pin to adjust.")}</>
-          : t("Zoom in with + and tap the exact spot: their house, office or gate."))}
+          : t("Search for a place, or zoom in with + and tap the exact spot: their house, office or gate."))}
       </p>
     </div>
   );
