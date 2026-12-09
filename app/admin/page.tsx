@@ -4,6 +4,7 @@ import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { useSession } from "next-auth/react";
 import SiteHeader from "../components/SiteHeader";
+import GiftQrCard from "../components/GiftQrCard";
 import { CharacterCount, FieldError, FieldHint, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
 import {
   firstError,
@@ -1260,11 +1261,25 @@ export default function AdminPage() {
                     </div>}
                   </div>
                   <aside className={`admin-order-qr${printingOrderId === order.id ? " print-target" : ""}`}>
-                    <QRCodeSVG value={`${siteOrigin}${order.giftId ? `/gift/${order.giftId}` : `/account?order=${order.id}`}`} size={132} level="M" includeMargin />
-                    <b>{order.giftId ? "GIFT MESSAGE" : "ORDER TRACKING"}</b>
-                    {order.giftId && <small className={`gift-open-state${order.giftOpenedAt ? " opened" : ""}`}>{order.giftOpenedAt ? `♥ Opened ${new Date(order.giftOpenedAt).toLocaleDateString()}` : "Not opened yet"}</small>}
-                    <span>{order.giftId ? "Print and attach to the parcel. Recipient signs in and enters the gift password." : "Scan to view this order in the customer account on this browser."}</span>
-                    <button type="button" className="text-button print-order-qr" onClick={() => { setPrintingOrderId(order.id); window.setTimeout(() => window.print(), 100); }}>Print QR <span>⌘P</span></button>
+                    {order.giftId ? (
+                      <>
+                        <GiftQrCard
+                          giftId={order.giftId}
+                          recipientName={order.delivery?.recipientName.split(" ")[0]}
+                          compact
+                          onPrint={() => { setPrintingOrderId(order.id); window.setTimeout(() => window.print(), 100); }}
+                        />
+                        <small className={`gift-open-state${order.giftOpenedAt ? " opened" : ""}`}>{order.giftOpenedAt ? `♥ Opened ${new Date(order.giftOpenedAt).toLocaleDateString()}` : "Not opened yet"}</small>
+                        <span className="admin-qr-note">Print and attach to the parcel.</span>
+                      </>
+                    ) : (
+                      <>
+                        <QRCodeSVG value={`${siteOrigin}/account?order=${order.id}`} size={132} level="M" marginSize={4} />
+                        <b>ORDER TRACKING</b>
+                        <span>Scan to view this order in the customer&apos;s account.</span>
+                        <button type="button" className="text-button print-order-qr" onClick={() => { setPrintingOrderId(order.id); window.setTimeout(() => window.print(), 100); }}>Print QR</button>
+                      </>
+                    )}
                   </aside>
                 </article>
               );

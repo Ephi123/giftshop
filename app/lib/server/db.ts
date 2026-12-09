@@ -21,7 +21,7 @@ export function getDb(): Pool {
 
 /**
  * Applies small, idempotent schema upgrades the current code depends on, once per
- * server process. Mirrors database/migrations/006-gift-opened-and-order-notifications.sql
+ * server process. Mirrors database/migrations/006 and 007
  * so an installation that skipped that file keeps working. Safe to run repeatedly.
  */
 export function ensureSchema(): Promise<void> {
@@ -38,12 +38,24 @@ export function ensureSchema(): Promise<void> {
           `ALTER TABLE user_notifications ADD CONSTRAINT user_notifications_event_type_check
              CHECK (event_type IN ('order_placed', 'order_status_updated', 'delivery_completed', 'gift_opened'))`,
         );
+        await client.query(
+          `CREATE TABLE IF NOT EXISTS gift_access_attempts (
+             id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+             gift_id uuid NOT NULL REFERENCES gifts(id) ON DELETE CASCADE,
+             phone_e164 text,
+             succeeded boolean NOT NULL DEFAULT false,
+             attempted_at timestamptz NOT NULL DEFAULT now()
+           )`,
+        );
+        await client.query(
+          "CREATE INDEX IF NOT EXISTS gift_access_attempts_recent_idx ON gift_access_attempts(gift_id, attempted_at DESC)",
+        );
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK").catch(() => undefined);
         // Usually a permissions problem: run the migration file manually instead.
         console.error(
-          "[mesbo] Automatic schema upgrade failed; run database/migrations/006-gift-opened-and-order-notifications.sql.",
+          "[mesbo] Automatic schema upgrade failed; run the SQL files in database/migrations/.",
           error instanceof Error ? error.message : error,
         );
       } finally {
