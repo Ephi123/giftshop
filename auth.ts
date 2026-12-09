@@ -33,6 +33,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         phone: { label: "Phone number", type: "tel" },
         code: { label: "Verification code", type: "text" },
         name: { label: "Full name", type: "text" },
+        password: { label: "New password", type: "password" },
       },
       async authorize(credentials) {
         if (
@@ -46,6 +47,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           credentials.phone,
           credentials.code,
           credentials.name,
+          typeof credentials.password === "string" && credentials.password ? credentials.password : undefined,
         );
       },
     }),
