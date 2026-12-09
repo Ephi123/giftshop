@@ -1,3 +1,27 @@
+# Changes — Gift catalogue with categories
+
+- **46 new gifts in 11 categories:** Flowers, Coffee & ceremony, Treats,
+  Habesha clothing, Jewelry, For him, Beauty & self-care, For the home,
+  Little keepsakes, For kids and Gift hampers. They include a full coffee
+  ceremony set, a clay jebena, sini cups, Yirgacheffe and Sidamo coffee,
+  an embroidered Habesha kemis (S–XL), Enkutatash flowers and a holiday feast
+  crate for Genna, Fasika or Eid. Prices are in birr. Cakes and hampers are
+  tagged "Addis Ababa only".
+- **One place to edit:** `scripts/gift-catalog.mjs` holds the whole catalogue
+  in English and Amharic. Run `node scripts/gift-catalog.mjs` and it writes
+  `database/seed-gift-catalog.sql` and `app/lib/i18n/am-catalog.ts`. Load the
+  SQL with `psql -f database/seed-gift-catalog.sql`. It is safe to run again
+  and doesn't change products that already exist, so edits made in Admin are
+  kept.
+- **Amharic product names and descriptions** now show in the shop, the bag,
+  the product page, My orders and the recipient's gift page. Products added
+  later in Admin show in English.
+- **Shop:** category chips follow a fixed gift order, and the shop shows 12
+  gifts at a time with a "Show more gifts" button.
+- **Photos:** all from Unsplash, free under the Unsplash License. Every link
+  was checked, and the traditional-clothing and coffee-ceremony photos were
+  checked by eye.
+
 # Changes — Delivery location on a map
 
 - **Pin the recipient's location.** Checkout has a map (OpenStreetMap,

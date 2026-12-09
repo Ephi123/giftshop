@@ -92,10 +92,10 @@ export function GiftPhotos({ items }: { items: RevealItem[] }) {
           }}
           aria-label={photos.length > 1 ? t("Your gift: {name}. Show the next item", { name: current.name }) : t("Your gift: {name}", { name: current.name })}
         >
-          <img src={current.image} alt={current.name} key={current.image} />
+          <img src={current.image} alt={t(current.name)} key={current.image} />
           <span className="gift-photo-caption">
             <small>{t("YOUR GIFT")}</small>
-            <b>{current.name}{current.quantity > 1 ? ` × ${current.quantity}` : ""}</b>
+            <b>{t(current.name)}{current.quantity > 1 ? ` × ${current.quantity}` : ""}</b>
             {options && <em>{options}</em>}
           </span>
           <span className="gift-photo-sparkle s1" aria-hidden="true">✦</span>

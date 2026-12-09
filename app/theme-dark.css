@@ -159,6 +159,15 @@ html[data-theme="dark"] .product-price {
 html[data-theme="dark"] .product-details p {
     color: #666860
 }
+html[data-theme="dark"] .show-more-button {
+    border-color: #2f332a
+}
+html[data-theme="dark"] .show-more-button:hover {
+    background: #171814
+}
+html[data-theme="dark"] .show-more-button span {
+    color: #6d7168
+}
 html[data-theme="dark"] .feelings-section {
     background: #161612
 }

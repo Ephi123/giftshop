@@ -48,6 +48,18 @@ function unlockPreset(kind: "soon" | "tomorrow" | "weekend"): string {
   return localDateTimeValue(date);
 }
 
+const PRODUCTS_PER_PAGE = 12;
+
+// Order of the category chips. Categories added later in Admin come after these, A–Z.
+const CATEGORY_ORDER = [
+  "Flowers", "Coffee & ceremony", "Treats", "Habesha clothing", "Jewelry", "For him",
+  "Beauty & self-care", "For the home", "Little keepsakes", "For kids", "Gift hampers",
+];
+const categoryRank = (category: string) => {
+  const rank = CATEGORY_ORDER.indexOf(category);
+  return rank === -1 ? CATEGORY_ORDER.length : rank;
+};
+
 function formatBytes(bytes: number): string {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
@@ -63,6 +75,7 @@ export default function Home() {
   const dateLocale = lang === "am" ? "am-ET" : [];
   const [products, setProducts] = useState<Product[]>([]);
   const [activeCategory, setActiveCategory] = useState("Everything");
+  const [shownCount, setShownCount] = useState(PRODUCTS_PER_PAGE);
   const [cart, setCart] = useState<CartState>({});
   const [cartOpen, setCartOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
@@ -182,8 +195,14 @@ export default function Home() {
     "Everything",
     ...Array.from(new Set(
       products.filter((product) => getProductStock(product) > 0).map((product) => product.category),
-    )),
+    )).sort((a, b) => categoryRank(a) - categoryRank(b) || a.localeCompare(b)),
   ];
+  const shownProducts = visibleProducts.slice(0, shownCount);
+
+  function chooseCategory(category: string) {
+    setActiveCategory(category);
+    setShownCount(PRODUCTS_PER_PAGE);
+  }
 
   const cartItems = Object.entries(cart).flatMap(([key, line]) => {
     const product = products.find((item) => item.id === line.productId);
@@ -212,7 +231,7 @@ export default function Home() {
       const latestProduct = response.ok ? (await response.json() as Product) : null;
       if (!latestProduct) throw new Error("This product is no longer available.");
       const next = addProductToCart(cart, latestProduct, options);
-      if (persistCart(next)) setNotice(t("{name} added to your bag", { name: product.name }));
+      if (persistCart(next)) setNotice(t("{name} added to your bag", { name: t(product.name) }));
     } catch (error) {
       setNotice(error instanceof ProductStockLimitError ? error.translated(t) : t("The product couldn't be added to your bag."));
     }
@@ -231,7 +250,7 @@ export default function Home() {
       );
       const maxLineQuantity = getProductStock(product) - otherQuantity;
       if (quantity > maxLineQuantity) {
-        setNotice(t("Only {count} {name} can be in your bag.", { count: Math.max(0, maxLineQuantity), name: product.name }));
+        setNotice(t("Only {count} {name} can be in your bag.", { count: Math.max(0, maxLineQuantity), name: t(product.name) }));
         return;
       }
     }
@@ -552,7 +571,7 @@ export default function Home() {
               type="button"
               key={category}
               className={`category-chip${activeCategory === category ? " active" : ""}`}
-              onClick={() => setActiveCategory(category)}
+              onClick={() => chooseCategory(category)}
               aria-pressed={activeCategory === category}
             >
               {t(category)}
@@ -574,32 +593,39 @@ export default function Home() {
           <div className="orders-empty catalog-empty"><span>♡</span><h3>{t("New gifts are on their way.")}</h3><p>{t("Our shelves are being restocked. Check back soon.")}</p></div>
         ) : (
         <div className="product-grid">
-          {visibleProducts.map((product, index) => (
+          {shownProducts.map((product, index) => (
             <article className="product-card" key={product.id}>
               <div className="product-image" style={{ backgroundColor: product.color }}>
-                <a className="product-image-link" href={`/product/${product.id}`} aria-label={t("View {name}", { name: product.name })}>
-                  <img src={product.image} alt={product.name} loading="lazy" />
+                <a className="product-image-link" href={`/product/${product.id}`} aria-label={t("View {name}", { name: t(product.name) })}>
+                  <img src={product.image} alt={t(product.name)} loading="lazy" />
                 </a>
                 {product.tag && <span className="product-tag">{t(product.tag)}</span>}
                 <button
                   type="button"
                   className="quick-add"
                   onClick={() => addToCart(product)}
-                  aria-label={t("Add {name} to bag", { name: product.name })}
+                  aria-label={t("Add {name} to bag", { name: t(product.name) })}
                 >+</button>
-                <span className="image-index">0{index + 1}</span>
+                <span className="image-index">{String(index + 1).padStart(2, "0")}</span>
               </div>
               <div className="product-details">
-                <div><a className="product-title-link" href={`/product/${product.id}`}><h3>{product.name}</h3></a><span className="product-price">{price(product.price)}</span></div>
-                <p>{product.description}</p>
+                <div><a className="product-title-link" href={`/product/${product.id}`}><h3>{t(product.name)}</h3></a><span className="product-price">{price(product.price)}</span></div>
+                <p>{t(product.description)}</p>
               </div>
             </article>
           ))}
         </div>
         )}
+        {visibleProducts.length > shownCount && (
+          <div className="show-more-row">
+            <button className="button button-light show-more-button" type="button" onClick={() => setShownCount((count) => count + PRODUCTS_PER_PAGE)}>
+              {t("Show more gifts")} <span>({t("{count} more", { count: visibleProducts.length - shownCount })})</span>
+            </button>
+          </div>
+        )}
         <div className="shop-footer">
           <span>{t("Something for every kind of someone.")}</span>
-          <button className="text-button" type="button" onClick={() => { setActiveCategory("Everything"); document.querySelector("#shop")?.scrollIntoView({ behavior: "smooth" }); }}>
+          <button className="text-button" type="button" onClick={() => { chooseCategory("Everything"); document.querySelector("#shop")?.scrollIntoView({ behavior: "smooth" }); }}>
             {t("See all the lovely things")} <span>→</span>
           </button>
         </div>
@@ -688,7 +714,7 @@ export default function Home() {
                   {cartItems.map(({ key, line, product }) => (
                     <div className="cart-item" key={key}>
                       <img src={productImageForOptions(product, line.options)} alt="" />
-                      <div className="cart-item-info"><h3>{product.name}</h3>{Object.entries(line.options).map(([name, value]) => <small className="cart-option" key={name}>{t(name)}: {t(value)}</small>)}<span>{price(product.price)}</span><div className="quantity-control"><button aria-label={t("Remove one {name}", { name: product.name })} onClick={() => updateQuantity(key, -1)}>−</button><span>{line.quantity}</span><button aria-label={t("Add one {name}", { name: product.name })} onClick={() => updateQuantity(key, 1)}>+</button></div></div>
+                      <div className="cart-item-info"><h3>{t(product.name)}</h3>{Object.entries(line.options).map(([name, value]) => <small className="cart-option" key={name}>{t(name)}: {t(value)}</small>)}<span>{price(product.price)}</span><div className="quantity-control"><button aria-label={t("Remove one {name}", { name: t(product.name) })} onClick={() => updateQuantity(key, -1)}>−</button><span>{line.quantity}</span><button aria-label={t("Add one {name}", { name: t(product.name) })} onClick={() => updateQuantity(key, 1)}>+</button></div></div>
                     </div>
                   ))}
                 </div>

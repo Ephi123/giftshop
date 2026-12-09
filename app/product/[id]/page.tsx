@@ -112,7 +112,7 @@ export default function ProductDetailPage() {
       const next = addProductToCart(readCart(), currentProduct, selectedOptions, quantity);
       window.localStorage.setItem(cartStorageKey, JSON.stringify(next));
       setBagCount(Object.values(next).reduce((sum, line) => sum + line.quantity, 0));
-      setNotice(t("{name} added to your bag.", { name: product.name }));
+      setNotice(t("{name} added to your bag.", { name: t(product.name) }));
       setError("");
     } catch (error) {
       setError(error instanceof ProductStockLimitError
@@ -148,7 +148,7 @@ export default function ProductDetailPage() {
       <section className="detail-hero">
         <div className="detail-gallery">
           <div className="detail-main-image" style={{ backgroundColor: product.color }}>
-            <img key={images[activeImage] || product.image} src={images[activeImage] || product.image} alt={t("{name}, view {number}", { name: product.name, number: activeImage + 1 })} />
+            <img key={images[activeImage] || product.image} src={images[activeImage] || product.image} alt={t("{name}, view {number}", { name: t(product.name), number: activeImage + 1 })} />
             {product.tag && <span className="detail-tag">{t(product.tag)}</span>}
             <span className="detail-image-count">{String(activeImage + 1).padStart(2, "0")} <i>/</i> {String(images.length).padStart(2, "0")}</span>
             <button type="button" className="detail-zoom-button" onClick={() => setZoomOpen(true)} aria-label={t("Zoom product image")}>⌕ <span>{t("Zoom")}</span></button>
@@ -175,9 +175,9 @@ export default function ProductDetailPage() {
         <div className="detail-copy">
           <div className="detail-origin"><span>{t("GOOD THINGS, THOUGHTFULLY GATHERED")}</span><i /></div>
           <p className="detail-category">{t(product.category)}</p>
-          <h1>{product.name}</h1>
+          <h1>{t(product.name)}</h1>
           <div className="detail-price-row"><span className="detail-price">{price(product.price)}</span><span className={`detail-stock-status${stockQuantity === 0 ? " sold-out" : ""}`}>{stockQuantity === 0 ? t("Sold out") : t("{count} in stock", { count: stockQuantity })}</span><span className="detail-tax-note">{t("Taxes calculated at checkout")}</span></div>
-          <p className="detail-description">{product.description} {t("Chosen with care, wrapped with intention, and ready to make somebody's day.")}</p>
+          <p className="detail-description">{t(product.description)} {t("Chosen with care, wrapped with intention, and ready to make somebody's day.")}</p>
 
           {product.colors && product.colors.length > 0 && (
             <fieldset className="variant-group color-variant-group">
@@ -253,9 +253,9 @@ export default function ProductDetailPage() {
         <div className="related-grid">
           {relatedProducts.map((related) => (
             <a className="related-card" href={`/product/${related.id}`} key={related.id}>
-              <div style={{ backgroundColor: related.color }}><img src={related.image} alt={related.name} loading="lazy" /></div>
+              <div style={{ backgroundColor: related.color }}><img src={related.image} alt={t(related.name)} loading="lazy" /></div>
               <span>{t(related.category)}</span>
-              <h3>{related.name}</h3>
+              <h3>{t(related.name)}</h3>
               <b>{price(related.price)}</b>
             </a>
           ))}
@@ -274,10 +274,10 @@ export default function ProductDetailPage() {
         <div className="image-zoom-backdrop" onMouseDown={(event) => {
           if (event.target === event.currentTarget) setZoomOpen(false);
         }}>
-          <section className="image-zoom-viewer" role="dialog" aria-modal="true" aria-label={t("{name} enlarged image", { name: product.name })}>
+          <section className="image-zoom-viewer" role="dialog" aria-modal="true" aria-label={t("{name} enlarged image", { name: t(product.name) })}>
             <button type="button" className="image-zoom-close" onClick={() => setZoomOpen(false)} aria-label={t("Close image zoom")}>×</button>
-            <img src={images[activeImage] || product.image} alt={t("{name}, enlarged view", { name: product.name })} />
-            <p>{product.name}{selectedOptions.Color ? ` · ${t(selectedOptions.Color)}` : ""}</p>
+            <img src={images[activeImage] || product.image} alt={t("{name}, enlarged view", { name: t(product.name) })} />
+            <p>{t(product.name)}{selectedOptions.Color ? ` · ${t(selectedOptions.Color)}` : ""}</p>
           </section>
         </div>
       )}

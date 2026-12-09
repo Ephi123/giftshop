@@ -113,6 +113,10 @@ h1 em, h2 em { color: #738171; font-weight: 400; }
 .product-details h3, .product-price { margin: 0; font-size: 12px; font-weight: 500; }
 .product-price { color: #596156; }
 .product-details p { margin: 6px 0 0; color: #8a8c84; font-size: 10px; }
+.show-more-row { display: flex; justify-content: center; margin-top: 34px; }
+.show-more-button { gap: 8px; min-width: 220px; border-color: #c9cdc2; background: transparent; color: var(--green); }
+.show-more-button:hover { border-color: var(--green); background: #eef0e8; }
+.show-more-button span { color: #80847b; font-weight: 400; }
 .shop-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 37px; padding-top: 20px; border-top: 1px solid var(--line); color: #777a72; font-family: var(--serif); font-size: 16px; }
 
 /* "Say it the Ethiopian way": each card has a woven border band, inspired by the tibeb on Habesha clothes. */
