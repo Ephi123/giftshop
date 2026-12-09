@@ -3,7 +3,7 @@
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import type { GiftRecord } from "./lib/gifts";
-import ProfileMenu from "./components/ProfileMenu";
+import SiteHeader from "./components/SiteHeader";
 import VoiceRecorder from "./components/VoiceRecorder";
 import { CharacterCount, FieldError, FieldHint, SubmitButton, readApiError, useFormValidation } from "./components/form";
 import { limits, validateDelivery, validateGiftMessage } from "./lib/validation";
@@ -448,28 +448,7 @@ export default function Home() {
         <span>Thoughtful gifts, delivered with care</span>
       </div>
 
-      <header className="site-header">
-        <a className="wordmark" href="/" aria-label="Mesbo, መስቦ home">
-          <span className="brand-en">Mesbo</span><span className="brand-am" lang="am">መስቦ</span>
-        </a>
-        <nav className="main-nav" aria-label="Main navigation">
-          <a href="#shop">Shop all</a>
-          <a href="#story">Our little story</a>
-          <button type="button" className="nav-gift-link" onClick={beginGiftCheckout}>
-            Add a message with a gift
-          </button>
-          <ProfileMenu />
-        </nav>
-        <button
-          className="bag-button"
-          type="button"
-          onClick={() => setCartOpen(true)}
-          aria-label={`Open bag, ${cartCount} items`}
-        >
-          <span>Bag</span>
-          <span className="bag-count">{cartCount}</span>
-        </button>
-      </header>
+      <SiteHeader active="shop" bagCount={cartCount} onOpenBag={() => setCartOpen(true)} onAddMessage={beginGiftCheckout} />
 
       <section className="hero">
         <div className="hero-copy">

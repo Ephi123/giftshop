@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import { NextResponse } from "next/server";
 import { requireRoles } from "../../../lib/server/access";
 import { normalizePhone } from "../../../lib/server/accounts";
-import { getDb } from "../../../lib/server/db";
+import { ensureSchema, getDb } from "../../../lib/server/db";
 import { validateGiftPasswordEntry } from "../../../lib/validation";
 
 const scrypt = promisify(scryptCallback);
@@ -42,6 +42,7 @@ async function findRecipientGift(id: string) {
   } catch {
     return { response: NextResponse.json({ error: "A verified recipient phone number is required." }, { status: 403 }) };
   }
+  await ensureSchema();
   const result = await getDb().query<GiftRow>(
     `SELECT gifts.id::text, gifts.recipient_name, gifts.note, gifts.password_hash,
             gifts.unlock_at, gifts.media_type, gifts.media_content_type,
@@ -147,17 +148,24 @@ export async function POST(
         [gift.id],
       );
       if (opened.rowCount) {
-        const message = `${gift.recipient_name} opened your gift message for order ${gift.order_number}.`;
-        await client.query(
-          `INSERT INTO user_notifications (recipient_user_id, order_id, event_type, message)
-           SELECT $1, gifts.order_id, 'gift_opened', $2 FROM gifts WHERE gifts.id = $3`,
-          [gift.customer_id, message, gift.id],
-        );
-        await client.query(
-          `INSERT INTO user_notifications (recipient_role, order_id, event_type, message)
-           SELECT 'admin', gifts.order_id, 'gift_opened', $1 FROM gifts WHERE gifts.id = $2`,
-          [`The recipient opened the gift message on order ${gift.order_number}.`, gift.id],
-        );
+        // Notifications must never stop the recipient from seeing their message.
+        await client.query("SAVEPOINT gift_opened_notification");
+        try {
+          await client.query(
+            `INSERT INTO user_notifications (recipient_user_id, order_id, event_type, message)
+             SELECT $1, gifts.order_id, 'gift_opened', $2 FROM gifts WHERE gifts.id = $3`,
+            [gift.customer_id, `${gift.recipient_name} opened your gift message for order ${gift.order_number}.`, gift.id],
+          );
+          await client.query(
+            `INSERT INTO user_notifications (recipient_role, order_id, event_type, message)
+             SELECT 'admin', gifts.order_id, 'gift_opened', $1 FROM gifts WHERE gifts.id = $2`,
+            [`The recipient opened the gift message on order ${gift.order_number}.`, gift.id],
+          );
+          await client.query("RELEASE SAVEPOINT gift_opened_notification");
+        } catch (notificationError) {
+          await client.query("ROLLBACK TO SAVEPOINT gift_opened_notification");
+          console.error("[mesbo] Gift-opened notification skipped:", notificationError instanceof Error ? notificationError.message : notificationError);
+        }
       }
     }
     await client.query("COMMIT");

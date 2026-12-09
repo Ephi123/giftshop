@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import { NextResponse } from "next/server";
 import { requireRoles } from "../../lib/server/access";
 import { isGiftRecord } from "../../lib/gifts";
-import { getDb } from "../../lib/server/db";
+import { ensureSchema, getDb } from "../../lib/server/db";
 import { normalizePhone } from "../../lib/server/accounts";
 import { firstError, hasErrors, limits, validateDelivery, validateGiftMessage } from "../../lib/validation";
 import type { ShopOrder } from "../../lib/shop";
@@ -109,6 +109,7 @@ export async function GET() {
   }
   const filter = isAdmin ? "" : `WHERE (${filters.join(" OR ")})`;
   try {
+    await ensureSchema();
     const orderResult = await getDb().query(
       `SELECT orders.id::text, orders.order_number, orders.status, orders.placed_at,
               orders.tracking_number, orders.customer_id::text, users.display_name,
@@ -261,6 +262,7 @@ export async function POST(request: Request) {
   for (const item of items) {
     quantities.set(item.productId, (quantities.get(item.productId) || 0) + item.quantity);
   }
+  await ensureSchema();
   const client = await getDb().connect();
   let orderId = "";
   let giftId: string | undefined;
@@ -379,19 +381,28 @@ export async function POST(request: Request) {
         ],
       );
     }
-    await client.query(
-      `INSERT INTO user_notifications (recipient_role, order_id, event_type, message)
-       VALUES ('admin', $1, 'order_placed', $2)`,
-      [
-        orderId,
-        `New order ${orderNumber} for ${delivery.recipientName} in ${delivery.city}${gift ? " — includes a gift message QR to print" : ""}.`,
-      ],
-    );
+    // A notification must never block an order: isolate it in a savepoint.
+    await client.query("SAVEPOINT order_notification");
+    try {
+      await client.query(
+        `INSERT INTO user_notifications (recipient_role, order_id, event_type, message)
+         VALUES ('admin', $1, 'order_placed', $2)`,
+        [
+          orderId,
+          `New order ${orderNumber} for ${delivery.recipientName} in ${delivery.city}${gift ? " — includes a gift message QR to print" : ""}.`,
+        ],
+      );
+      await client.query("RELEASE SAVEPOINT order_notification");
+    } catch (notificationError) {
+      await client.query("ROLLBACK TO SAVEPOINT order_notification");
+      console.error("[mesbo] New-order notification skipped:", notificationError instanceof Error ? notificationError.message : notificationError);
+    }
     await client.query("COMMIT");
     return NextResponse.json({ id: orderId, orderNumber, giftId }, { status: 201 });
-  } catch {
+  } catch (orderError) {
     await client.query("ROLLBACK");
-    return NextResponse.json({ error: "The order and inventory update could not be saved." }, { status: 500 });
+    console.error("[mesbo] Order could not be saved:", orderError instanceof Error ? orderError.message : orderError);
+    return NextResponse.json({ error: "Your order couldn't be saved. Please try again in a moment." }, { status: 500 });
   } finally {
     client.release();
   }

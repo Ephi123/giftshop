@@ -3,7 +3,7 @@
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { signIn, signOut, useSession } from "next-auth/react";
 import { QRCodeSVG } from "qrcode.react";
-import ProfileMenu from "../components/ProfileMenu";
+import SiteHeader from "../components/SiteHeader";
 import { FieldError, FieldHint, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
 import { customerStorageKey, formatPrice } from "../lib/shop";
 import {
@@ -518,15 +518,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
 
   return (
     <main className="portal-shell">
-      <header className="portal-header">
-        <a className="wordmark" href="/">
-          <span className="brand-en">Mesbo</span><span className="brand-am" lang="am">መስቦ</span>
-        </a>
-        <nav className="portal-nav">
-          <a href="/">Shop</a>
-          <ProfileMenu />
-        </nav>
-      </header>
+      <SiteHeader active={view === "orders" ? "orders" : "account"} />
       <section className="portal-hero">
         <p className="eyebrow"><span className="eyebrow-mark">✳</span> {view === "home" ? "Your little corner" : view === "profile" ? "Profile settings" : view === "security" ? "Account security" : "Order tracking"}</p>
         <h1>
