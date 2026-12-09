@@ -2,7 +2,9 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { useSession } from "next-auth/react";
+import { signIn, signOut, useSession } from "next-auth/react";
+import { FieldError, FieldHint, SubmitButton, readApiError, useFormValidation } from "../../components/form";
+import { validateGiftPasswordEntry, validateOtp, validatePhoneSignup } from "../../lib/validation";
 
 type GiftDetails = {
   id: string;
@@ -11,42 +13,65 @@ type GiftDetails = {
   unlockAt: string;
   mediaType: "video" | "audio";
   mediaName: string;
+  senderName?: string;
 };
 
-type UnlockedGift = Pick<GiftDetails, "recipient" | "mediaType" | "mediaName"> & {
+type UnlockedGift = Pick<GiftDetails, "recipient" | "mediaType" | "mediaName" | "senderName"> & {
   note: string;
   mediaData: string;
 };
 
+function countdown(ms: number): string {
+  if (ms <= 0) return "now";
+  const minutes = Math.ceil(ms / 60_000);
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const mins = minutes % 60;
+  if (days) return `${days} day${days === 1 ? "" : "s"}${hours ? ` ${hours} h` : ""}`;
+  if (hours) return `${hours} h ${mins} min`;
+  return `${mins} min`;
+}
+
 export default function GiftPage() {
   const params = useParams<{ id: string }>();
-  const { data: session, status } = useSession();
+  const { data: session, status, update } = useSession();
   const [gift, setGift] = useState<GiftDetails | null>(null);
   const [unlockedGift, setUnlockedGift] = useState<UnlockedGift | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [now, setNow] = useState<number | null>(null);
-  const customer = session?.user?.id && session.user.phoneVerified && session.user.phone;
+  const [busy, setBusy] = useState(false);
+  // Inline phone verification for recipients who don't have an account yet.
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [code, setCode] = useState("");
+  const [codeSent, setCodeSent] = useState(false);
+  const [demoCode, setDemoCode] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
+  const signupForm = useFormValidation({ name, phone }, validatePhoneSignup);
+  const codeForm = useFormValidation({ code }, (values) => ({ code: validateOtp(values.code) }));
+  const unlockForm = useFormValidation({ password }, (values) => ({ password: validateGiftPasswordEntry(values.password) }));
+
+  const signedIn = Boolean(session?.user?.id);
+  const verifiedRecipient = Boolean(session?.user?.id && session.user.phoneVerified && session.user.phone);
   const isAvailable = gift && now !== null ? now >= new Date(gift.unlockAt).getTime() : false;
 
   useEffect(() => {
     if (status === "loading") return;
-    if (!customer) {
+    if (!verifiedRecipient) {
       setGift(null);
       setLoaded(true);
       return;
     }
     let active = true;
     setLoaded(false);
+    setError("");
     void fetch(`/api/gifts/${encodeURIComponent(params.id)}`)
       .then(async (response) => {
+        if (!response.ok) throw new Error(await readApiError(response, "This gift could not be loaded."));
         const result: unknown = await response.json();
-        if (!response.ok) {
-          const message = typeof result === "object" && result !== null && "error" in result &&
-            typeof result.error === "string" ? result.error : "This gift could not be loaded.";
-          throw new Error(message);
-        }
         if (typeof result !== "object" || result === null || !("unlockAt" in result) ||
             typeof result.unlockAt !== "string" || !("mediaType" in result) ||
             (result.mediaType !== "video" && result.mediaType !== "audio")) {
@@ -61,7 +86,7 @@ export default function GiftPage() {
         if (active) setLoaded(true);
       });
     return () => { active = false; };
-  }, [customer, params.id, status]);
+  }, [verifiedRecipient, params.id, status, reloadKey]);
 
   useEffect(() => {
     const updateTime = () => setNow(Date.now());
@@ -70,32 +95,85 @@ export default function GiftPage() {
     return () => window.clearInterval(timer);
   }, []);
 
+  async function sendCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    if (!signupForm.check(event)) return;
+    setBusy(true);
+    try {
+      const response = await fetch("/api/phone/challenge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: name.trim(), phone: phone.trim(), purpose: "signup" }),
+      });
+      if (!response.ok) throw new Error(await readApiError(response, "We couldn't send a verification code."));
+      const result = await response.json() as { demoCode?: string };
+      setDemoCode(result.demoCode || "");
+      setCodeSent(true);
+    } catch (sendError) {
+      setError(sendError instanceof Error ? sendError.message : "We couldn't send a verification code.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verifyCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    if (!codeForm.check(event)) return;
+    setBusy(true);
+    try {
+      const result = await signIn("phone-otp", { phone, code: code.trim(), name, redirect: false });
+      if (result?.error) throw new Error("That code is invalid or expired. Request a new code and try again.");
+      await update();
+      setCodeSent(false);
+      setCode("");
+      setDemoCode("");
+      setReloadKey((key) => key + 1);
+    } catch (verifyError) {
+      setError(verifyError instanceof Error ? verifyError.message : "We couldn't verify that code.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function switchNumber() {
+    await signOut({ redirect: false });
+    await update();
+    setGift(null);
+    setError("");
+    setLoaded(true);
+  }
+
   async function unlockGift(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!gift) return;
     setError("");
+    if (!unlockForm.check(event)) return;
+    setBusy(true);
     try {
       const response = await fetch(`/api/gifts/${encodeURIComponent(gift.id)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password: code }),
+        body: JSON.stringify({ password }),
       });
+      if (!response.ok) throw new Error(await readApiError(response, "That password doesn't match. Try again."));
       const result: unknown = await response.json();
-      if (!response.ok) {
-        const message = typeof result === "object" && result !== null && "error" in result &&
-          typeof result.error === "string" ? result.error : "That password doesn't match. Try again.";
-        throw new Error(message);
-      }
       if (typeof result !== "object" || result === null || !("mediaData" in result) ||
           typeof result.mediaData !== "string" || !("mediaType" in result) ||
           (result.mediaType !== "video" && result.mediaType !== "audio")) {
         throw new Error("The unlocked gift response was invalid.");
       }
       setUnlockedGift(result as UnlockedGift);
+      setPassword("");
     } catch (unlockError) {
       setError(unlockError instanceof Error ? unlockError.message : "The gift could not be unlocked.");
+    } finally {
+      setBusy(false);
     }
   }
+
+  const sender = unlockedGift?.senderName || gift?.senderName;
 
   return (
     <main className="recipient-page">
@@ -105,38 +183,77 @@ export default function GiftPage() {
         </a>
         <span className="recipient-secure-label"><span>✦</span> A PRIVATE LITTLE SURPRISE</span>
       </header>
-      <section className="recipient-card">
+      <section className="recipient-card" aria-live="polite">
         {status === "loading" || !loaded ? (
-          <p className="eyebrow">Opening your little surprise…</p>
-        ) : !customer ? (
+          <div className="recipient-loading"><span className="spinner spinner-dark" aria-hidden="true" /><p className="eyebrow">Opening your little surprise…</p></div>
+        ) : signedIn && !verifiedRecipient ? (
+          <>
+            <span className="recipient-mark"><GiftMark /></span>
+            <p className="recipient-kicker">ONE QUICK STEP</p>
+            <h1>Confirm your<br /><em>phone number.</em></h1>
+            <p>Your account needs a verified phone number that matches the one the gift was sent to.</p>
+            <a className="button button-dark recipient-account-button" href={`/account?return=/gift/${params.id}`}>Verify my phone <span>↗</span></a>
+          </>
+        ) : !verifiedRecipient ? (
           <>
             <span className="recipient-mark"><GiftMark /></span>
             <p className="recipient-kicker">A LITTLE SOMETHING, JUST FOR YOU</p>
-            <h1>A gift is waiting.<br /><em>Make it yours.</em></h1>
-            <p>Sign in with a verified phone number that matches the gift recipient, then enter the password from your gift giver.</p>
-            <a className="button button-dark recipient-account-button" href={`/account?return=/gift/${params.id}`}>
-              Create account or sign in <span>↗</span>
-            </a>
-            <p className="recipient-demo-note">Your gift password and recipient phone are checked securely on Mesbo.</p>
+            <h1>A message is waiting.<br /><em>Let&apos;s check it&apos;s you.</em></h1>
+            {!codeSent ? (
+              <>
+                <p>Enter the phone number the gift was delivered to. We&apos;ll text you a 6-digit code.</p>
+                <form className="unlock-form" onSubmit={(event) => void sendCode(event)} noValidate>
+                  <label className="field-label">Your name
+                    <input value={name} onChange={(event) => setName(event.target.value)} autoComplete="name" maxLength={70} {...signupForm.field("name", "recipient")} />
+                    <FieldError idPrefix="recipient" name="name" message={signupForm.errors.name} />
+                  </label>
+                  <label className="field-label">Your phone number
+                    <input type="tel" inputMode="tel" value={phone} onChange={(event) => setPhone(event.target.value)} autoComplete="tel" placeholder="0912 345 678" {...signupForm.field("phone", "recipient")} />
+                    <FieldError idPrefix="recipient" name="phone" message={signupForm.errors.phone} />
+                  </label>
+                  {error && <p className="form-error" role="alert">{error}</p>}
+                  <SubmitButton busy={busy} busyLabel="Sending code…">Text me a code</SubmitButton>
+                </form>
+                <p className="recipient-hint">Already have a Mesbo account? <a href={`/account?return=/gift/${params.id}`}>Sign in</a></p>
+              </>
+            ) : (
+              <>
+                <p>{demoCode
+                  ? <>Test mode: your code is <b>{demoCode}</b>. No SMS was sent.</>
+                  : <>We texted a 6-digit code to <b>{phone}</b>. It expires in 10 minutes.</>}</p>
+                <form className="unlock-form" onSubmit={(event) => void verifyCode(event)} noValidate>
+                  <label className="field-label">Verification code
+                    <input className="otp-input" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="••••••" autoFocus {...codeForm.field("code", "recipient")} />
+                    <FieldError idPrefix="recipient" name="code" message={codeForm.errors.code} />
+                  </label>
+                  {error && <p className="form-error" role="alert">{error}</p>}
+                  <SubmitButton busy={busy} busyLabel="Checking…">Confirm</SubmitButton>
+                  <button type="button" className="text-button" onClick={() => { setCodeSent(false); setCode(""); setError(""); }}>Change phone number</button>
+                </form>
+              </>
+            )}
           </>
         ) : !gift ? (
           <>
             <span className="recipient-mark recipient-mark-muted"><GiftMark /></span>
             <p className="recipient-kicker">YOUR LITTLE MOMENT</p>
             <h1>It&apos;s waiting<br /><em>somewhere else.</em></h1>
-            <p>{error || "This gift link is invalid or belongs to a different recipient phone number."}</p>
-            <a className="button button-dark" href="/">Back to Mesbo <span>↗</span></a>
+            <p>{error || "This gift was sent to a different phone number."} You&apos;re signed in with <b>{session?.user?.phone}</b>.</p>
+            <div className="recipient-actions">
+              <button type="button" className="button button-dark" onClick={() => void switchNumber()}>Use another number <span>↗</span></button>
+              <a className="button button-outline" href="/">Back to Mesbo</a>
+            </div>
           </>
         ) : unlockedGift ? (
           <>
             <span className="recipient-mark recipient-mark-open"><GiftMark /></span>
-            <p className="recipient-kicker">A MESSAGE FROM SOMEONE WHO LOVES YOU</p>
+            <p className="recipient-kicker">{sender ? `A MESSAGE FROM ${sender.toUpperCase()}` : "A MESSAGE FROM SOMEONE WHO LOVES YOU"}</p>
             <h1>{unlockedGift.recipient ? `For ${unlockedGift.recipient},` : "A little message"}<br /><em>with love.</em></h1>
             {unlockedGift.note && <p className="recipient-note">{unlockedGift.note}</p>}
             {unlockedGift.mediaType === "video" ? (
-              <video className="recipient-media" src={unlockedGift.mediaData} controls playsInline />
+              <video className="recipient-media" src={unlockedGift.mediaData} controls playsInline autoPlay />
             ) : (
-              <audio className="recipient-audio" src={unlockedGift.mediaData} controls />
+              <audio className="recipient-audio" src={unlockedGift.mediaData} controls autoPlay />
             )}
             <span className="recipient-media-caption">TAKE A MOMENT. THIS ONE&apos;S FOR YOU.</span>
           </>
@@ -146,33 +263,38 @@ export default function GiftPage() {
             <p className="recipient-kicker">THE WAIT IS PART OF THE MAGIC</p>
             <h1>Not quite<br /><em>time yet.</em></h1>
             <div className="recipient-time-card">
-              <span>YOUR MESSAGE OPENS</span>
+              <span>{sender ? `${sender.toUpperCase()}'S MESSAGE OPENS` : "YOUR MESSAGE OPENS"}</span>
               <b>{new Date(gift.unlockAt).toLocaleString([], { dateStyle: "long", timeStyle: "short" })}</b>
+              {now !== null && <small>in {countdown(new Date(gift.unlockAt).getTime() - now)}</small>}
             </div>
-            <p className="recipient-hint">You&apos;re signed in as {session?.user?.name || "the recipient"}. Come back when the moment is right.</p>
+            <p className="recipient-hint">Keep this page open or scan the QR again later.</p>
           </>
         ) : (
           <>
             <span className="recipient-mark"><GiftMark /></span>
-            <p className="recipient-kicker">YOUR ACCOUNT IS READY · ONE LAST LITTLE KEY</p>
+            <p className="recipient-kicker">ONE LAST LITTLE KEY</p>
             <h1>Just for<br /><em>you.</em></h1>
-            <p>There&apos;s a message waiting. Enter the password your gift giver shared with you.</p>
-            <form className="unlock-form" onSubmit={(event) => void unlockGift(event)}>
-              <label className="field-label">Your password
-                <input value={code} onChange={(event) => setCode(event.target.value)} autoComplete="off" autoFocus required />
+            <p>{sender ? `${sender} left you a ${gift.mediaType === "video" ? "video" : "voice"} message.` : "There's a message waiting."} Enter the password they shared with you.</p>
+            <form className="unlock-form" onSubmit={(event) => void unlockGift(event)} noValidate>
+              <label className="field-label">Gift password
+                <span className="password-input">
+                  <input type={showPassword ? "text" : "password"} value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="off" autoFocus {...unlockForm.field("password", "unlock")} />
+                  <button type="button" onClick={() => setShowPassword((value) => !value)} aria-label={showPassword ? "Hide password" : "Show password"}>{showPassword ? "Hide" : "Show"}</button>
+                </span>
+                {unlockForm.errors.password
+                  ? <FieldError idPrefix="unlock" name="password" message={unlockForm.errors.password} />
+                  : <FieldHint>Passwords are case-sensitive. 5 tries per hour.</FieldHint>}
               </label>
               {error && <p className="form-error" role="alert">{error}</p>}
-              <button type="submit" className="button button-dark">Unlock your message <span>↗</span></button>
+              <SubmitButton busy={busy} busyLabel="Unlocking…" arrow="↗">Unlock your message</SubmitButton>
             </form>
-            <p className="recipient-hint">Signed in as {session?.user?.name || "the recipient"} · Passwords are case-sensitive.</p>
           </>
         )}
-        {error && (!gift || !customer) && <p className="form-error recipient-load-error" role="alert">{error}</p>}
       </section>
       <footer className="recipient-footer">
         <a href="/">Mesbo · መስቦ</a>
         <span>Made with a little extra love <b>♥</b></span>
-        <span>Private · recipient account required</span>
+        <span>Private · only for the recipient&apos;s phone</span>
       </footer>
     </main>
   );

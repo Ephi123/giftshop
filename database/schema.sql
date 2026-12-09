@@ -239,7 +239,7 @@ CREATE TABLE user_notifications (
   recipient_user_id uuid REFERENCES app_users(id) ON DELETE CASCADE,
   recipient_role account_role,
   order_id uuid NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-  event_type text NOT NULL CHECK (event_type IN ('order_status_updated', 'delivery_completed')),
+  event_type text NOT NULL CHECK (event_type IN ('order_placed', 'order_status_updated', 'delivery_completed', 'gift_opened')),
   message text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   read_at timestamptz,
@@ -286,6 +286,7 @@ CREATE TABLE gifts (
   media_storage_key text NOT NULL,
   media_data_base64 text NOT NULL,
   media_size_bytes bigint NOT NULL CHECK (media_size_bytes > 0),
+  opened_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 

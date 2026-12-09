@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireRoles, type AccountRole } from "../../../lib/server/access";
+import { validatePersonName } from "../../../lib/validation";
 import { getDb } from "../../../lib/server/db";
 
 const roles: AccountRole[] = ["customer", "admin", "delivery"];
@@ -75,7 +76,7 @@ export async function PATCH(request: Request) {
 
   const name = body.name.trim();
   const requestedRoles = [...new Set(body.roles as AccountRole[])];
-  if (!name || name.length > 70 || requestedRoles.length === 0) {
+  if (validatePersonName(name) || requestedRoles.length === 0) {
     return NextResponse.json({ error: "A user needs a name and at least one access role." }, { status: 400 });
   }
 

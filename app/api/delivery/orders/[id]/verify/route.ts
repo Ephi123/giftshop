@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { requireRoles } from "../../../../../lib/server/access";
 import { phoneCodeMatches } from "../../../../../lib/server/accounts";
 import { getDb } from "../../../../../lib/server/db";
+import { sendSms } from "../../../../../lib/server/sms";
+import { validateOtp } from "../../../../../lib/validation";
 
 export async function POST(
   request: Request,
@@ -24,7 +26,7 @@ export async function POST(
   if (
     typeof body !== "object" || body === null ||
     !("code" in body) || typeof body.code !== "string" ||
-    !/^\d{6}$/.test(body.code)
+    validateOtp(body.code)
   ) {
     return NextResponse.json({ error: "Enter the recipient's six-digit delivery code." }, { status: 400 });
   }
@@ -32,10 +34,18 @@ export async function POST(
   const client = await getDb().connect();
   try {
     await client.query("BEGIN");
-    const order = await client.query<{ status: string; customer_id: string; order_number: string }>(
-      `SELECT orders.status, orders.customer_id::text, orders.order_number
+    const order = await client.query<{
+      status: string; customer_id: string; order_number: string;
+      sender_phone: string | null; recipient_name: string; recipient_phone: string; gift_id: string | null;
+    }>(
+      `SELECT orders.status, orders.customer_id::text, orders.order_number,
+              senders.phone_e164 AS sender_phone, deliveries.recipient_name,
+              deliveries.phone AS recipient_phone, gifts.id::text AS gift_id
          FROM orders
          JOIN delivery_profiles profiles ON profiles.user_id = orders.delivery_person_id
+         JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
+         JOIN customer_profiles senders ON senders.user_id = orders.customer_id
+         LEFT JOIN gifts ON gifts.order_id = orders.id
         WHERE orders.id = $1 AND orders.delivery_person_id = $2
           AND profiles.active = true AND orders.status = 'shipped'
         FOR UPDATE OF orders`,
@@ -87,7 +97,25 @@ export async function POST(
       [id, message],
     );
     await client.query("COMMIT");
-    return NextResponse.json({ delivered: true });
+
+    // Text messages go out after the delivery is saved; an SMS failure must not undo it.
+    const origin = (process.env.AUTH_URL || new URL(request.url).origin).replace(/\/$/, "");
+    const messages: Promise<unknown>[] = [];
+    if (current.sender_phone) {
+      messages.push(sendSms(
+        current.sender_phone,
+        `Mesbo: your gift (order ${current.order_number}) was delivered to ${current.recipient_name} and confirmed by them.`,
+      ));
+    }
+    if (current.gift_id) {
+      messages.push(sendSms(
+        current.recipient_phone,
+        `Mesbo: your gift came with a private message. Scan the QR card or open ${origin}/gift/${current.gift_id} and sign in with this phone number.`,
+      ));
+    }
+    const results = await Promise.allSettled(messages);
+    const smsFailed = results.some((result) => result.status === "rejected");
+    return NextResponse.json({ delivered: true, smsFailed });
   } catch {
     await client.query("ROLLBACK");
     return NextResponse.json({ error: "Delivery confirmation could not be saved." }, { status: 500 });

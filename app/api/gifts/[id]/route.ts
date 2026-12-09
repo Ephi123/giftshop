@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { requireRoles } from "../../../lib/server/access";
 import { normalizePhone } from "../../../lib/server/accounts";
 import { getDb } from "../../../lib/server/db";
+import { validateGiftPasswordEntry } from "../../../lib/validation";
 
 const scrypt = promisify(scryptCallback);
 
@@ -18,7 +19,15 @@ type GiftRow = {
   media_file_name: string;
   media_data_base64: string;
   recipient_phone: string;
+  sender_name: string;
+  customer_id: string;
+  order_number: string;
+  opened_at: Date | null;
 };
+
+function firstName(name: string): string {
+  return name.trim().split(/\s+/)[0] || "Someone special";
+}
 
 async function findRecipientGift(id: string) {
   const access = await requireRoles("customer");
@@ -37,10 +46,13 @@ async function findRecipientGift(id: string) {
     `SELECT gifts.id::text, gifts.recipient_name, gifts.note, gifts.password_hash,
             gifts.unlock_at, gifts.media_type, gifts.media_content_type,
             gifts.media_file_name, gifts.media_data_base64,
-            deliveries.phone AS recipient_phone
+            deliveries.phone AS recipient_phone,
+            senders.display_name AS sender_name, orders.customer_id::text AS customer_id,
+            orders.order_number, gifts.opened_at
        FROM gifts
        JOIN orders ON orders.id = gifts.order_id
        JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
+       JOIN app_users senders ON senders.id = orders.customer_id
       WHERE gifts.id = $1 AND deliveries.phone = $2`,
     [id, phone],
   );
@@ -68,6 +80,7 @@ export async function GET(
       unlockAt: new Date(result.gift.unlock_at).toISOString(),
       mediaType: result.gift.media_type,
       mediaName: result.gift.media_file_name,
+      senderName: firstName(result.gift.sender_name),
     });
   } catch {
     return NextResponse.json({ error: "The gift could not be loaded." }, { status: 500 });
@@ -89,7 +102,7 @@ export async function POST(
     return NextResponse.json({ error: "Request body must be valid JSON." }, { status: 400 });
   }
   if (typeof body !== "object" || body === null || !("password" in body) ||
-      typeof body.password !== "string" || body.password.length < 1 || body.password.length > 200) {
+      typeof body.password !== "string" || validateGiftPasswordEntry(body.password)) {
     return NextResponse.json({ error: "Enter the gift password." }, { status: 400 });
   }
   try {
@@ -128,8 +141,28 @@ export async function POST(
       await client.query("COMMIT");
       return NextResponse.json({ error: "That password doesn't match. Try again." }, { status: 403 });
     }
+    if (!gift.opened_at) {
+      const opened = await client.query(
+        "UPDATE gifts SET opened_at = now() WHERE id = $1 AND opened_at IS NULL RETURNING id",
+        [gift.id],
+      );
+      if (opened.rowCount) {
+        const message = `${gift.recipient_name} opened your gift message for order ${gift.order_number}.`;
+        await client.query(
+          `INSERT INTO user_notifications (recipient_user_id, order_id, event_type, message)
+           SELECT $1, gifts.order_id, 'gift_opened', $2 FROM gifts WHERE gifts.id = $3`,
+          [gift.customer_id, message, gift.id],
+        );
+        await client.query(
+          `INSERT INTO user_notifications (recipient_role, order_id, event_type, message)
+           SELECT 'admin', gifts.order_id, 'gift_opened', $1 FROM gifts WHERE gifts.id = $2`,
+          [`The recipient opened the gift message on order ${gift.order_number}.`, gift.id],
+        );
+      }
+    }
     await client.query("COMMIT");
     return NextResponse.json({
+      senderName: firstName(gift.sender_name),
       recipient: gift.recipient_name,
       note: gift.note,
       mediaType: gift.media_type,

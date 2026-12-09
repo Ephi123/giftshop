@@ -74,6 +74,7 @@ export type ShopOrder = {
   customer: CustomerAccount;
   delivery?: DeliveryAddress;
   giftId?: string;
+  giftOpenedAt?: string;
   gift?: OrderGift;
   deliveryPersonId?: string;
   items: OrderItem[];
@@ -462,4 +463,18 @@ export function addProductToCart(
       options,
     },
   };
+}
+
+const priceCurrency = process.env.NEXT_PUBLIC_CURRENCY || "USD";
+const priceFormatter = (() => {
+  try {
+    return new Intl.NumberFormat("en-US", { style: "currency", currency: priceCurrency, minimumFractionDigits: 2 });
+  } catch {
+    return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
+  }
+})();
+
+/** Formats a price in the shop currency (set NEXT_PUBLIC_CURRENCY=ETB to show Birr). */
+export function formatPrice(value: number): string {
+  return priceFormatter.format(Number.isFinite(value) ? value : 0);
 }

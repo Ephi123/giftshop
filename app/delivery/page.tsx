@@ -3,6 +3,8 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import ProfileMenu from "../components/ProfileMenu";
+import { FieldError, Spinner } from "../components/form";
+import { validateOtp } from "../lib/validation";
 import type { ShopOrder } from "../lib/shop";
 
 type ApplicationState = { applied: boolean; active: boolean };
@@ -17,6 +19,16 @@ export default function DeliveryPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busyOrder, setBusyOrder] = useState("");
+  const [busyAction, setBusyAction] = useState<"code" | "confirm" | "">("");
+  const [codeErrors, setCodeErrors] = useState<Record<string, string>>({});
+  const [codeSentAt, setCodeSentAt] = useState<Record<string, number>>({});
+  const [loading, setLoading] = useState(true);
+  const [now, setNow] = useState(Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   async function loadApplication() {
     const response = await fetch("/api/delivery/application");
@@ -62,6 +74,8 @@ export default function DeliveryPage() {
         : []),
     ]).catch((loadError: unknown) => {
       if (active) setError(loadError instanceof Error ? loadError.message : "The delivery portal could not be loaded.");
+    }).finally(() => {
+      if (active) setLoading(false);
     });
     return () => { active = false; };
   }, [session?.user?.id, session?.user?.roles, status]);
@@ -86,6 +100,7 @@ export default function DeliveryPage() {
 
   async function sendCode(order: ShopOrder) {
     setBusyOrder(order.id);
+    setBusyAction("code");
     setError("");
     setNotice("");
     try {
@@ -98,17 +113,26 @@ export default function DeliveryPage() {
       }
       const codeResult = result as { demoCode?: string };
       setDemoCodes((current) => ({ ...current, [order.id]: codeResult.demoCode || "" }));
-      setNotice(`A delivery confirmation code was sent to ${order.delivery?.recipientName}.`);
+      setCodeSentAt((current) => ({ ...current, [order.id]: Date.now() }));
+      setNotice(`A delivery code was texted to ${order.delivery?.recipientName}. Ask them to read it to you.`);
     } catch (sendError) {
       setError(sendError instanceof Error ? sendError.message : "The delivery code could not be sent.");
     } finally {
       setBusyOrder("");
+      setBusyAction("");
     }
   }
 
   async function confirmDelivery(event: FormEvent<HTMLFormElement>, order: ShopOrder) {
     event.preventDefault();
+    const codeError = validateOtp(codes[order.id] || "", "recipient's code");
+    setCodeErrors((current) => ({ ...current, [order.id]: codeError }));
+    if (codeError) {
+      event.currentTarget.querySelector("input")?.focus();
+      return;
+    }
     setBusyOrder(order.id);
+    setBusyAction("confirm");
     setError("");
     try {
       const response = await fetch(`/api/delivery/orders/${encodeURIComponent(order.id)}/verify`, {
@@ -125,11 +149,13 @@ export default function DeliveryPage() {
       await loadOrders();
       setCodes((current) => ({ ...current, [order.id]: "" }));
       setDemoCodes((current) => ({ ...current, [order.id]: "" }));
-      setNotice(`${order.orderNumber} was confirmed delivered. The sender and admin have been notified.`);
+      const smsFailed = typeof result === "object" && result !== null && "smsFailed" in result && result.smsFailed === true;
+      setNotice(`${order.orderNumber} confirmed delivered. The sender and admin were notified${smsFailed ? " in their accounts (SMS could not be sent)" : ""}.`);
     } catch (verifyError) {
-      setError(verifyError instanceof Error ? verifyError.message : "Delivery confirmation failed.");
+      setCodeErrors((current) => ({ ...current, [order.id]: verifyError instanceof Error ? verifyError.message : "Delivery confirmation failed." }));
     } finally {
       setBusyOrder("");
+      setBusyAction("");
     }
   }
 
@@ -166,33 +192,92 @@ export default function DeliveryPage() {
         </section>
       ) : isDelivery ? (
         <section className="account-content">
-          {!application?.active ? (
-            <div className="orders-empty"><h2>Application awaiting approval</h2><p>An administrator needs to activate your delivery account before assigned orders appear.</p></div>
-          ) : orders.length === 0 ? (
-            <div className="orders-empty"><h2>No assigned deliveries</h2><p>New assignments will appear here.</p></div>
-          ) : (
-            <div className="customer-order-list">
-              {orders.filter((order) => order.status !== "Delivered").map((order) => (
-                <article className="customer-order" key={order.id}>
-                  <div className="customer-order-heading"><div><span className="order-number">{order.orderNumber}</span><span className="order-date">{order.status}</span></div></div>
-                  {order.delivery && <div className="customer-delivery-address"><span>RECIPIENT</span><b>{order.delivery.recipientName} · {order.delivery.phone}</b><p>{order.delivery.addressLine1}{order.delivery.addressLine2 ? `, ${order.delivery.addressLine2}` : ""}, {order.delivery.city}, {order.delivery.region} {order.delivery.postalCode}, {order.delivery.country}</p></div>}
-                  {order.status !== "Shipped" && <p className="delivery-complete-note">This order is not marked shipped yet. Confirmation becomes available after dispatch.</p>}
-                  <div className="delivery-portal-actions">
-                    <button type="button" className="button button-outline" disabled={busyOrder === order.id || order.status !== "Shipped"} onClick={() => void sendCode(order)}>
-                      {busyOrder === order.id ? "Sending…" : "Send recipient code"}
-                    </button>
-                    <form className="delivery-confirm-form" onSubmit={(event) => void confirmDelivery(event, order)}>
-                      <label className="field-label">Recipient&apos;s 6-digit code
-                        <input inputMode="numeric" pattern="[0-9]{6}" minLength={6} maxLength={6} value={codes[order.id] || ""} onChange={(event) => setCodes((current) => ({ ...current, [order.id]: event.target.value }))} required />
-                      </label>
-                      <button type="submit" className="button button-dark" disabled={busyOrder === order.id || order.status !== "Shipped"}>Confirm delivered <span>→</span></button>
-                    </form>
+          {loading ? (
+            <div className="orders-empty"><Spinner /><p>Loading your deliveries…</p></div>
+          ) : !application?.active ? (
+            <div className="orders-empty"><span>⌛</span><h2>Awaiting approval</h2><p>An administrator needs to activate your delivery account before assigned orders appear.</p></div>
+          ) : (() => {
+            const active = orders.filter((order) => order.status !== "Delivered");
+            const done = orders.filter((order) => order.status === "Delivered");
+            return (
+              <>
+                <div className="orders-heading"><div><p className="eyebrow">Your route</p><h2>To deliver <span>{active.length}</span></h2></div></div>
+                {active.length === 0 ? (
+                  <div className="orders-empty"><span>✓</span><h3>All caught up.</h3><p>New assignments will appear here when an admin assigns them to you.</p></div>
+                ) : (
+                  <div className="customer-order-list">
+                    {active.map((order) => {
+                      const sentAt = codeSentAt[order.id];
+                      const cooldown = sentAt ? Math.max(0, 60 - Math.floor((now - sentAt) / 1000)) : 0;
+                      const shipped = order.status === "Shipped";
+                      const busy = busyOrder === order.id;
+                      return (
+                        <article className="customer-order delivery-card" key={order.id}>
+                          <div className="customer-order-heading">
+                            <div><span className="order-number">{order.orderNumber}</span><span className="order-date">{new Date(order.placedAt).toLocaleDateString([], { dateStyle: "medium" })}</span></div>
+                            <span className={`status-pill status-${order.status.toLowerCase()}`}>{order.status}</span>
+                          </div>
+                          {order.delivery && (
+                            <div className="customer-delivery-address">
+                              <span>RECIPIENT</span>
+                              <b>{order.delivery.recipientName} · <a href={`tel:${order.delivery.phone}`}>{order.delivery.phone}</a></b>
+                              <p>{order.delivery.addressLine1}{order.delivery.addressLine2 ? `, ${order.delivery.addressLine2}` : ""}, {order.delivery.city}, {order.delivery.region}{order.delivery.postalCode ? ` ${order.delivery.postalCode}` : ""}, {order.delivery.country}</p>
+                            </div>
+                          )}
+                          <ul className="delivery-items">
+                            {order.items.map((item, index) => <li key={`${item.id}-${index}`}>{item.quantity} × {item.name}</li>)}
+                          </ul>
+                          {order.giftId && <p className="gift-card-reminder">♥ This parcel has a <b>gift message QR card</b>. Make sure it&apos;s attached when you hand it over.</p>}
+                          {!shipped && <p className="delivery-complete-note">Not marked shipped yet. Confirmation unlocks once the admin dispatches it.</p>}
+                          <ol className="delivery-steps">
+                            <li className={sentAt ? "done" : ""}>Hand over the parcel and send the code to the recipient&apos;s phone.</li>
+                            <li>Ask them to read the 6-digit code to you and enter it below.</li>
+                          </ol>
+                          <div className="delivery-portal-actions">
+                            <button type="button" className="button button-outline" disabled={busy || !shipped || cooldown > 0} onClick={() => void sendCode(order)}>
+                              {busy && busyAction === "code" ? <>Sending… <Spinner /></> : cooldown > 0 ? `Resend in ${cooldown}s` : sentAt ? "Resend code" : "Send code to recipient"}
+                            </button>
+                            <form className="delivery-confirm-form" onSubmit={(event) => void confirmDelivery(event, order)} noValidate>
+                              <label className="field-label">Recipient&apos;s 6-digit code
+                                <input
+                                  className="otp-input"
+                                  inputMode="numeric"
+                                  autoComplete="one-time-code"
+                                  maxLength={6}
+                                  value={codes[order.id] || ""}
+                                  disabled={!shipped}
+                                  aria-invalid={codeErrors[order.id] ? true : undefined}
+                                  aria-describedby={codeErrors[order.id] ? `code-${order.id}-error` : undefined}
+                                  onChange={(event) => {
+                                    const value = event.target.value.replace(/\D/g, "").slice(0, 6);
+                                    setCodes((current) => ({ ...current, [order.id]: value }));
+                                    if (codeErrors[order.id]) setCodeErrors((current) => ({ ...current, [order.id]: "" }));
+                                  }}
+                                />
+                                <FieldError idPrefix="code" name={`${order.id}`} message={codeErrors[order.id]} />
+                              </label>
+                              <button type="submit" className="button button-dark" disabled={busy || !shipped}>
+                                {busy && busyAction === "confirm" ? <>Confirming… <Spinner /></> : <>Confirm delivered <span>→</span></>}
+                              </button>
+                            </form>
+                          </div>
+                          {demoCodes[order.id] && <p className="demo-warning">Test mode: the recipient code is <b>{demoCodes[order.id]}</b>. No SMS was sent.</p>}
+                        </article>
+                      );
+                    })}
                   </div>
-                  {demoCodes[order.id] && <p className="demo-warning">SMS mock mode: recipient code is <b>{demoCodes[order.id]}</b>. No SMS was sent.</p>}
-                </article>
-              ))}
-            </div>
-          )}
+                )}
+                {done.length > 0 && (
+                  <details className="delivered-history">
+                    <summary>Delivered by you ({done.length})</summary>
+                    <ul>
+                      {done.map((order) => <li key={order.id}><b>{order.orderNumber}</b> · {order.delivery?.recipientName} · {order.delivery?.city}</li>)}
+                    </ul>
+                  </details>
+                )}
+              </>
+            );
+          })()}
         </section>
       ) : isCustomer ? (
         <section className="signin-card">

@@ -22,7 +22,11 @@ Open `http://localhost:3000`.
   Apply it once to a **new, empty database** before starting the application.
   It is not an incremental migration for a database with an older schema.
 - For an existing installation, apply each numbered SQL file in
-  `database/migrations/` once, in order.
+  `database/migrations/` once, in order. Migration
+  `006-gift-opened-and-order-notifications.sql` adds gift "opened" tracking
+  and the new notification types.
+- Set `NEXT_PUBLIC_CURRENCY` (for example `ETB`) to choose the currency shown
+  on prices. The default is `USD`.
 - For a local demo catalog, apply `database/seed.sql` after the schema. It adds
   six example products and can be re-run safely.
 - Register this Google OAuth callback URL with Google:
@@ -108,3 +112,29 @@ Open `http://localhost:3000`.
   device. Add color options with the visual color picker, then add URLs or
   upload photos for each option; the detail page switches galleries when a
   buyer selects a color.
+
+## Gift message flow
+
+1. The buyer adds products, enters the recipient's delivery details, and can
+   attach a video or voice note (upload, or record a voice note in the
+   browser, up to 2 MB) with a password and an "opens on" time.
+2. The admin sees a "new order" notification, prints the gift QR card, assigns
+   a delivery person and marks the order shipped. An order can't be marked
+   shipped without a delivery person.
+3. The delivery person texts a 6-digit code to the recipient's phone and enters
+   it when the recipient reads it back. The order becomes delivered, the buyer
+   and admin are notified in their accounts, the buyer gets an SMS, and the
+   recipient gets an SMS with the gift link.
+4. The recipient scans the QR card. On the gift page they confirm their phone
+   with a texted code (no separate account page needed), wait for the opening
+   time if it hasn't passed, enter the password, and the message plays.
+5. The first time the message is opened, the buyer and admin get a
+   "gift opened" notification, and the buyer's order shows when it was opened.
+
+## Form validation
+
+All forms share the rules in `app/lib/validation.ts`. The browser shows a
+message under each field after the first submit and focuses the first problem;
+the API routes run the same rules, so limits always match. Phone numbers
+accept Ethiopian local formats (`0912 345 678`, `912345678`) as well as
+international `+251…` and are stored in E.164 form.
