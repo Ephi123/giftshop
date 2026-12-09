@@ -1,10 +1,12 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { signIn, signOut, useSession } from "next-auth/react";
 import { FieldError, FieldHint, SubmitButton, readApiError, useFormValidation } from "../../components/form";
 import ThankYouReply from "../../components/ThankYouReply";
+import { FloatingPetals, GiftPhotos, GiftUnwrap, type RevealItem } from "../../components/GiftReveal";
+import { celebrate } from "../../components/celebrate";
 import type { GiftReply } from "../../lib/shop";
 import { validateGiftPasswordEntry, validateGiftReopen, validateOtp, validatePhoneSignup } from "../../lib/validation";
 
@@ -23,6 +25,7 @@ type UnlockedGift = Pick<GiftDetails, "recipient" | "mediaType" | "mediaName" | 
   mediaData: string;
   replyToken?: string;
   replies?: GiftReply[];
+  items?: RevealItem[];
 };
 
 function countdown(ms: number): string {
@@ -41,6 +44,9 @@ export default function GiftPage() {
   const { data: session, status, update } = useSession();
   const [gift, setGift] = useState<GiftDetails | null>(null);
   const [unlockedGift, setUnlockedGift] = useState<UnlockedGift | null>(null);
+  // The unwrapping animation plays each time the message is opened.
+  const [revealing, setRevealing] = useState(false);
+  const mediaRef = useRef<HTMLVideoElement & HTMLAudioElement>(null);
   const [loaded, setLoaded] = useState(false);
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -181,6 +187,7 @@ export default function GiftPage() {
         throw new Error("The message response was invalid.");
       }
       setUnlockedGift(result as UnlockedGift);
+      setRevealing(true);
       setReopenPassword("");
     } catch (reopenError) {
       setError(reopenError instanceof Error ? reopenError.message : "The message couldn't be opened.");
@@ -217,6 +224,7 @@ export default function GiftPage() {
         throw new Error("The unlocked gift response was invalid.");
       }
       setUnlockedGift(result as UnlockedGift);
+      setRevealing(true);
       setPassword("");
     } catch (unlockError) {
       setError(unlockError instanceof Error ? unlockError.message : "The gift could not be unlocked.");
@@ -226,9 +234,26 @@ export default function GiftPage() {
   }
 
   const sender = unlockedGift?.senderName || gift?.senderName;
+  const giftItems = Array.isArray(unlockedGift?.items) ? unlockedGift!.items! : [];
+
+  function revealDone() {
+    setRevealing(false);
+    // Start the message once the gift is unwrapped; if the browser blocks
+    // autoplay with sound, the controls are right there.
+    window.setTimeout(() => void mediaRef.current?.play().catch(() => undefined), 250);
+  }
+
+  function messageEnded() {
+    const rect = mediaRef.current?.getBoundingClientRect();
+    celebrate({ heartsOnly: true, count: 36, x: rect ? rect.left + rect.width / 2 : undefined, y: rect ? rect.top + rect.height / 2 : undefined });
+  }
 
   return (
-    <main className="recipient-page">
+    <main className={`recipient-page${unlockedGift ? " unwrapped" : ""}${revealing ? " revealing" : ""}`}>
+      {unlockedGift && revealing && (
+        <GiftUnwrap senderName={sender} item={giftItems.find((item) => item.image)} onDone={revealDone} />
+      )}
+      {unlockedGift && <FloatingPetals />}
       <header className="recipient-topbar">
         <a className="wordmark recipient-wordmark" href="/">
           <span className="brand-en">Mesbo</span><span className="brand-am" lang="am">መስቦ</span>
@@ -241,12 +266,18 @@ export default function GiftPage() {
             <span className="recipient-mark recipient-mark-open"><GiftMark /></span>
             <p className="recipient-kicker">{sender ? `A MESSAGE FROM ${sender.toUpperCase()}` : "A MESSAGE FROM SOMEONE WHO LOVES YOU"}</p>
             <h1>{unlockedGift.recipient ? `For ${unlockedGift.recipient},` : "A little message"}<br /><em>with love.</em></h1>
+            <GiftPhotos items={giftItems} />
             {unlockedGift.note && <p className="recipient-note">{unlockedGift.note}</p>}
-            {unlockedGift.mediaType === "video" ? (
-              <video className="recipient-media" src={unlockedGift.mediaData} controls playsInline autoPlay />
-            ) : (
-              <audio className="recipient-audio" src={unlockedGift.mediaData} controls autoPlay />
-            )}
+            <div className="recipient-media-frame">
+              {unlockedGift.mediaType === "video" ? (
+                <video ref={mediaRef} className="recipient-media" src={unlockedGift.mediaData} controls playsInline onEnded={messageEnded} />
+              ) : (
+                <div className="recipient-audio-wrap">
+                  <span className="audio-wave" aria-hidden="true">{Array.from({ length: 14 }, (_, index) => <i key={index} style={{ animationDelay: `${(index % 7) * 0.11}s` }} />)}</span>
+                  <audio ref={mediaRef} className="recipient-audio" src={unlockedGift.mediaData} controls onEnded={messageEnded} />
+                </div>
+              )}
+            </div>
             <span className="recipient-media-caption">TAKE A MOMENT. THIS ONE&apos;S FOR YOU.</span>
             <p className="recipient-hint">Watch it again any time: scan the QR code and enter your phone number and password.</p>
             {unlockedGift.replyToken && (

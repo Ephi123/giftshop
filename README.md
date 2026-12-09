@@ -149,6 +149,16 @@ Open `http://localhost:3000`.
    Admins see "Thank-you sent" on the order. The recipient can replay their
    own replies when they reopen the gift.
 
+**Opening the message: photo of the gift and an unwrapping animation.** When
+the recipient unlocks their message, a wrapped box drops in, wiggles, the bow
+and lid pop off with a burst of light and confetti, and the photo of their
+gift rises out (tap to skip). The message card then shows the gift photo as a
+framed keepsake print with its name (several items fan out; tap to flip
+through), the note, and the video or voice message in a shimmering frame,
+which starts playing after the reveal. Petals and hearts drift in the
+background, and hearts float up when the message ends. People who turn on
+"reduce motion" on their phone see the same page without the animation.
+
 **Gift is on its way (SMS) and the scanner.** Each gift gets a short message
 code (e.g. `K7QM-3XHP`). When the order is placed, the recipient is texted:
 who is sending a gift, their message code, and a link to `/scan` (the buyer
