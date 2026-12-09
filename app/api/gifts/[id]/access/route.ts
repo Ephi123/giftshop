@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { normalizePhone } from "../../../../lib/server/accounts";
 import { ensureSchema, getDb } from "../../../../lib/server/db";
 import { createGiftReplyToken, listGiftReplies } from "../../../../lib/server/giftReplies";
+import { listGiftItems } from "../../../../lib/server/giftItems";
 import { firstError, hasErrors, validateGiftReopen } from "../../../../lib/validation";
 
 // Repeat access to a gift message that the recipient has already opened once
@@ -121,10 +122,14 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (!passwordOk || !phoneOk) {
       return NextResponse.json({ error: "That phone number and password don't match this gift." }, { status: 403 });
     }
-    const replies = await listGiftReplies(getDb(), gift.id).catch(() => []);
+    const [replies, items] = await Promise.all([
+      listGiftReplies(getDb(), gift.id).catch(() => []),
+      listGiftItems(getDb(), gift.id).catch(() => []),
+    ]);
     return NextResponse.json({
       replyToken: createGiftReplyToken(gift.id),
       replies,
+      items,
       senderName: gift.sender_name.trim().split(/\s+/)[0] || "Someone special",
       recipient: gift.recipient_name,
       note: gift.note,

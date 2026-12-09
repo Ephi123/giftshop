@@ -1,3 +1,27 @@
+# Changes — gift photo and unwrapping animation for the recipient
+
+- Unlocking a gift message now also returns the order's product names and
+  photos (`items`), from both the phone-code and the phone + password routes.
+- **Unwrapping:** a full-screen moment: a wrapped box drops in and wiggles,
+  the bow and lid fly off with light rays and a confetti/heart burst, and the
+  gift's photo rises out of the box. About 4 seconds; tap anywhere to skip.
+- **Gift photo on the message card:** a framed "keepsake print" with
+  "YOUR GIFT" and the product name (and options), floating gently with
+  sparkles. With several items the photos fan out with dots; tap to flip.
+- The video/voice message sits in a softly shimmering frame and starts
+  playing after the reveal; voice messages get animated sound bars.
+- Petals and hearts drift behind the card; hearts float up when the message
+  finishes. The card's contents fade in one after another.
+- `prefers-reduced-motion` is respected: no overlay, petals or confetti.
+- No new libraries and no database change.
+
+Tested in headless Chrome against PostgreSQL 16 (15 checks passed): each
+phase of the reveal, confetti, overlay closing, photo + caption, fanned second
+item, tap to flip, video starting after the reveal, hearts at the end, petals,
+no page errors, and the reduced-motion version.
+
+---
+
 # Changes — "gift on its way" SMS and the gift scanner
 
 - **Message code:** every gift gets an 8-character code (no 0/O/1/I), e.g.
