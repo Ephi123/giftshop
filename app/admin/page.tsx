@@ -1266,11 +1266,13 @@ export default function AdminPage() {
                         <GiftQrCard
                           giftId={order.giftId}
                           recipientName={order.delivery?.recipientName.split(" ")[0]}
+                          messageCode={order.giftMessageCode}
                           compact
                           onPrint={() => { setPrintingOrderId(order.id); window.setTimeout(() => window.print(), 100); }}
                         />
                         <small className={`gift-open-state${order.giftOpenedAt ? " opened" : ""}`}>{order.giftOpenedAt ? `♥ Opened ${new Date(order.giftOpenedAt).toLocaleDateString()}` : "Not opened yet"}</small>
                         {order.giftReplyCount ? <small className="gift-open-state opened">✉ Thank-you sent ({order.giftReplyCount})</small> : null}
+                        <small className={`gift-open-state${order.giftRecipientNotifiedAt ? " opened" : ""}`}>{order.giftRecipientNotifiedAt ? `✆ Recipient texted ${new Date(order.giftRecipientNotifiedAt).toLocaleDateString()}` : "Recipient not texted"}</small>
                         <span className="admin-qr-note">Print and attach to the parcel.</span>
                       </>
                     ) : (

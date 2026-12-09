@@ -149,6 +149,17 @@ Open `http://localhost:3000`.
    Admins see "Thank-you sent" on the order. The recipient can replay their
    own replies when they reopen the gift.
 
+**Gift is on its way (SMS) and the scanner.** Each gift gets a short message
+code (e.g. `K7QM-3XHP`). When the order is placed, the recipient is texted:
+who is sending a gift, their message code, and a link to `/scan` (the buyer
+can untick this in the composer to keep it a complete surprise). `/scan` reads
+the gift's QR with the phone camera (or from a photo), or takes the typed
+message code (`/m/<code>`), and opens the gift page. It only opens Mesbo gift
+links. The code only finds the gift: opening it still needs the recipient's
+phone and the gift password. The printed QR card shows the code and the
+`/scan` address too. Apply `database/migrations/009-gift-message-code-and-sms.sql`
+(the server also adds the columns automatically and gives older gifts a code).
+
 Apply `database/migrations/008-gift-thank-you-replies.sql` to existing
 databases (the server also creates the table automatically when it can).
 Gift and reply media are served with byte-range support so videos play on

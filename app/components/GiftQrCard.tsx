@@ -12,11 +12,13 @@ import { giftShortUrl } from "../lib/giftLink";
 export default function GiftQrCard({
   giftId,
   recipientName,
+  messageCode,
   compact = false,
   onPrint,
 }: {
   giftId: string;
   recipientName?: string;
+  messageCode?: string;
   compact?: boolean;
   onPrint?: () => void;
 }) {
@@ -29,6 +31,7 @@ export default function GiftQrCard({
   const url = giftShortUrl(giftId, origin);
   const displayUrl = url.replace(/^https?:\/\//, "");
   const isLocal = /\/\/(localhost|127\.0\.0\.1|\[::1\])/.test(url);
+  const scanUrl = `${url.replace(/\/g\/[^/]+$/, "")}/scan`.replace(/^https?:\/\//, "");
 
   function download() {
     const canvas = canvasHolder.current?.querySelector("canvas");
@@ -59,6 +62,11 @@ export default function GiftQrCard({
         <li>Tap the link that appears</li>
       </ol>
       <p className="gift-qr-url">{displayUrl}</p>
+      {messageCode && (
+        <p className="gift-qr-code-line">
+          No QR app? Open <b>{scanUrl}</b> and type <span className="gift-qr-message-code">{messageCode}</span>
+        </p>
+      )}
       {isLocal && (
         <p className="gift-qr-warning">
           This QR points to a local address that phones can&apos;t open. Set <code>NEXT_PUBLIC_SITE_URL</code> to your real website address before printing.

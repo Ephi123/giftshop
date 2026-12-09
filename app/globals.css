@@ -1200,3 +1200,42 @@ h1 em, h2 em { color: #738171; font-weight: 400; }
 @media (max-width: 560px) {
   .recorder-row { grid-template-columns: 1fr; }
 }
+
+/* Gift scanner (/scan) */
+.scan-card h1 { margin: 6px 0 10px; color: #2d382f; font: 44px/1 var(--serif); font-weight: 400; letter-spacing: -.035em; }
+.scan-card h1 em { color: #738171; }
+.scan-intro { max-width: 360px; margin: 0 auto 18px; color: #7a7f75; font-size: 13.5px; line-height: 1.6; }
+.scan-viewfinder { position: relative; overflow: hidden; width: min(100%, 340px); aspect-ratio: 1; margin: 0 auto; border-radius: 18px; background: #f2f1ea; box-shadow: inset 0 0 0 1px #e3e3da; }
+.scan-viewfinder video { display: none; width: 100%; height: 100%; object-fit: cover; }
+.scan-viewfinder.live { background: #111; }
+.scan-viewfinder.live video { display: block; }
+.scan-placeholder { position: absolute; inset: 0; display: grid; place-items: center; }
+.scan-placeholder svg { width: 96px; fill: none; stroke: #9aa494; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.scan-frame { position: absolute; inset: 16%; border-radius: 14px; box-shadow: 0 0 0 9999px #00000059; }
+.scan-frame::before, .scan-frame::after { position: absolute; inset: -3px; border: 3px solid #fff; border-radius: 16px; content: ""; -webkit-mask: linear-gradient(#000 0 0) top left / 28% 28% no-repeat, linear-gradient(#000 0 0) top right / 28% 28% no-repeat, linear-gradient(#000 0 0) bottom left / 28% 28% no-repeat, linear-gradient(#000 0 0) bottom right / 28% 28% no-repeat; mask: linear-gradient(#000 0 0) top left / 28% 28% no-repeat, linear-gradient(#000 0 0) top right / 28% 28% no-repeat, linear-gradient(#000 0 0) bottom left / 28% 28% no-repeat, linear-gradient(#000 0 0) bottom right / 28% 28% no-repeat; }
+.scan-frame::after { inset: 8% 4% auto; height: 2px; border: 0; border-radius: 2px; background: #ffffffcc; -webkit-mask: none; mask: none; animation: scan-line 2.2s ease-in-out infinite alternate; }
+@keyframes scan-line { from { top: 8%; } to { top: 90%; } }
+.scan-found { position: absolute; inset: auto 12px 12px; padding: 10px 12px; border-radius: 10px; background: #2f5a35; color: #fff; font-size: 13px; font-weight: 600; }
+.scan-actions { display: grid; gap: 8px; width: min(100%, 340px); margin: 16px auto 0; }
+.scan-actions .button { justify-content: center; }
+.scan-photo { position: relative; cursor: pointer; }
+.scan-photo input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.scan-error { width: min(100%, 340px); margin: 12px auto 0; text-align: left; }
+.scan-divider { width: min(100%, 340px); margin: 22px auto 14px; }
+.scan-code-form { display: grid; gap: 10px; width: min(100%, 340px); margin: 0 auto; text-align: left; }
+.scan-code-form input { font: 600 20px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .14em; text-align: center; text-transform: uppercase; }
+.scan-code-form .button { justify-content: center; }
+.scan-code-form small { color: #8a8d84; font-size: 11.5px; line-height: 1.5; text-align: center; }
+@media (prefers-reduced-motion: reduce) { .scan-frame::after { animation: none; } }
+
+/* Message code under the gift QR */
+.gift-qr-code-line { margin: 6px 0 0; color: #5d655c; font-size: 11.5px; line-height: 1.5; text-align: center; }
+.gift-qr-message-code { display: inline-block; text-transform: none; margin-top: 2px; padding: 2px 7px; border: 1px solid #cfd3c7; border-radius: 6px; background: #fff; color: #1f261f; font: 700 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; }
+
+/* "Text them a gift is coming" option in the composer */
+.notify-recipient { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid #e3e3da; border-radius: 10px; background: #fbfbf7; cursor: pointer; }
+.notify-recipient input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: #2d4a36; }
+.notify-recipient span { display: grid; gap: 3px; }
+.notify-recipient b { color: #2d382f; font-size: 13px; }
+.notify-recipient small { color: #80857b; font-size: 11.5px; line-height: 1.5; }
+.gift-qr-code-line b { font-weight: 700; letter-spacing: 0; text-transform: none; }

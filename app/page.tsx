@@ -80,6 +80,7 @@ export default function Home() {
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [mediaPreview, setMediaPreview] = useState("");
   const [showGiftPassword, setShowGiftPassword] = useState(false);
+  const [notifyRecipient, setNotifyRecipient] = useState(true);
   const deliveryForm = useFormValidation(delivery, validateDelivery);
   const giftForm = useFormValidation(
     { note, password, unlockAt, media: mediaFile ? { type: mediaFile.type, size: mediaFile.size } : null },
@@ -308,7 +309,7 @@ export default function Home() {
         }),
       });
       if (!response.ok) throw new Error(await readApiError(response, "Your order couldn't be placed."));
-      const order = await response.json() as { orderNumber: string; giftId?: string };
+      const order = await response.json() as { orderNumber: string; giftId?: string; recipientNotified?: boolean };
       let cartCleared = true;
       try {
         window.localStorage.removeItem(cartStorageKey);
@@ -329,7 +330,7 @@ export default function Home() {
       resetComposerFields();
       setRecipient("");
       setNotice(
-        `Order ${order.orderNumber} placed${order.giftId ? " with your message" : ""}. Track it in My orders.${cartCleared ? "" : " Your bag could not be cleared; do not place this order again."}`,
+        `Order ${order.orderNumber} placed${order.giftId ? ` with your message${order.recipientNotified ? ". We texted the recipient that a gift is on the way" : ""}` : ""}. Track it in My orders.${cartCleared ? "" : " Your bag could not be cleared; do not place this order again."}`,
       );
     } catch (submitError) {
       setCheckoutError(
@@ -349,6 +350,7 @@ export default function Home() {
     setNote("");
     setPassword("");
     setShowGiftPassword(false);
+    setNotifyRecipient(true);
     setUnlockAt(unlockPreset("soon"));
     setFormError("");
     giftForm.reset();
@@ -416,6 +418,7 @@ export default function Home() {
       mediaName: mediaFile.name,
       mediaType: mediaFile.type.startsWith("video/") ? "video" : "audio",
       mediaData,
+      notifyRecipient,
     };
     setGift(record);
   }
@@ -766,6 +769,13 @@ export default function Home() {
                         : <FieldHint>Tell them yourself. It&apos;s case-sensitive.</FieldHint>}
                     </label>
                   </div>
+                  <label className="notify-recipient">
+                    <input type="checkbox" checked={notifyRecipient} onChange={(event) => setNotifyRecipient(event.target.checked)} />
+                    <span>
+                      <b>Text {(recipient.trim() || delivery.recipientName.trim()).split(" ")[0] || "them"} that a gift is on the way</b>
+                      <small>We send an SMS to {delivery.phone.trim() || "their phone"} with a message code and a link to scan the gift&apos;s QR. Untick to keep it a complete surprise.</small>
+                    </span>
+                  </label>
                   {formError && mediaFile && <p className="form-error" role="alert">{formError}</p>}
                   <button className="button button-dark form-submit" type="submit">Review message <span>↗</span></button>
                   <p className="privacy-note">Only someone signed in with the recipient&apos;s phone number, who knows the password, can open it.</p>
@@ -781,6 +791,7 @@ export default function Home() {
                   <span>For {gift.recipient || delivery.recipientName || "your recipient"}</span>
                   <span>Opens {new Date(gift.unlockAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</span>
                   <span>Password: <b>{"•".repeat(gift.password.length)}</b> — remember to share it with them</span>
+                  <span>{gift.notifyRecipient === false ? "No SMS: it stays a complete surprise" : "We'll text them that a gift is on the way, with a message code"}</span>
                 </div>
                 <div className="created-actions">
                   <button type="button" className="button button-outline" onClick={() => setGift(null)}>Edit</button>

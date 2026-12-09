@@ -287,6 +287,10 @@ CREATE TABLE gifts (
   media_data_base64 text NOT NULL,
   media_size_bytes bigint NOT NULL CHECK (media_size_bytes > 0),
   opened_at timestamptz,
+  -- Short code sent to the recipient by SMS and printed under the QR (see /scan).
+  message_code text UNIQUE,
+  -- When the recipient was texted that a gift is on the way.
+  recipient_notified_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
