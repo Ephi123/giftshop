@@ -49,7 +49,12 @@ Open `http://localhost:3000`.
 - `SMS_PROVIDER=mock` sends no SMS and exposes development codes only outside
   production. For real phone verification and delivery codes, set
   `SMS_PROVIDER=afromessage` and configure the AfroMessage endpoint, token, and
-  sender values.
+  sender values. `AFROMESSAGE_SENDER` must be a sender name AfroMessage has
+  approved for your account, and `AFROMESSAGE_IDENTIFIER_ID` is the identifier
+  (short code) id from the dashboard; leave either empty to use the account
+  default. Before switching, check the token with
+  `node scripts/test-sms.mjs 0912345678`, which sends one SMS and prints
+  AfroMessage's full reply. Failed sends are logged as `[mesbo] SMS to … failed`.
 - Phone sign-up and Google sign-in both require a verified phone before
   checkout. Codes are HMAC-hashed in PostgreSQL, expire after ten minutes, and
   have attempt and resend limits.
