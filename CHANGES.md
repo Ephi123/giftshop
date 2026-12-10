@@ -1,3 +1,25 @@
+# Changes — Admins make the word cards; anyone can use their words
+
+- **Admin → Word cards** (new tab): add, edit, hide/show, reorder (↑ ↓) and delete
+  the cards in "Say it the Ethiopian way". Each card has a title word, how it
+  sounds, the words for the gift note, their English meaning, the feeling and who
+  it's for (English and Amharic), a colour band and a symbol or emoji. A live
+  preview shows the card as customers will see it.
+- **The shop shows the admin's cards.** Tapping one still puts its words on the gift
+  note. The checkout's note field also has "Or use words from a card:" chips, so
+  anyone writing a note can use a card's words and still change them.
+- The six original cards are added the first time the table is created; deleting
+  one keeps it deleted. If the cards can't be loaded, the shop shows the six.
+- **Database:** `database/migrations/015-word-cards.sql` adds the `word_cards`
+  table. The app applies it itself on start-up.
+
+# Changes — New photo for "A little note from you"
+
+- The story section shows a wrapped bouquet of pink roses, with no people in it
+  (Unsplash, photo-1523693916903-027d144a2b7d, Unsplash License).
+- A real QR tag, black on white in both themes, sits on the photo with
+  "📱 Scan to hear me / ቃኝተው ይስሙኝ". It leads to the site's scan page.
+
 # Changes — Driver accepts the order; the QR scan texts the code that opens the gift
 
 - **The "on its way" SMS goes out when the delivery person accepts the order**, not

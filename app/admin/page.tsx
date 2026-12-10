@@ -6,6 +6,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { useSession } from "next-auth/react";
 import SiteHeader from "../components/SiteHeader";
 import GiftQrCard from "../components/GiftQrCard";
+import WordCardsAdmin from "./WordCardsAdmin";
 import { CharacterCount, FieldError, FieldHint, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
 import {
   firstError,
@@ -170,7 +171,7 @@ export default function AdminPage() {
   const [temporaryPassword, setTemporaryPassword] = useState<{ userId: string; value: string } | null>(null);
   const [siteOrigin, setSiteOrigin] = useState("");
   const [orderDrafts, setOrderDrafts] = useState<Record<string, OrderDraft>>({});
-  const [activeTab, setActiveTab] = useState<"products" | "orders" | "delivery" | "users">("orders");
+  const [activeTab, setActiveTab] = useState<"products" | "orders" | "delivery" | "users" | "cards">("orders");
   const [productPage, setProductPage] = useState(1);
   const [printingOrderId, setPrintingOrderId] = useState("");
   const [editingId, setEditingId] = useState("");
@@ -806,6 +807,7 @@ export default function AdminPage() {
             <button type="button" className={activeTab === "products" ? "selected" : ""} onClick={() => setActiveTab("products")} role="tab" aria-selected={activeTab === "products"}>Products <span>{products.length}</span></button>
             <button type="button" className={activeTab === "delivery" ? "selected" : ""} onClick={() => setActiveTab("delivery")} role="tab" aria-selected={activeTab === "delivery"}>Delivery people <span>{deliveryPeople.filter((person) => !person.active).length}</span></button>
             <button type="button" className={activeTab === "users" ? "selected" : ""} onClick={() => { setUserPage(1); setActiveTab("users"); }} role="tab" aria-selected={activeTab === "users"}>Users <span>{usersTotal}</span></button>
+            <button type="button" className={activeTab === "cards" ? "selected" : ""} onClick={() => setActiveTab("cards")} role="tab" aria-selected={activeTab === "cards"}>Word cards</button>
           </div>
           {activeTab === "products" && <button type="button" className="button button-dark" onClick={startNewProduct}>Add a product <span>+</span></button>}
         </div>
@@ -1001,6 +1003,8 @@ export default function AdminPage() {
               {editingId && <button type="button" className="text-button cancel-edit" disabled={uploadingImages} onClick={() => { setEditingId(""); setDraft(emptyDraft); productForm.reset(); setError(""); }}>Cancel editing</button>}
             </form>
           </div>
+        ) : activeTab === "cards" ? (
+          <WordCardsAdmin />
         ) : activeTab === "users" ? (
           <section className="admin-users" aria-label="User accounts">
             <div className="admin-users-heading">

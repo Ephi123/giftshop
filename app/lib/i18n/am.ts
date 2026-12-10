@@ -89,7 +89,8 @@ export const am: Record<string, string> = {
   "Add {name} to bag": "{name}ን ወደ ቦርሳ ያክሉ",
   "Something for every kind of someone.": "ለሁሉም ዓይነት ሰው የሚሆን ነገር።",
   "See all the lovely things": "ሁሉንም የሚያምሩ ነገሮች ይመልከቱ",
-  "Habesha friends in Addis Ababa sharing a happy moment": "ሐበሻ ጓደኛሞች በአዲስ አበባ የደስታ ጊዜን አብረው ሲያሳልፉ",
+  "A bouquet of pink roses with a QR card": "የQR ካርድ ያለው የሮዝ ጽጌረዳ እቅፍ",
+  "Scan to hear me": "ቃኝተው ይስሙኝ",
   // Say it the Ethiopian way (feelings)
   "Say it the Ethiopian way": "በኢትዮጵያዊ ወግ ይግለጹት",
   "Words that carry": "ሙሉ ልብን",
@@ -97,6 +98,7 @@ export const am: Record<string, string> = {
   "Pick a feeling and we'll put the Amharic words": "ስሜትዎን ይምረጡ፤ የአማርኛ ቃላቱን",
   "on your gift note. You can change them anytime.": "በስጦታ ማስታወሻዎ ላይ እናስቀምጣለን። በማንኛውም ጊዜ መቀየር ይችላሉ።",
   "Use these words": "እነዚህን ቃላት ይጠቀሙ",
+  "Or use words from a card:": "ወይም ከካርድ ላይ ቃላት ይጠቀሙ፦",
   "Your Amharic note is ready. Choose a gift for it, then add your message at checkout.": "የአማርኛ ማስታወሻዎ ዝግጁ ነው። ስጦታ ይምረጡ፣ ከዚያም ክፍያ ላይ መልዕክትዎን ያክሉ።",
   "Love": "ፍቅር", // feeling meanings are shown in the English UI only, kept for completeness
   "For a partner, a mother, a best friend": "ለትዳር አጋር፣ ለእናት፣ ለቅርብ ጓደኛ",

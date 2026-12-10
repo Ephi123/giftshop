@@ -191,6 +191,40 @@ html[data-theme="dark"] .feeling-note {
 html[data-theme="dark"] .feeling-gloss {
     color: #666860
 }
+html[data-theme="dark"] .note-word-cards > span {
+    color: #777b71
+}
+html[data-theme="dark"] .note-word-chip {
+    border: 1px solid #2f291a;
+    background: #100e0b;
+    color: #aab5a5
+}
+html[data-theme="dark"] .note-word-chip:hover {
+    border-color: #4f411c
+}
+html[data-theme="dark"] .note-word-chip.selected {
+    background: #151712
+}
+html[data-theme="dark"] .word-card-swatch {
+    background: #15130d
+}
+html[data-theme="dark"] .word-card-empty {
+    color: #777b71
+}
+html[data-theme="dark"] .word-card-count {
+    color: #666860
+}
+html[data-theme="dark"] .word-card-symbols button {
+    border: 1px solid #2f291a;
+    background: #100e0b;
+    color: #aab5a5
+}
+html[data-theme="dark"] .word-card-symbols button.selected {
+    background: #151712
+}
+html[data-theme="dark"] .word-card-active {
+    color: #aab5a5
+}
 html[data-theme="dark"] .keepsake-section {
     background: #181815
 }

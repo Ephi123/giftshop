@@ -140,16 +140,51 @@ h1 em, h2 em { color: #738171; font-weight: 400; }
 .feeling-cta { margin-top: auto; padding-top: 12px; color: var(--green); font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
 .feeling-cta span { display: inline-block; transition: transform .2s; }
 .feeling-card:hover .feeling-cta span { transform: translateX(4px); }
-.feeling-love { --tibeb-a: #a8433a; --tibeb-c: #2f6b4f; }
-.feeling-longing { --tibeb-a: #3e5a7a; --tibeb-b: #c9a95a; }
-.feeling-holiday { --tibeb-a: #d6a63c; --tibeb-b: #2f6b4f; }
+/* Card colours an admin picks (Admin → Word cards); "green" is the default band. */
+.feeling-red { --tibeb-a: #a8433a; --tibeb-c: #2f6b4f; }
+.feeling-blue { --tibeb-a: #3e5a7a; --tibeb-b: #c9a95a; }
+.feeling-gold { --tibeb-a: #d6a63c; --tibeb-b: #2f6b4f; }
+/* "Or use words from a card" chips under the gift note at checkout. */
+.note-word-cards { display: grid; gap: 7px; margin: -4px 0 14px; }
+.note-word-cards > span { color: #75796f; font-size: 10px; letter-spacing: .03em; }
+.note-word-cards > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.note-word-chip { --tibeb-a: #2f6b4f; --tibeb-b: #d6a63c; display: inline-flex; align-items: center; gap: 5px; padding: 6px 11px; border: 1px solid #ddd5c2; border-left: 3px solid var(--tibeb-a); border-radius: 999px; background: #fffdf7; color: #3d4639; font-size: 12px; cursor: pointer; }
+.note-word-chip span { color: var(--tibeb-b); }
+.note-word-chip b { font-family: "Noto Serif Ethiopic", var(--serif); font-weight: 600; }
+.note-word-chip:hover { border-color: #c4b48c; }
+.note-word-chip.selected { border-color: var(--green); background: #eef3ea; }
+/* Admin → Word cards */
+.word-cards-admin .admin-users-heading { align-items: flex-start; }
+.admin-product-row.word-card-row { grid-template-columns: 56px minmax(0, 1fr); }
+.word-card-row .admin-row-actions { grid-column: 2; flex-wrap: wrap; }
+.word-card-row .admin-row-actions button { font-size: 10px; }
+.word-card-row .admin-row-actions button:disabled { opacity: .35; cursor: default; }
+.word-card-row.hidden-card { opacity: .55; }
+.word-card-row h3 { font-family: "Noto Serif Ethiopic", var(--serif); }
+.word-card-swatch { --tibeb-a: #2f6b4f; --tibeb-b: #d6a63c; display: grid; width: 48px; height: 48px; place-items: center; border-radius: 10px; border-top: 6px solid var(--tibeb-a); background: #faf6ec; color: var(--tibeb-b); font-size: 20px; }
+.word-card-empty { padding: 24px 4px; color: #75796f; font-size: 12px; }
+.word-card-count { display: block; margin-top: 4px; color: #8a8c84; font-size: 10px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.word-card-symbols { min-width: 0; margin: 0; padding: 0; border: 0; }
+.word-card-symbols legend { margin-bottom: 6px; padding: 0; }
+.word-card-symbols > div { display: flex; flex-wrap: wrap; gap: 4px; }
+.word-card-symbols button { width: 30px; height: 30px; border: 1px solid #ddd5c2; border-radius: 6px; background: #fffdf7; color: #3d4639; font-size: 15px; cursor: pointer; }
+.word-card-symbols button.selected { border-color: var(--green); background: #eef3ea; }
+.word-card-symbols input { width: 56px; height: 30px; padding: 0 6px; text-align: center; }
+.word-card-active { display: flex; align-items: center; gap: 8px; margin: 4px 0 14px; color: #3d4639; font-size: 12px; }
+.word-card-preview-label { margin: 6px 0 8px; }
+.word-card-preview { width: 100%; min-height: 0; margin-bottom: 18px; cursor: default; }
+.word-card-preview:hover { transform: none; box-shadow: none; }
 @media (max-width: 900px) { .feelings-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .feelings-section { padding: 50px 6% 56px; } .feelings-grid { grid-template-columns: 1fr; } .feeling-card { min-height: 0; } }
 @media (prefers-reduced-motion: reduce) { .feeling-card, .feeling-cta span { transition: none; } .feeling-card:hover { transform: none; } }
 
 .keepsake-section { display: grid; grid-template-columns: 1fr 1fr; min-height: 525px; margin-top: 8px; background: #eeefe8; }
 .keepsake-art { position: relative; min-height: 480px; overflow: hidden; }
-.keepsake-art > img { position: absolute; inset: 0; height: 100%; object-fit: cover; object-position: center 45%; }
+.keepsake-art > img { position: absolute; inset: 0; height: 100%; object-fit: cover; object-position: center 40%; }
+/* A QR tag like the one on the parcel; always black on white so it scans. */
+.keepsake-qr { position: absolute; left: 28px; bottom: 28px; display: grid; justify-items: center; gap: 6px; padding: 10px 10px 8px; border-radius: 10px; background: #ffffff; box-shadow: 0 10px 28px rgba(0, 0, 0, .28); transform: rotate(-6deg); }
+.keepsake-qr svg { display: block; }
+.keepsake-qr span { color: #222222; font-size: 10px; font-weight: 600; letter-spacing: .02em; white-space: nowrap; }
 .keepsake-stamp { position: absolute; right: 30px; bottom: 30px; display: grid; width: 100px; height: 100px; align-content: center; justify-items: center; border-radius: 50%; background: #f5f2e7; color: #485849; font-family: var(--serif); font-size: 12px; line-height: 1.25; text-align: center; transform: rotate(9deg); }
 .keepsake-stamp span { margin-top: 3px; color: #b78168; font-size: 14px; }
 .keepsake-copy { align-self: center; max-width: 485px; padding: 65px 11%; }
@@ -704,6 +739,8 @@ h1 em, h2 em { color: #738171; font-weight: 400; }
   .shop-footer { align-items: flex-start; flex-direction: column; gap: 9px; margin-top: 25px; font-size: 14px; }
   .keepsake-section { grid-template-columns: 1fr; }
   .keepsake-art { min-height: 310px; }
+  .keepsake-qr { left: 18px; bottom: 18px; padding: 7px 7px 6px; }
+  .keepsake-qr svg { width: 58px; height: 58px; }
   .keepsake-copy { max-width: none; padding: 42px 8% 45px; }
   .site-footer { align-items: flex-start; flex-direction: column; gap: 11px; padding: 24px 6%; }
   .site-footer > span:nth-child(2) { display: none; }

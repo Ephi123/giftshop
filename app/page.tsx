@@ -2,12 +2,13 @@
 
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
+import { QRCodeSVG } from "qrcode.react";
 import type { GiftRecord } from "./lib/gifts";
 import SiteHeader from "./components/SiteHeader";
 import MessageRecorder from "./components/MessageRecorder";
 import { usePreferences } from "./components/Preferences";
 import { usePricing } from "./lib/usePricing";
-import { ETHIOPIAN_FEELINGS } from "./lib/feelings";
+import { DEFAULT_WORD_CARDS, isWordCard, type WordCard } from "./lib/wordCards";
 import { CharacterCount, FieldError, FieldHint, SubmitButton, readApiError, useFormValidation } from "./components/form";
 import { limits, validateDelivery, validateGiftMessage } from "./lib/validation";
 import {
@@ -113,6 +114,24 @@ export default function Home() {
         provider: session.user.email ? "google" : "phone",
       }
     : null;
+
+  // The QR on the "little note" photo points at this site's scan page.
+  const [siteOrigin, setSiteOrigin] = useState("");
+  useEffect(() => setSiteOrigin(window.location.origin), []);
+
+  // Word cards from Admin → Word cards. If they can't be loaded, show the
+  // starting cards so the section still works.
+  const [wordCards, setWordCards] = useState<WordCard[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/word-cards", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error("unavailable"))))
+      .then((result: unknown) => { if (!cancelled) setWordCards(Array.isArray(result) ? result.filter(isWordCard) : []); })
+      .catch(() => {
+        if (!cancelled) setWordCards(DEFAULT_WORD_CARDS.map((card, index) => ({ ...card, id: `default-${index}`, sortOrder: index })));
+      });
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     try {
@@ -626,7 +645,7 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="feelings-section" id="feelings" aria-labelledby="feelings-title">
+      {wordCards.length > 0 && <section className="feelings-section" id="feelings" aria-labelledby="feelings-title">
         <div className="section-heading">
           <div>
             <p className="eyebrow">{t("Say it the Ethiopian way")}</p>
@@ -635,33 +654,44 @@ export default function Home() {
           <p className="section-aside">{t("Pick a feeling and we'll put the Amharic words")}<br />{t("on your gift note. You can change them anytime.")}</p>
         </div>
         <div className="feelings-grid">
-          {ETHIOPIAN_FEELINGS.map((feeling) => (
-            <button
-              key={feeling.key}
-              type="button"
-              className={`feeling-card feeling-${feeling.key}`}
-              onClick={() => applyFeelingNote(feeling.note)}
-            >
-              <span className="feeling-symbol" aria-hidden="true">{feeling.symbol}</span>
-              <span className="feeling-word" lang="am">{feeling.word}</span>
-              {lang !== "am" && <span className="feeling-meaning"><i>{feeling.sound}</i> · {t(feeling.meaning)}</span>}
-              <span className="feeling-occasion">{t(feeling.occasion)}</span>
-              <span className="feeling-note" lang="am">“{feeling.note}”</span>
-              {lang !== "am" && <span className="feeling-gloss">{feeling.gloss}</span>}
-              <span className="feeling-cta">{t("Use these words")} <span aria-hidden="true">→</span></span>
-            </button>
-          ))}
+          {wordCards.map((card) => {
+            const occasion = lang === "am" ? card.occasionAm || card.occasionEn : card.occasionEn || card.occasionAm;
+            return (
+              <button
+                key={card.id}
+                type="button"
+                className={`feeling-card feeling-${card.colour}`}
+                onClick={() => applyFeelingNote(card.note)}
+              >
+                {card.symbol && <span className="feeling-symbol" aria-hidden="true">{card.symbol}</span>}
+                <span className="feeling-word" lang="am">{card.word}</span>
+                {lang !== "am" && (card.sound || card.meaningEn) && (
+                  <span className="feeling-meaning"><i>{card.sound}</i>{card.sound && card.meaningEn ? " · " : ""}{card.meaningEn}</span>
+                )}
+                {occasion && <span className="feeling-occasion">{occasion}</span>}
+                <span className="feeling-note" lang="am">“{card.note}”</span>
+                {lang !== "am" && card.gloss && <span className="feeling-gloss">{card.gloss}</span>}
+                <span className="feeling-cta">{t("Use these words")} <span aria-hidden="true">→</span></span>
+              </button>
+            );
+          })}
         </div>
-      </section>
+      </section>}
 
       <section className="keepsake-section" id="story">
         <div className="keepsake-art">
-          {/* Photo: Imani Manyara on Unsplash (unsplash.com/photos/GjpQMy_gFDM), Unsplash License. */}
+          {/* Photo: Unsplash (images.unsplash.com/photo-1523693916903-027d144a2b7d), Unsplash License. */}
           <img
-            src="https://images.unsplash.com/photo-1640117792694-97b464c05f66?auto=format&fit=crop&w=1200&q=85"
-            alt={t("Habesha friends in Addis Ababa sharing a happy moment")}
+            src="https://images.unsplash.com/photo-1523693916903-027d144a2b7d?auto=format&fit=crop&w=1200&q=85"
+            alt={t("A bouquet of pink roses with a QR card")}
             loading="lazy"
           />
+          {siteOrigin && (
+            <div className="keepsake-qr" aria-hidden="true">
+              <QRCodeSVG value={`${siteOrigin}/scan`} size={74} level="M" marginSize={1} bgColor="#ffffff" fgColor="#111111" />
+              <span>📱 {t("Scan to hear me")}</span>
+            </div>
+          )}
           <div className="keepsake-stamp">{t("A LITTLE")}<br />{t("NOTE FROM")}<br />{t("YOU")} <span>♡</span></div>
         </div>
         <div className="keepsake-copy">
@@ -841,6 +871,25 @@ export default function Home() {
                     <CharacterCount value={note} max={limits.giftNote.max} />
                     <FieldError idPrefix="gift" name="note" message={giftForm.errors.note} />
                   </label>
+                  {wordCards.length > 0 && (
+                    <div className="note-word-cards">
+                      <span>{t("Or use words from a card:")}</span>
+                      <div>
+                        {wordCards.map((card) => (
+                          <button
+                            type="button"
+                            key={card.id}
+                            className={`note-word-chip feeling-${card.colour}${note === card.note ? " selected" : ""}`}
+                            aria-pressed={note === card.note}
+                            title={card.note}
+                            onClick={() => setNote(card.note)}
+                          >
+                            {card.symbol && <span aria-hidden="true">{card.symbol}</span>} <b lang="am">{card.word}</b>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   <div className={`media-picker${giftForm.errors.media ? " invalid" : ""}`}>
                     <label className="upload-field">
                       <input type="file" accept="video/*,audio/*" onChange={handleMediaChange} {...giftForm.field("media", "gift")} />
