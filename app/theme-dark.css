@@ -1617,3 +1617,35 @@ html[data-theme="dark"] .location-found {
 html[data-theme="dark"] .map-link {
     color: #9cc0a9
 }
+html[data-theme="dark"] .location-card h2 em {
+    color: #6b7969
+}
+html[data-theme="dark"] .location-card > .location-card-summary {
+    color: #a4b6a6
+}
+html[data-theme="dark"] .location-card > .location-card-status {
+    color: #65685f
+}
+html[data-theme="dark"] .location-card > .location-card-status.confirmed {
+    color: #719f7c
+}
+html[data-theme="dark"] .location-card-form > p {
+    color: #71766c
+}
+html[data-theme="dark"] .form-success {
+    background: #151a14;
+    color: #83b18c
+}
+html[data-theme="dark"] .route-map-source {
+    color: #9c7f4d
+}
+html[data-theme="dark"] .route-map-source.confirmed,
+html[data-theme="dark"] .route-confirmed-badge {
+    color: #719f7c
+}
+html[data-theme="dark"] .route-map-summary {
+    color: #bdc5bc
+}
+html[data-theme="dark"] .route-map-message {
+    color: #6d7168
+}

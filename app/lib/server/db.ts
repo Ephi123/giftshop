@@ -36,7 +36,8 @@ export function ensureSchema(): Promise<void> {
         );
         await client.query(
           `ALTER TABLE user_notifications ADD CONSTRAINT user_notifications_event_type_check
-             CHECK (event_type IN ('order_placed', 'order_status_updated', 'delivery_completed', 'gift_opened', 'gift_replied'))`,
+             CHECK (event_type IN ('order_placed', 'order_status_updated', 'delivery_completed', 'gift_opened', 'gift_replied',
+                                   'delivery_location_confirmed'))`,
         );
         await client.query(
           `CREATE TABLE IF NOT EXISTS gift_access_attempts (
@@ -98,6 +99,8 @@ export function ensureSchema(): Promise<void> {
   OR (latitude IS NOT NULL AND longitude IS NOT NULL
       AND latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180)
 )`);
+        // When the recipient confirmed (or corrected) the delivery spot (migration 012).
+        await client.query(`ALTER TABLE order_deliveries ADD COLUMN IF NOT EXISTS location_confirmed_at timestamptz`);
         await client.query(`CREATE TABLE IF NOT EXISTS payment_attempts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   order_id uuid NOT NULL REFERENCES orders(id) ON DELETE CASCADE,

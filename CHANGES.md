@@ -1,3 +1,35 @@
+# Changes — Recipient confirms the location; delivery map leads the driver there
+
+- **New SMS.** When the sender allows it, the recipient gets a text with their
+  gift code and a direct link, `/m/<code>`: "Please confirm where we should
+  deliver it … When it arrives, scan the QR code on the parcel to open your
+  message."
+- **Recipient confirms or corrects the spot.** On the gift page, after
+  confirming their phone with a text code, the recipient sees "Where should we
+  bring it?". It shows the sender's pin and address. They can confirm it, or
+  fix it with the map (search, current location, drag the pin) or the address
+  boxes. The name and phone can't be changed there, because the phone is how
+  the recipient is recognised. Changes are locked once the gift is delivered.
+  The sender, the admins and the assigned driver get a notification
+  ("… confirmed / changed the delivery location for order …").
+- **Map that leads the driver.** On the delivery screen, each order has
+  "📍 Map & route" and "➤ Navigate":
+  - **Map & route** shows the recipient's pin and the driver's live position,
+    with the road route, distance and travel time. It re-routes as they move.
+  - **Navigate** opens turn-by-turn directions in Google Maps on the phone.
+  - The screen says whether the recipient confirmed the spot or it's still the
+    sender's pin.
+- **Confirmed badge** on the Admin and My orders screens.
+- **Database.** `order_deliveries.location_confirmed_at` and a new
+  notification type. Run `database/migrations/012-recipient-confirms-location.sql`,
+  or let the app add them itself.
+- **Routing service.** Road routes come from the public OSRM demo server, which
+  is meant for light use. For a busy delivery team, use a paid routing service
+  (the URL is in `app/components/DeliveryRouteMap.tsx`).
+- **Only for gifts with a message.** Only orders with a gift message (and the
+  SMS allowed) have a gift code, so only their recipients can confirm the
+  location. Other orders use the sender's pin.
+
 # Changes — Gift catalogue with categories
 
 - **46 new gifts in 11 categories:** Flowers, Coffee & ceremony, Treats,

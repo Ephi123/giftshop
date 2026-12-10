@@ -992,6 +992,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                       {deliveryMapLink(order.delivery) && (
                         <a className="map-link" href={deliveryMapLink(order.delivery)!} target="_blank" rel="noreferrer">📍 {t("Pinned location on map")}</a>
                       )}
+                      {order.delivery.locationConfirmedAt && <span className="route-confirmed-badge">✓ {t("{name} confirmed the delivery location", { name: order.delivery.recipientName.split(" ")[0] })}</span>}
                     </div>
                   )}
                   {order.status === "Delivered" && <p className="delivered-banner">✓ {t("Delivered and confirmed by {name} with their phone code.", { name: order.delivery?.recipientName || t("the recipient") })}</p>}

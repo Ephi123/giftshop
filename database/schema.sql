@@ -228,6 +228,8 @@ CREATE TABLE order_deliveries (
   -- Optional map pin for the delivery spot.
   latitude double precision,
   longitude double precision,
+  -- Set when the recipient confirms or corrects the spot from their SMS link.
+  location_confirmed_at timestamptz,
   CONSTRAINT order_deliveries_map_pin_check CHECK (
     (latitude IS NULL AND longitude IS NULL)
     OR (latitude IS NOT NULL AND longitude IS NOT NULL
@@ -255,7 +257,7 @@ CREATE TABLE user_notifications (
   recipient_user_id uuid REFERENCES app_users(id) ON DELETE CASCADE,
   recipient_role account_role,
   order_id uuid NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-  event_type text NOT NULL CHECK (event_type IN ('order_placed', 'order_status_updated', 'delivery_completed', 'gift_opened', 'gift_replied')),
+  event_type text NOT NULL CHECK (event_type IN ('order_placed', 'order_status_updated', 'delivery_completed', 'gift_opened', 'gift_replied', 'delivery_location_confirmed')),
   message text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   read_at timestamptz,

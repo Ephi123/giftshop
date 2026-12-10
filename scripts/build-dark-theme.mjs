@@ -22,6 +22,7 @@ const KEEP = [
   "ethiopian-band",    // flag colours
   "confetti", "petal",
   "location-pin",      // map pin drawn on top of the map tiles
+  "driver-dot", "route-navigate", // driver's position and the blue Navigate button
   "photo-caption", "image-overlay", "hero-image", "scan-frame", "scan-video",
   "reveal-photo",
 ];

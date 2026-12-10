@@ -5,7 +5,7 @@ import { useSession } from "next-auth/react";
 import SiteHeader from "../components/SiteHeader";
 import { FieldError, Spinner } from "../components/form";
 import { validateOtp } from "../lib/validation";
-import { deliveryMapLink } from "../lib/shop";
+import DeliveryRouteMap, { directionsLink } from "../components/DeliveryRouteMap";
 import type { ShopOrder } from "../lib/shop";
 
 type ApplicationState = { applied: boolean; active: boolean };
@@ -24,6 +24,8 @@ export default function DeliveryPage() {
   const [codeErrors, setCodeErrors] = useState<Record<string, string>>({});
   const [codeSentAt, setCodeSentAt] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
+  // Which orders have their navigation map open (one map per open card).
+  const [openMaps, setOpenMaps] = useState<Record<string, boolean>>({});
   const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
@@ -220,8 +222,25 @@ export default function DeliveryPage() {
                               <span>RECIPIENT</span>
                               <b>{order.delivery.recipientName} · <a href={`tel:${order.delivery.phone}`}>{order.delivery.phone}</a></b>
                               <p>{order.delivery.addressLine1}{order.delivery.addressLine2 ? `, ${order.delivery.addressLine2}` : ""}, {order.delivery.city}, {order.delivery.region}{order.delivery.postalCode ? ` ${order.delivery.postalCode}` : ""}, {order.delivery.country}</p>
-                              {deliveryMapLink(order.delivery) && (
-                                <a className="map-link" href={deliveryMapLink(order.delivery)!} target="_blank" rel="noreferrer">📍 Open the pinned location in Maps</a>
+                              {typeof order.delivery.latitude === "number" && typeof order.delivery.longitude === "number" ? (
+                                openMaps[order.id] ? (
+                                  <>
+                                    <DeliveryRouteMap
+                                      destination={{ latitude: order.delivery.latitude, longitude: order.delivery.longitude }}
+                                      recipientName={order.delivery.recipientName}
+                                      confirmed={Boolean(order.delivery.locationConfirmedAt)}
+                                    />
+                                    <button type="button" className="text-button route-map-hide" onClick={() => setOpenMaps((current) => ({ ...current, [order.id]: false }))}>Hide map</button>
+                                  </>
+                                ) : (
+                                  <div className="location-actions">
+                                    <button type="button" className="location-button route-navigate" onClick={() => setOpenMaps((current) => ({ ...current, [order.id]: true }))}>📍 Map &amp; route</button>
+                                    <a className="location-button" href={directionsLink({ latitude: order.delivery.latitude, longitude: order.delivery.longitude })} target="_blank" rel="noreferrer">➤ Navigate</a>
+                                    {order.delivery.locationConfirmedAt && <span className="route-confirmed-badge">✓ Confirmed by recipient</span>}
+                                  </div>
+                                )
+                              ) : (
+                                <p className="route-map-message">No map pin for this address. Call the recipient for directions.</p>
                               )}
                             </div>
                           )}

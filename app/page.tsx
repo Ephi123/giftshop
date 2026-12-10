@@ -893,7 +893,7 @@ export default function Home() {
                     <input type="checkbox" checked={notifyRecipient} onChange={(event) => setNotifyRecipient(event.target.checked)} />
                     <span>
                       <b>{t("Text {name} that a gift is on the way", { name: (recipient.trim() || delivery.recipientName.trim()).split(" ")[0] || t("them") })}</b>
-                      <small>{t("We send an SMS to {phone} with a message code and a link to scan the gift's QR. Untick to keep it a complete surprise.", { phone: delivery.phone.trim() || t("their phone") })}</small>
+                      <small>{t("We text {phone} a gift code and a link where they confirm the delivery location, then open your message when it arrives. Untick to keep it a complete surprise (they won't be asked to confirm the location).", { phone: delivery.phone.trim() || t("their phone") })}</small>
                     </span>
                   </label>
                   {formError && mediaFile && <p className="form-error" role="alert">{formError}</p>}
@@ -911,7 +911,7 @@ export default function Home() {
                   <span>{t("For {name}", { name: gift.recipient || delivery.recipientName || t("your recipient") })}</span>
                   <span>{t("Opens {date}", { date: new Date(gift.unlockAt).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" }) })}</span>
                   <span>{t("Password:")} <b>{"•".repeat(gift.password.length)}</b> — {t("remember to share it with them")}</span>
-                  <span>{gift.notifyRecipient === false ? t("No SMS: it stays a complete surprise") : t("We'll text them that a gift is on the way, with a message code")}</span>
+                  <span>{gift.notifyRecipient === false ? t("No SMS: it stays a complete surprise") : t("We'll text them a gift code and a link to confirm where to deliver it")}</span>
                 </div>
                 <div className="created-actions">
                   <button type="button" className="button button-outline" onClick={() => setGift(null)}>{t("Edit")}</button>

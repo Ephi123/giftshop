@@ -1246,6 +1246,7 @@ export default function AdminPage() {
                         {deliveryMapLink(order.delivery) && (
                           <a className="map-link" href={deliveryMapLink(order.delivery)!} target="_blank" rel="noreferrer">📍 Pinned location on map</a>
                         )}
+                        {order.delivery.locationConfirmedAt && <span className="route-confirmed-badge">✓ Location confirmed by recipient</span>}
                       </div>
                     )}
                     <div className="admin-order-lines">

@@ -241,10 +241,14 @@ export async function notifyGiftRecipient(orderId: string, origin: string): Prom
   const sender = gift.sender.trim().split(/\s+/)[0] || "Someone";
   const recipient = gift.recipient_name.trim().split(/\s+/)[0] || "there";
   try {
+    // The link opens the recipient's gift page: there they confirm where to deliver
+    // it now, and open the private message once the parcel (and its QR card) arrives.
+    const code = formatGiftCode(gift.message_code);
     await sendSms(
       gift.phone,
-      `Mesbo: Hi ${recipient}, ${sender} is sending you a gift with a private message. It will arrive soon. ` +
-      `Your message code: ${formatGiftCode(gift.message_code)}. When it arrives, scan its QR code here: ${origin}/scan`,
+      `Mesbo: Hi ${recipient}, ${sender} is sending you a gift with a private message. ` +
+      `Please confirm where we should deliver it: ${publicSiteUrl(origin)}/m/${gift.message_code} ` +
+      `Your gift code: ${code}. When it arrives, scan the QR code on the parcel to open your message.`,
     );
     return true;
   } catch (error) {

@@ -51,10 +51,12 @@ export type DeliveryAddress = {
   /** Optional map pin the customer dropped for the delivery spot. */
   latitude?: number | null;
   longitude?: number | null;
+  /** When the gift recipient confirmed or corrected the spot (from their SMS link). */
+  locationConfirmedAt?: string | null;
 };
 
 /** Text fields of a delivery address (everything but the map pin). */
-export type DeliveryTextField = Exclude<keyof DeliveryAddress, "latitude" | "longitude">;
+export type DeliveryTextField = Exclude<keyof DeliveryAddress, "latitude" | "longitude" | "locationConfirmedAt">;
 
 /** A link that opens the pinned spot in the phone's maps app, with directions available. */
 export function deliveryMapLink(delivery: Pick<DeliveryAddress, "latitude" | "longitude">): string | null {

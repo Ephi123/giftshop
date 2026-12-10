@@ -159,7 +159,7 @@ export async function GET(request: Request) {
               deliveries.recipient_name, deliveries.phone AS recipient_phone,
               deliveries.address_line_1, deliveries.address_line_2, deliveries.city,
               deliveries.region, deliveries.postal_code, deliveries.country,
-              deliveries.latitude, deliveries.longitude,
+              deliveries.latitude, deliveries.longitude, deliveries.location_confirmed_at,
               gifts.id::text AS gift_id, gifts.recipient_name AS gift_recipient_name,
               gifts.note AS gift_note, gifts.unlock_at AS gift_unlock_at,
               gifts.media_type AS gift_media_type, gifts.media_file_name AS gift_media_name,
@@ -241,6 +241,7 @@ export async function GET(request: Request) {
           ...(row.latitude != null && row.longitude != null
             ? { latitude: Number(row.latitude), longitude: Number(row.longitude) }
             : {}),
+          ...(row.location_confirmed_at ? { locationConfirmedAt: new Date(row.location_confirmed_at).toISOString() } : {}),
         },
       } : {}),
       ...(row.gift_id ? { giftId: row.gift_id } : {}),

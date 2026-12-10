@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { signIn, signOut, useSession } from "next-auth/react";
 import { FieldError, FieldHint, SubmitButton, readApiError, useFormValidation } from "../../components/form";
 import ThankYouReply from "../../components/ThankYouReply";
+import DeliveryLocationCard from "../../components/DeliveryLocationCard";
 import { FloatingPetals, GiftPhotos, GiftUnwrap, type RevealItem } from "../../components/GiftReveal";
 import { celebrate } from "../../components/celebrate";
 import { PreferenceToggles, usePreferences } from "../../components/Preferences";
@@ -264,6 +265,8 @@ export default function GiftPage() {
         <span className="recipient-secure-label"><span>✦</span> {t("A PRIVATE LITTLE SURPRISE")}</span>
         <PreferenceToggles />
       </header>
+      {/* Confirming the delivery spot is why most people open the SMS link, so it comes first. */}
+      {verifiedRecipient && gift && !unlockedGift && <DeliveryLocationCard giftId={params.id} />}
       <section className="recipient-card" aria-live="polite">
         {unlockedGift ? (
           <>
@@ -410,6 +413,7 @@ export default function GiftPage() {
           </>
         )}
       </section>
+      {verifiedRecipient && gift && unlockedGift && !revealing && <DeliveryLocationCard giftId={params.id} />}
       <footer className="recipient-footer">
         <a href="/">Mesbo · መስቦ</a>
         <span>{t("Made with a little extra love")} <b>♥</b></span>
