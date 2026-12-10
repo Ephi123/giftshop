@@ -1,3 +1,28 @@
+# Changes — The gift code opens the gift; it rises out of a mesob; text or voice thanks
+
+- **The SMS link only says a gift is coming.** `/m/<code>` remembers the gift code
+  in a cookie for that gift and opens a page in Amharic and English with emoji:
+  "ስጦታ እየመጣልዎ ነው! / A gift is on its way to you". The recipient confirms or
+  corrects the delivery location there. No sign-up and no text code are needed.
+- **After delivery, the code opens it.** When the delivery person marks the order
+  delivered, scanning the QR on the parcel asks for the gift code from the SMS.
+  Before delivery the gift can't be opened. A browser that already gave the code
+  just taps "ስጦታዬን ልክፈት · Open my gift". 10 wrong codes per hour per gift at most.
+- **The gift rises out of a mesob (መሶብ).** A woven basket sways in, its pointed
+  lid lifts away, and the gift photo rises out with the sender's profile picture
+  and name. The page then shows "From {sender}, with love", the photos, the note
+  and the video or voice message.
+- **Thank you in writing or by voice.** The recipient writes up to 1,000
+  characters, or records up to 5 minutes of voice (32 kbps, up to 6 MB). Video
+  thank-yous are no longer offered; old ones still play.
+- **No gift password any more.** Checkout no longer asks for one; the gift code
+  replaces it. The phone-and-password re-entry route is gone.
+- **The QR card prints the gift code only when no SMS was sent**, so the parcel
+  alone can't open the gift. Admin says which case applies.
+- **Fix:** the location API compared the order status with "Delivered", but the
+  database stores "delivered", so a delivered gift's location could still be changed.
+- **Database:** `database/migrations/013-gift-code-and-text-thanks.sql` lets a
+  thank-you have no recording (text only). The app applies it itself on start-up.
 # Changes — Recipient confirms the location; delivery map leads the driver there
 
 - **New SMS.** When the sender allows it, the recipient gets a text with their

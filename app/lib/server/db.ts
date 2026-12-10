@@ -101,6 +101,17 @@ export function ensureSchema(): Promise<void> {
 )`);
         // When the recipient confirmed (or corrected) the delivery spot (migration 012).
         await client.query(`ALTER TABLE order_deliveries ADD COLUMN IF NOT EXISTS location_confirmed_at timestamptz`);
+        // Thank-you replies may be text only (database/migrations/013-gift-code-and-text-thanks.sql).
+        for (const column of ["media_type", "media_content_type", "media_file_name", "media_data_base64", "media_size_bytes"]) {
+          await client.query(`ALTER TABLE gift_replies ALTER COLUMN ${column} DROP NOT NULL`);
+        }
+        await client.query(`ALTER TABLE gift_replies DROP CONSTRAINT IF EXISTS gift_replies_content_check`);
+        await client.query(`ALTER TABLE gift_replies ADD CONSTRAINT gift_replies_content_check CHECK (
+  (media_type IS NOT NULL AND media_content_type IS NOT NULL AND media_file_name IS NOT NULL
+     AND media_data_base64 IS NOT NULL AND media_size_bytes IS NOT NULL)
+  OR (media_type IS NULL AND media_content_type IS NULL AND media_file_name IS NULL
+     AND media_data_base64 IS NULL AND media_size_bytes IS NULL AND btrim(note) <> '')
+)`);
         await client.query(`CREATE TABLE IF NOT EXISTS payment_attempts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   order_id uuid NOT NULL REFERENCES orders(id) ON DELETE CASCADE,

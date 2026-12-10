@@ -948,12 +948,12 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                                   <span className="gift-reply-avatar" aria-hidden="true">{order.gift!.recipient.trim().charAt(0).toUpperCase() || "♥"}</span>
                                   <span>
                                     <b>{t("Thank you from {name}", { name: order.gift!.recipient })}</b>
-                                    <small>{reply.mediaType === "video" ? t("Video reply") : t("Voice reply")} · {new Date(reply.createdAt).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" })}</small>
+                                    <small>{reply.mediaType === "video" ? t("Video reply") : reply.mediaType === "audio" ? t("Voice reply") : t("Written reply")} · {new Date(reply.createdAt).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" })}</small>
                                   </span>
                                   {!reply.seen && <span className="gift-reply-new">{t("New")}</span>}
                                 </header>
                                 {reply.note && <p className="gift-reply-note">“{reply.note}”</p>}
-                                {reply.mediaType === "video" ? (
+                                {reply.mediaType === null ? null : reply.mediaType === "video" ? (
                                   <video className="customer-gift-media" src={`/api/gifts/${encodeURIComponent(order.gift!.id)}/replies/${encodeURIComponent(reply.id)}/media`} controls playsInline preload="metadata" />
                                 ) : (
                                   <audio className="customer-gift-audio" src={`/api/gifts/${encodeURIComponent(order.gift!.id)}/replies/${encodeURIComponent(reply.id)}/media`} controls preload="metadata" />

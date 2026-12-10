@@ -319,14 +319,21 @@ CREATE INDEX gifts_recipient_unlock_idx ON gifts(recipient_user_id, unlock_at);
 CREATE TABLE gift_replies (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   gift_id uuid NOT NULL REFERENCES gifts(id) ON DELETE CASCADE,
+  -- A text-only thank-you has no media; a voice thank-you may also carry a note.
   note text NOT NULL DEFAULT '',
-  media_type gift_media_type NOT NULL,
-  media_content_type text NOT NULL,
-  media_file_name text NOT NULL,
-  media_data_base64 text NOT NULL,
-  media_size_bytes bigint NOT NULL CHECK (media_size_bytes > 0),
+  media_type gift_media_type,
+  media_content_type text,
+  media_file_name text,
+  media_data_base64 text,
+  media_size_bytes bigint CHECK (media_size_bytes > 0),
   seen_at timestamptz,
-  created_at timestamptz NOT NULL DEFAULT now()
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT gift_replies_content_check CHECK (
+    (media_type IS NOT NULL AND media_content_type IS NOT NULL AND media_file_name IS NOT NULL
+       AND media_data_base64 IS NOT NULL AND media_size_bytes IS NOT NULL)
+    OR (media_type IS NULL AND media_content_type IS NULL AND media_file_name IS NULL
+       AND media_data_base64 IS NULL AND media_size_bytes IS NULL AND btrim(note) <> '')
+  )
 );
 
 CREATE INDEX gift_replies_gift_created_idx ON gift_replies(gift_id, created_at);

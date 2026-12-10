@@ -36,11 +36,19 @@ export default function MessageRecorder({
   onRecorded,
   disabled,
   label,
+  maxSeconds: maxSecondsOverride,
+  maxBytes = limits.giftMediaBytes,
+  audioBitsPerSecond = 64_000,
 }: {
   kind: Kind;
   onRecorded: (file: File) => void;
   disabled?: boolean;
   label?: string;
+  /** Longest recording allowed; defaults to 60 s for voice and 30 s for video. */
+  maxSeconds?: number;
+  /** Recording stops before the file passes this size. */
+  maxBytes?: number;
+  audioBitsPerSecond?: number;
 }) {
   const t = useT();
   const [supported, setSupported] = useState(false);
@@ -52,7 +60,7 @@ export default function MessageRecorder({
   const streamRef = useRef<MediaStream | null>(null);
   const timerRef = useRef<number | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const { maxSeconds } = settings[kind];
+  const maxSeconds = maxSecondsOverride ?? settings[kind].maxSeconds;
 
   useEffect(() => {
     setSupported(typeof window !== "undefined" && !!navigator.mediaDevices?.getUserMedia && !!pickMimeType(kind));
@@ -110,7 +118,7 @@ export default function MessageRecorder({
       const mimeType = pickMimeType(kind);
       const recorder = new MediaRecorder(stream, kind === "video"
         ? { mimeType, videoBitsPerSecond: 380_000, audioBitsPerSecond: 48_000 }
-        : { mimeType, audioBitsPerSecond: 64_000 });
+        : { mimeType, audioBitsPerSecond });
       const chunks: Blob[] = [];
       let bytes = 0;
       recorder.ondataavailable = (event) => {
@@ -118,7 +126,7 @@ export default function MessageRecorder({
         chunks.push(event.data);
         bytes += event.data.size;
         // Stop early rather than produce a file that is too big to send.
-        if (bytes > limits.giftMediaBytes * 0.9 && recorder.state === "recording") recorder.stop();
+        if (bytes > maxBytes * 0.9 && recorder.state === "recording") recorder.stop();
       };
       recorder.onstop = () => {
         stopEverything();

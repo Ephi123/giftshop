@@ -248,7 +248,7 @@ export async function notifyGiftRecipient(orderId: string, origin: string): Prom
       gift.phone,
       `Mesbo: Hi ${recipient}, ${sender} is sending you a gift with a private message. ` +
       `Please confirm where we should deliver it: ${publicSiteUrl(origin)}/m/${gift.message_code} ` +
-      `Your gift code: ${code}. When it arrives, scan the QR code on the parcel to open your message.`,
+      `Your gift code: ${code}. When it arrives, scan the QR code on the parcel and type this code to open your gift.`,
     );
     return true;
   } catch (error) {

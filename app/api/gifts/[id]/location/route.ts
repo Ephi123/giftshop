@@ -1,12 +1,14 @@
 import { NextResponse } from "next/server";
-import { requireRoles } from "../../../../lib/server/access";
+import { auth } from "../../../../../auth";
 import { normalizePhone } from "../../../../lib/server/accounts";
 import { ensureSchema, getDb } from "../../../../lib/server/db";
+import { hasGiftAccess } from "../../../../lib/server/giftAccess";
 import { firstError, hasErrors, validateDelivery } from "../../../../lib/validation";
 
 // The gift recipient confirms (or corrects) where the parcel should go, from the
-// link in their "a gift is coming" SMS. Only someone signed in with the
-// verified phone number the gift is addressed to can see or change it.
+// link in their "a gift is coming" SMS. The link carries the gift code, which is
+// remembered in a cookie (see giftAccess.ts); someone signed in with the verified
+// phone number the gift is addressed to may also see or change it.
 
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const addressFields = ["addressLine1", "addressLine2", "city", "region"] as const;
@@ -30,16 +32,17 @@ type DeliveryRow = {
   location_confirmed_at: Date | null;
 };
 
-async function findRecipientDelivery(giftId: string) {
-  const access = await requireRoles("customer");
-  if (!access.ok) return { response: access.response };
-  const { session } = access;
+async function findRecipientDelivery(request: Request, giftId: string) {
+  const codeHolder = hasGiftAccess(request, giftId);
   let phone = "";
-  try {
-    if (session.user.phoneVerified && session.user.phone) phone = normalizePhone(session.user.phone);
-  } catch { /* handled below */ }
-  if (!phone) {
-    return { response: NextResponse.json({ error: "Sign in with a verified recipient phone number." }, { status: 403 }) };
+  if (!codeHolder) {
+    const session = await auth();
+    try {
+      if (session?.user?.id && session.user.phoneVerified && session.user.phone) phone = normalizePhone(session.user.phone);
+    } catch { /* handled below */ }
+    if (!phone) {
+      return { response: NextResponse.json({ error: "Open the link in your SMS, or type your gift code, to confirm the location." }, { status: 403 }) };
+    }
   }
   await ensureSchema();
   const result = await getDb().query<DeliveryRow>(
@@ -51,8 +54,8 @@ async function findRecipientDelivery(giftId: string) {
        FROM gifts
        JOIN orders ON orders.id = gifts.order_id
        JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
-      WHERE gifts.id = $1 AND deliveries.phone = $2 AND orders.payment_status IN ('paid', 'unpaid')`,
-    [giftId, phone],
+      WHERE gifts.id = $1 AND ($2::text IS NULL OR deliveries.phone = $2) AND orders.payment_status IN ('paid', 'unpaid')`,
+    [giftId, codeHolder ? null : phone],
   );
   const delivery = result.rows[0];
   if (!delivery) {
@@ -72,15 +75,15 @@ function present(delivery: DeliveryRow) {
     longitude: delivery.longitude,
     confirmedAt: delivery.location_confirmed_at ? new Date(delivery.location_confirmed_at).toISOString() : null,
     // Once the parcel is in their hands there is nothing left to change.
-    editable: delivery.status !== "Delivered",
+    editable: delivery.status !== "delivered",
   };
 }
 
-export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
   if (!idPattern.test(id)) return NextResponse.json({ error: "Gift not found." }, { status: 404 });
   try {
-    const found = await findRecipientDelivery(id);
+    const found = await findRecipientDelivery(request, id);
     if ("response" in found) return found.response;
     return NextResponse.json(present(found.delivery), { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
@@ -104,10 +107,10 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
     return NextResponse.json({ error: "Request body must be valid JSON." }, { status: 400 });
   }
   try {
-    const found = await findRecipientDelivery(id);
+    const found = await findRecipientDelivery(request, id);
     if ("response" in found) return found.response;
     const { delivery } = found;
-    if (delivery.status === "Delivered") {
+    if (delivery.status === "delivered") {
       return NextResponse.json({ error: "This gift has already been delivered." }, { status: 409 });
     }
 

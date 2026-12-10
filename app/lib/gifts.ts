@@ -2,7 +2,8 @@ export type GiftRecord = {
   id: string;
   recipient: string;
   note: string;
-  password: string;
+  // No longer used: the recipient opens the gift with the gift code. Kept so older saved drafts still load.
+  password?: string;
   unlockAt: string;
   mediaName: string;
   mediaType: "video" | "audio";
@@ -20,7 +21,7 @@ export function isGiftRecord(value: unknown): value is GiftRecord {
     typeof record.id === "string" &&
     typeof record.recipient === "string" &&
     typeof record.note === "string" &&
-    typeof record.password === "string" &&
+    (record.password === undefined || typeof record.password === "string") &&
     typeof record.unlockAt === "string" &&
     Number.isFinite(Date.parse(record.unlockAt)) &&
     typeof record.mediaName === "string" &&

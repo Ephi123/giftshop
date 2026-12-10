@@ -1,7 +1,7 @@
 // Short "message code" for a gift, e.g. "K7QM-3XHP". The recipient gets it by
-// SMS and it is printed under the QR card, so they can type it on /scan if the
-// camera can't read the QR. The code only finds the gift: opening it still
-// needs the recipient's phone and the gift password.
+// SMS (it is printed on the QR card only when no SMS was sent). It is the key to
+// the gift: the SMS link carries it, and after delivery the recipient types it to
+// open the gift. Without it, the QR on the parcel only says a gift has arrived.
 
 // No 0/O or 1/I, so it is easy to read aloud and type.
 export const giftCodeAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";

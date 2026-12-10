@@ -75,7 +75,8 @@ export type OrderItem = {
 
 export type GiftReply = {
   id: string;
-  mediaType: "video" | "audio";
+  /** null: a written thank-you with no recording. */
+  mediaType: "video" | "audio" | null;
   note: string;
   createdAt: string;
   seen: boolean;

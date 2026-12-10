@@ -82,7 +82,6 @@ export default function Home() {
   const [composerOpen, setComposerOpen] = useState(false);
   const [recipient, setRecipient] = useState("");
   const [note, setNote] = useState("");
-  const [password, setPassword] = useState("");
   const [unlockAt, setUnlockAt] = useState(() => {
     const soon = new Date(Date.now() + 5 * 60_000);
     return localDateTimeValue(soon);
@@ -99,11 +98,10 @@ export default function Home() {
   const [placingOrder, setPlacingOrder] = useState(false);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [mediaPreview, setMediaPreview] = useState("");
-  const [showGiftPassword, setShowGiftPassword] = useState(false);
   const [notifyRecipient, setNotifyRecipient] = useState(true);
   const deliveryForm = useFormValidation(delivery, validateDelivery);
   const giftForm = useFormValidation(
-    { note, password, unlockAt, media: mediaFile ? { type: mediaFile.type, size: mediaFile.size } : null },
+    { note, unlockAt, media: mediaFile ? { type: mediaFile.type, size: mediaFile.size } : null },
     (values) => validateGiftMessage({ ...values, unlockAt: values.unlockAt ? new Date(values.unlockAt).toISOString() : "" }),
   );
   const customer: CustomerAccount | null = session?.user?.id && session.user.phoneVerified
@@ -400,8 +398,6 @@ export default function Home() {
     setMediaFile(null);
     setMediaData("");
     setNote("");
-    setPassword("");
-    setShowGiftPassword(false);
     setNotifyRecipient(true);
     setUnlockAt(unlockPreset("soon"));
     setFormError("");
@@ -425,7 +421,7 @@ export default function Home() {
     setMediaFile(null);
     setMediaData("");
     if (!file) return;
-    const mediaErrors = validateGiftMessage({ note: "", password: "xxxx", unlockAt: new Date(Date.now() + 3_600_000).toISOString(), media: { type: file.type, size: file.size } });
+    const mediaErrors = validateGiftMessage({ note: "", unlockAt: new Date(Date.now() + 3_600_000).toISOString(), media: { type: file.type, size: file.size } });
     if (mediaErrors.media) {
       setFormError(mediaErrors.media);
       return;
@@ -465,7 +461,6 @@ export default function Home() {
       id: crypto.randomUUID(),
       recipient: recipient.trim() || delivery.recipientName.trim(),
       note: note.trim(),
-      password,
       unlockAt: new Date(unlockAt).toISOString(),
       mediaName: mediaFile.name,
       mediaType: mediaFile.type.startsWith("video/") ? "video" : "audio",
@@ -673,7 +668,7 @@ export default function Home() {
           <p className="eyebrow">{t("Your voice. Their favorite gift.")}</p>
           <h2>{t("Some things are")}<br />{t("better")} <em>{t("heard.")}</em></h2>
           <p>
-            {t("Tuck a video or voice note into your gift. Add a password and choose the perfect moment for it to unlock. We print a QR card for the parcel — they scan it, confirm their phone number, enter your password, and your message plays. You'll be told when the gift arrives and when they open it.")}
+            {t("Tuck a video or voice note into your gift. We text them a gift code and print a QR card for the parcel. When it arrives they scan it, type their gift code, and your gift rises out of the mesob with your message. You'll be told when it arrives, when they open it, and when they say thank you.")}
           </p>
           <div className="steps">
             <div><span>01</span><b>{t("Record a little love")}</b></div>
@@ -879,15 +874,6 @@ export default function Home() {
                       </span>
                       <FieldError idPrefix="gift" name="unlockAt" message={giftForm.errors.unlockAt} />
                     </label>
-                    <label className="field-label">{t("Password for them")}
-                      <span className="password-input">
-                        <input type={showGiftPassword ? "text" : "password"} value={password} onChange={(event) => setPassword(event.target.value)} placeholder={t("e.g. a nickname or date")} maxLength={limits.giftPassword.max} autoComplete="off" {...giftForm.field("password", "gift")} />
-                        <button type="button" onClick={() => setShowGiftPassword((value) => !value)} aria-label={showGiftPassword ? t("Hide password") : t("Show password")}>{showGiftPassword ? t("Hide") : t("Show")}</button>
-                      </span>
-                      {giftForm.errors.password
-                        ? <FieldError idPrefix="gift" name="password" message={giftForm.errors.password} />
-                        : <FieldHint>{t("Tell them yourself. It's case-sensitive.")}</FieldHint>}
-                    </label>
                   </div>
                   <label className="notify-recipient">
                     <input type="checkbox" checked={notifyRecipient} onChange={(event) => setNotifyRecipient(event.target.checked)} />
@@ -898,7 +884,7 @@ export default function Home() {
                   </label>
                   {formError && mediaFile && <p className="form-error" role="alert">{formError}</p>}
                   <button className="button button-dark form-submit" type="submit">{t("Review message")} <span>↗</span></button>
-                  <p className="privacy-note">{t("Only someone signed in with the recipient's phone number, who knows the password, can open it.")}</p>
+                  <p className="privacy-note">{t("It opens only after delivery, for someone who has the gift code we text the recipient.")}</p>
                 </form>
               </>
             ) : (
@@ -910,7 +896,6 @@ export default function Home() {
                   <b>{gift.mediaName}</b>
                   <span>{t("For {name}", { name: gift.recipient || delivery.recipientName || t("your recipient") })}</span>
                   <span>{t("Opens {date}", { date: new Date(gift.unlockAt).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" }) })}</span>
-                  <span>{t("Password:")} <b>{"•".repeat(gift.password.length)}</b> — {t("remember to share it with them")}</span>
                   <span>{gift.notifyRecipient === false ? t("No SMS: it stays a complete surprise") : t("We'll text them a gift code and a link to confirm where to deliver it")}</span>
                 </div>
                 <div className="created-actions">

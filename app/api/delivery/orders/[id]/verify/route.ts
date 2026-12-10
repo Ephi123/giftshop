@@ -110,7 +110,7 @@ export async function POST(
     if (current.gift_id) {
       messages.push(sendSms(
         current.recipient_phone,
-        `Mesbo: your gift came with a private message. Scan the QR card or open ${origin}/gift/${current.gift_id} and sign in with this phone number.`,
+        `Mesbo: your gift has arrived! Scan the QR code on the parcel, or open ${origin}/gift/${current.gift_id}, and type your gift code to open it.`,
       ));
     }
     const results = await Promise.allSettled(messages);

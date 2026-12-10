@@ -216,6 +216,14 @@ export async function GET(request: Request) {
         });
         repliesByGift.set(reply.gift_id, current);
       }
+      // A written thank-you is read as soon as the sender sees it here (recordings
+      // count as seen when played). This answer still shows them as new.
+      if (!isAdmin) {
+        await getDb().query(
+          "UPDATE gift_replies SET seen_at = now() WHERE gift_id = ANY($1::uuid[]) AND media_type IS NULL AND seen_at IS NULL",
+          [giftIds],
+        ).catch(() => undefined);
+      }
     }
     const orders: ShopOrder[] = orderResult.rows.map((row) => ({
       id: row.id,
@@ -313,7 +321,6 @@ export async function POST(request: Request) {
   if (gift) {
     const giftErrors = validateGiftMessage({
       note: gift.note,
-      password: gift.password,
       unlockAt: gift.unlockAt,
       requireMedia: false,
     });
@@ -453,7 +460,8 @@ export async function POST(request: Request) {
       );
     }
     if (gift && giftId) {
-      const passwordHash = await hashGiftPassword(gift.password);
+      // The gift opens with its gift code now; the old password column gets an unguessable value.
+      const passwordHash = await hashGiftPassword(randomBytes(24).toString("base64url"));
       const mediaBase64 = gift.mediaData.split(",", 2)[1] || "";
       const mediaSize = Buffer.from(mediaBase64, "base64").length;
       if (!mediaSize || mediaSize > limits.giftMediaBytes) throw new Error("Attached media data is invalid.");

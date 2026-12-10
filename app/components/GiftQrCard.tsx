@@ -46,7 +46,7 @@ export default function GiftQrCard({
 
   return (
     <div className={`gift-qr-card${compact ? " compact" : ""}`}>
-      <p className="gift-qr-kicker">♥ {t("A message for {name}", { name: recipientName || t("you") })}</p>
+      <p className="gift-qr-kicker">♥ {t("A gift for {name}", { name: recipientName || t("you") })}</p>
       <div className="gift-qr-code">
         <QRCodeSVG
           value={url}
@@ -55,7 +55,7 @@ export default function GiftQrCard({
           marginSize={4}
           bgColor="#ffffff"
           fgColor="#000000"
-          title={t("Scan with your phone camera to open the gift message")}
+          title={t("Scan with your phone camera when your gift arrives")}
         />
       </div>
       <ol className="gift-qr-steps">
@@ -66,7 +66,7 @@ export default function GiftQrCard({
       <p className="gift-qr-url">{displayUrl}</p>
       {messageCode && (
         <p className="gift-qr-code-line">
-          {t("No QR app? Open {url} and type", { url: scanUrl })} <span className="gift-qr-message-code">{messageCode}</span>
+          {t("Your gift code:")} <span className="gift-qr-message-code">{messageCode}</span> · {t("No QR app? Open {url} and type it", { url: scanUrl })}
         </p>
       )}
       {isLocal && (
