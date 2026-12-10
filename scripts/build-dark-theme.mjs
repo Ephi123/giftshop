@@ -25,6 +25,7 @@ const KEEP = [
   "driver-dot", "route-navigate", // driver's position and the blue Navigate button
   "photo-caption", "image-overlay", "hero-image", "scan-frame", "scan-video",
   "reveal-photo",
+  "hero-slide",         // product photos with their own background colours
   "viz",                // sales charts: dark colours chosen and validated by hand
 ];
 

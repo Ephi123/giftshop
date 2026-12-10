@@ -1,3 +1,32 @@
+# Changes — The home page picture shows the best sellers
+
+- The "A little something that says a lot" picture is now a slideshow of the 4
+  best-selling gifts of the last 30 days (90 days, then all time when there are too
+  few sales; topped up with the newest gifts). Only products on sale and in stock.
+- Each slide shows "★ Best seller this month" (or "this season" / "Best seller" /
+  "New in"), the gift's name and price, and links to the product. It changes every
+  5 s, pauses on hover or focus, has dots to pick a slide, and stays still for
+  visitors who prefer reduced motion. The old wrapped-gift photo shows until it loads.
+- `/api/products/bestsellers` shares only the order, never how many were sold, and
+  can be cached for 5 minutes.
+
+# Changes — Search and filters for customers and admins
+
+- **Shop:** a search box above the categories finds gifts by name, description,
+  category or label, in English or Amharic whichever language is shown ("roses" and
+  "ጽጌረዳ" find the same gifts). Plus a price filter (under 1,000 / 1,000–2,500 /
+  2,500–5,000 / over 5,000 birr, shown in the buyer's currency) and sorting (newest,
+  price low→high, high→low). They combine with the category chips; "Show all gifts"
+  clears everything when nothing matches.
+- **Admin → Products:** search by name, category, description or tag; filter by
+  category and by stock (low stock 1–3, sold out).
+- **Admin → Orders:** search by order number, customer (name, email, phone),
+  recipient (name, phone), city or address, product or tracking number; filter by
+  payment (paid, pay on delivery, waiting, cancelled). Works with Open/Delivered/All.
+- **Admin → Users:** search by name, email or phone (any format: 0911…, +251 911…)
+  and filter by role; searched on the server, so it covers every page.
+- **Admin → Delivery people:** search by name or phone.
+
 # Changes — Admin sales dashboard
 
 - **Admin → Sales** (new tab), for the last 30 days, 90 days, 12 months or all time:

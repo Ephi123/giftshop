@@ -3,6 +3,8 @@
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import { QRCodeSVG } from "qrcode.react";
+import { translator } from "./lib/i18n";
+import HeroBestSellers from "./components/HeroBestSellers";
 import type { GiftRecord } from "./lib/gifts";
 import SiteHeader from "./components/SiteHeader";
 import MessageRecorder from "./components/MessageRecorder";
@@ -51,6 +53,16 @@ function unlockPreset(kind: "soon" | "tomorrow" | "weekend"): string {
 
 const PRODUCTS_PER_PAGE = 12;
 
+// Price filter on the shop, in birr (shown in the buyer's currency).
+const PRICE_BANDS = [
+  { key: "any", min: 0, max: Infinity },
+  { key: "under-1000", min: 0, max: 1000 },
+  { key: "1000-2500", min: 1000, max: 2500 },
+  { key: "2500-5000", min: 2500, max: 5000 },
+  { key: "over-5000", min: 5000, max: Infinity },
+] as const;
+type PriceBandKey = (typeof PRICE_BANDS)[number]["key"];
+
 // Order of the category chips. Categories added later in Admin come after these, A–Z.
 const CATEGORY_ORDER = [
   "Flowers", "Coffee & ceremony", "Treats", "Habesha clothing", "Jewelry", "For him",
@@ -76,6 +88,9 @@ export default function Home() {
   const dateLocale = lang === "am" ? "am-ET" : [];
   const [products, setProducts] = useState<Product[]>([]);
   const [activeCategory, setActiveCategory] = useState("Everything");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [priceBand, setPriceBand] = useState<PriceBandKey>("any");
+  const [sortOrder, setSortOrder] = useState<"newest" | "price-asc" | "price-desc">("newest");
   const [shownCount, setShownCount] = useState(PRODUCTS_PER_PAGE);
   const [cart, setCart] = useState<CartState>({});
   const [cartOpen, setCartOpen] = useState(false);
@@ -197,16 +212,30 @@ export default function Home() {
     return () => { document.body.style.overflow = ""; };
   }, [cartOpen, checkoutOpen, composerOpen]);
 
+  // Search matches the English and the Amharic words, whichever language is shown.
+  const amharic = useMemo(() => translator("am"), []);
+  const searchText = useMemo(() => new Map(products.map((product) => [product.id, [
+    product.name, product.description, product.category, product.tag || "",
+    amharic(product.name), amharic(product.description), amharic(product.category), product.tag ? amharic(product.tag) : "",
+  ].join(" ").toLowerCase()])), [products, amharic]);
+  const searchWords = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const filtering = searchWords.length > 0 || priceBand !== "any" || activeCategory !== "Everything";
   const visibleProducts = useMemo(
     () => {
-      const availableProducts = sortProductsByNewest(
-        products.filter((product) => getProductStock(product) > 0),
-      );
-      return activeCategory === "Everything"
-        ? availableProducts
-        : availableProducts.filter((product) => product.category === activeCategory);
+      const band = PRICE_BANDS.find((option) => option.key === priceBand) ?? PRICE_BANDS[0];
+      const matching = sortProductsByNewest(products.filter((product) =>
+        getProductStock(product) > 0 &&
+        (activeCategory === "Everything" || product.category === activeCategory) &&
+        product.price >= band.min && product.price < band.max &&
+        searchWords.every((word) => searchText.get(product.id)?.includes(word)),
+      ));
+      if (sortOrder === "price-asc") return matching.sort((a, b) => a.price - b.price);
+      if (sortOrder === "price-desc") return matching.sort((a, b) => b.price - a.price);
+      return matching;
     },
-    [activeCategory, products],
+    // searchWords is derived from searchQuery.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeCategory, products, searchQuery, priceBand, sortOrder, searchText],
   );
   const categories = [
     "Everything",
@@ -219,6 +248,13 @@ export default function Home() {
   function chooseCategory(category: string) {
     setActiveCategory(category);
     setShownCount(PRODUCTS_PER_PAGE);
+  }
+
+  function clearFilters() {
+    setSearchQuery("");
+    setPriceBand("any");
+    setSortOrder("newest");
+    chooseCategory("Everything");
   }
 
   const cartItems = Object.entries(cart).flatMap(([key, line]) => {
@@ -552,10 +588,7 @@ export default function Home() {
           </div>
         </div>
         <div className="hero-visual">
-          <img
-            src="https://images.unsplash.com/photo-1513201099705-a9746e1e201f?auto=format&fit=crop&w=1500&q=90"
-            alt={t("A carefully wrapped gift with flowers")}
-          />
+          <HeroBestSellers price={price} />
           <div className="hero-note">
             <span className="note-star">✳</span>
             <span>{t("A gift is nice.")}<br /><em>{t("A message is forever.")}</em></span>
@@ -578,6 +611,39 @@ export default function Home() {
             <h2>{t("Small things.")}<br /><em>{t("Big feelings.")}</em></h2>
           </div>
           <p className="section-aside">{t("For birthdays, just-because days,")}<br />{t("and all the days in between.")}</p>
+        </div>
+        <div className="shop-filters" role="search">
+          <label className="shop-search">
+            <span className="visually-hidden">{t("Search gifts")}</span>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" /><path d="m13 13 4 4" /></svg>
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(event) => { setSearchQuery(event.target.value); setShownCount(PRODUCTS_PER_PAGE); }}
+              placeholder={t("Search gifts: roses, coffee, ጽጌረዳ…")}
+              maxLength={60}
+              enterKeyHint="search"
+            />
+            {searchQuery && <button type="button" onClick={() => setSearchQuery("")} aria-label={t("Clear search")}>×</button>}
+          </label>
+          <label className="shop-select">
+            <span>{t("Price")}</span>
+            <select value={priceBand} onChange={(event) => { setPriceBand(event.target.value as PriceBandKey); setShownCount(PRODUCTS_PER_PAGE); }}>
+              {PRICE_BANDS.map((band) => (
+                <option value={band.key} key={band.key}>
+                  {band.key === "any" ? t("Any price") : band.max === Infinity ? t("Over {price}", { price: price(band.min) }) : band.min === 0 ? t("Under {price}", { price: price(band.max) }) : `${price(band.min)} – ${price(band.max)}`}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="shop-select">
+            <span>{t("Sort")}</span>
+            <select value={sortOrder} onChange={(event) => setSortOrder(event.target.value as typeof sortOrder)}>
+              <option value="newest">{t("Newest")}</option>
+              <option value="price-asc">{t("Price: low to high")}</option>
+              <option value="price-desc">{t("Price: high to low")}</option>
+            </select>
+          </label>
         </div>
         <div className="category-row" aria-label={t("Filter products by category")}>
           {categories.map((category) => (
@@ -602,6 +668,13 @@ export default function Home() {
                 <div className="skeleton skeleton-line short" />
               </div>
             ))}
+          </div>
+        ) : visibleProducts.length === 0 && filtering ? (
+          <div className="orders-empty catalog-empty">
+            <span>⌕</span>
+            <h3>{searchWords.length ? t("No gifts match “{query}”.", { query: searchQuery.trim() }) : t("No gifts match these filters.")}</h3>
+            <p>{t("Try another word, a different price or another category.")}</p>
+            <button type="button" className="button button-dark" onClick={clearFilters}>{t("Show all gifts")} <span>↺</span></button>
           </div>
         ) : visibleProducts.length === 0 ? (
           <div className="orders-empty catalog-empty"><span>♡</span><h3>{t("New gifts are on their way.")}</h3><p>{t("Our shelves are being restocked. Check back soon.")}</p></div>

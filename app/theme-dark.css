@@ -1802,3 +1802,39 @@ html[data-theme="dark"] .profile-menu-panel .profile-menu-alerts {
 html[data-theme="dark"] .profile-menu-alerts-note {
     color: #666860
 }
+html[data-theme="dark"] .shop-search svg {
+    stroke: #7a7d75
+}
+html[data-theme="dark"] .shop-search input {
+    border: 1px solid #323832;
+    background: #100e0b;
+    color: #b6c3b8
+}
+html[data-theme="dark"] .shop-search input:focus {
+    outline: 2px solid rgba(146, 181, 161, 0.2)
+}
+html[data-theme="dark"] .shop-search button {
+    background: #191914;
+    color: #8f938a
+}
+html[data-theme="dark"] .shop-select {
+    color: #7a7d75
+}
+html[data-theme="dark"] .shop-select select {
+    border: 1px solid #323832;
+    background: #100e0b;
+    color: #b6c3b8
+}
+html[data-theme="dark"] .admin-search input[type="search"] {
+    border: 1px solid #323832;
+    background: #100e0b;
+    color: #b6c3b8
+}
+html[data-theme="dark"] .admin-search select {
+    border: 1px solid #323832;
+    background: #100e0b;
+    color: #b6c3b8
+}
+html[data-theme="dark"] .admin-search small {
+    color: #777b71
+}

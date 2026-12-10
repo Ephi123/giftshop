@@ -208,7 +208,48 @@ export default function AdminPage() {
     validateProduct,
   );
   const deliveryAccountForm = useFormValidation(deliveryAccount, validateDeliveryAccount);
-  const sortedProducts = useMemo(() => sortProductsByNewest(products), [products]);
+  // Search and filters for each admin list.
+  const [productSearch, setProductSearch] = useState("");
+  const [productCategory, setProductCategory] = useState("");
+  const [productStock, setProductStock] = useState<"all" | "low" | "out">("all");
+  const [orderSearch, setOrderSearch] = useState("");
+  const [orderPayment, setOrderPayment] = useState<"all" | "paid" | "unpaid" | "pending" | "cancelled">("all");
+  const [userSearch, setUserSearch] = useState("");
+  const [userQuery, setUserQuery] = useState(""); // what the users list was last searched for
+  const [userRole, setUserRole] = useState<"" | "customer" | "admin" | "delivery">("");
+  const [driverSearch, setDriverSearch] = useState("");
+  const shownOrders = useMemo(() => {
+    const words = orderSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const digits = orderSearch.replace(/\D/g, "");
+    return orders.slice()
+      .filter((order) => orderFilter === "all" || (order.status === "Delivered") === (orderFilter === "delivered"))
+      .filter((order) => orderPayment === "all" || order.paymentStatus === orderPayment)
+      .filter((order) => {
+        if (!words.length) return true;
+        const text = [
+          order.orderNumber, order.status, order.customer.name, order.customer.email || "", order.customer.phone || "",
+          order.delivery?.recipientName || "", order.delivery?.phone || "", order.delivery?.city || "",
+          order.delivery?.region || "", order.delivery?.addressLine1 || "", order.trackingNumber || "",
+          ...order.items.map((item) => item.name),
+        ].join(" ").toLowerCase();
+        // Phone numbers match however they're typed (0911…, +251 911…).
+        const phones = [order.customer.phone || "", order.delivery?.phone || ""].map((phone) => phone.replace(/\D/g, "")).join(" ");
+        return words.every((word) => text.includes(word)) || (digits.length >= 4 && phones.includes(digits.replace(/^0/, "")));
+      })
+      .sort((a, b) => Date.parse(b.placedAt) - Date.parse(a.placedAt));
+  }, [orders, orderFilter, orderPayment, orderSearch]);
+  const productCategories = useMemo(() => Array.from(new Set(products.map((product) => product.category))).sort(), [products]);
+  const sortedProducts = useMemo(() => {
+    const words = productSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return sortProductsByNewest(products).filter((product) => {
+      const stock = getProductStock(product);
+      if (productCategory && product.category !== productCategory) return false;
+      if (productStock === "low" && !(stock > 0 && stock <= 3)) return false;
+      if (productStock === "out" && stock !== 0) return false;
+      const text = [product.name, product.category, product.description, product.tag || ""].join(" ").toLowerCase();
+      return words.every((word) => text.includes(word));
+    });
+  }, [products, productSearch, productCategory, productStock]);
   const productPageCount = Math.max(1, Math.ceil(sortedProducts.length / productsPerPage));
   const visibleProducts = sortedProducts.slice(
     (productPage - 1) * productsPerPage,
@@ -317,7 +358,7 @@ export default function AdminPage() {
         !session?.user?.roles.includes("admin")) return;
     let active = true;
     setUsersLoading(true);
-    void fetch(`/api/admin/users?page=${userPage}&pageSize=${usersPerPage}`)
+    void fetch(`/api/admin/users?page=${userPage}&pageSize=${usersPerPage}&q=${encodeURIComponent(userQuery)}&role=${userRole}`)
       .then(async (response) => {
         const result: unknown = await response.json();
         if (!response.ok) {
@@ -349,7 +390,18 @@ export default function AdminPage() {
         if (active) setUsersLoading(false);
       });
     return () => { active = false; };
-  }, [activeTab, authStatus, session?.user?.id, session?.user?.roles, userPage]);
+  }, [activeTab, authStatus, session?.user?.id, session?.user?.roles, userPage, userQuery, userRole]);
+
+  // Search users a moment after typing stops, from the first page.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (userSearch.trim() !== userQuery) {
+        setUserPage(1);
+        setUserQuery(userSearch.trim());
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [userSearch, userQuery]);
 
   useEffect(() => {
     if (userPage > userPageCount) setUserPage(userPageCount);
@@ -847,6 +899,25 @@ export default function AdminPage() {
         {activeTab === "products" ? (
           <div className="admin-products-layout">
             <div className="admin-product-list">
+              <div className="admin-search" role="search">
+                <input type="search" value={productSearch} onChange={(event) => { setProductSearch(event.target.value); setProductPage(1); }} placeholder="Search products by name, category or tag" aria-label="Search products" />
+                <select value={productCategory} onChange={(event) => { setProductCategory(event.target.value); setProductPage(1); }} aria-label="Category">
+                  <option value="">All categories</option>
+                  {productCategories.map((category) => <option value={category} key={category}>{category}</option>)}
+                </select>
+                <select value={productStock} onChange={(event) => { setProductStock(event.target.value as typeof productStock); setProductPage(1); }} aria-label="Stock">
+                  <option value="all">Any stock</option>
+                  <option value="low">Low stock (1–3)</option>
+                  <option value="out">Sold out</option>
+                </select>
+                {(productSearch || productCategory || productStock !== "all") && (
+                  <>
+                    <small>{sortedProducts.length} of {products.length}</small>
+                    <button type="button" className="text-button" onClick={() => { setProductSearch(""); setProductCategory(""); setProductStock("all"); setProductPage(1); }}>Clear</button>
+                  </>
+                )}
+              </div>
+              {products.length > 0 && sortedProducts.length === 0 && <p className="word-card-empty">No products match. Try another word or filter.</p>}
               {visibleProducts.map((product) => (
                 <article className="admin-product-row" key={product.id}>
                   <img src={product.image} alt="" />
@@ -1040,12 +1111,22 @@ export default function AdminPage() {
           <section className="admin-users" aria-label="User accounts">
             <div className="admin-users-heading">
               <div><p className="eyebrow">Account directory</p><h2>Users and access</h2><p>Review account details and manage each person’s name and roles.</p></div>
-              <span>{usersTotal} total {usersTotal === 1 ? "account" : "accounts"}</span>
+              <span>{usersTotal} {userQuery || userRole ? "found" : "total"} {usersTotal === 1 ? "account" : "accounts"}</span>
+            </div>
+            <div className="admin-search" role="search">
+              <input type="search" value={userSearch} onChange={(event) => setUserSearch(event.target.value)} placeholder="Search users by name, email or phone" aria-label="Search users" />
+              <select value={userRole} onChange={(event) => { setUserPage(1); setUserRole(event.target.value as typeof userRole); }} aria-label="Role">
+                <option value="">Any role</option>
+                <option value="customer">Customers</option>
+                <option value="delivery">Delivery people</option>
+                <option value="admin">Admins</option>
+              </select>
+              {(userSearch || userRole) && <button type="button" className="text-button" onClick={() => { setUserSearch(""); setUserQuery(""); setUserRole(""); setUserPage(1); }}>Clear</button>}
             </div>
             {usersLoading ? (
               <p className="admin-users-loading">Loading user accounts…</p>
             ) : users.length === 0 ? (
-              <div className="orders-empty"><h3>No user accounts found.</h3></div>
+              <div className="orders-empty"><h3>{userQuery || userRole ? "No users match this search." : "No user accounts found."}</h3></div>
             ) : (
               <div className="admin-users-list">
                 {users.map((user) => {
@@ -1211,7 +1292,17 @@ export default function AdminPage() {
             </form>
             {deliveryPeople.length === 0 ? (
               <div className="orders-empty"><h3>No delivery applications yet.</h3><p>Verified customers can apply from the delivery portal.</p><a className="button button-outline" href="/delivery">Open delivery portal <span>↗</span></a></div>
-            ) : deliveryPeople.map((person) => (
+            ) : <>
+              <div className="admin-search" role="search">
+                <input type="search" value={driverSearch} onChange={(event) => setDriverSearch(event.target.value)} placeholder="Search delivery people by name or phone" aria-label="Search delivery people" />
+                {driverSearch && <button type="button" className="text-button" onClick={() => setDriverSearch("")}>Clear</button>}
+              </div>
+              {deliveryPeople.filter((person) => {
+                const words = driverSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
+                const digits = driverSearch.replace(/\D/g, "").replace(/^0/, "");
+                const text = `${person.name} ${person.phone} ${person.active ? "approved active" : "awaiting approval"}`.toLowerCase();
+                return words.every((word) => text.includes(word)) || (digits.length >= 3 && person.phone.replace(/\D/g, "").includes(digits));
+              }).map((person) => (
               <article className="admin-driver-row" key={person.id}>
                 <div><p>{person.active ? "APPROVED" : "AWAITING APPROVAL"}</p><h3>{person.name}</h3><span>{person.phone}</span></div>
                 <button type="button" className={`button ${person.active ? "button-outline" : "button-dark"}`} onClick={() => void setDeliveryApproval(person, !person.active)}>
@@ -1219,6 +1310,7 @@ export default function AdminPage() {
                 </button>
               </article>
             ))}
+            </>}
           </div>
         ) : (
           <>
@@ -1243,12 +1335,27 @@ export default function AdminPage() {
               </button>
             ))}
           </div>
+          <div className="admin-search" role="search">
+            <input type="search" value={orderSearch} onChange={(event) => setOrderSearch(event.target.value)} placeholder="Search orders: number, customer, recipient, phone, city or product" aria-label="Search orders" />
+            <select value={orderPayment} onChange={(event) => setOrderPayment(event.target.value as typeof orderPayment)} aria-label="Payment">
+              <option value="all">Any payment</option>
+              <option value="paid">Paid</option>
+              <option value="unpaid">Pay on delivery</option>
+              <option value="pending">Waiting for payment</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+            {(orderSearch || orderPayment !== "all") && (
+              <>
+                <small>{shownOrders.length} found</small>
+                <button type="button" className="text-button" onClick={() => { setOrderSearch(""); setOrderPayment("all"); }}>Clear</button>
+              </>
+            )}
+          </div>
           <div className="admin-orders">
+            {orders.length > 0 && shownOrders.length === 0 && <p className="word-card-empty">No orders match. Try another word, or choose &ldquo;All&rdquo; above.</p>}
             {orders.length === 0 ? (
               <div className="orders-empty"><span>♡</span><h3>No orders yet.</h3><p>Customer orders will appear here with delivery controls and a tracking QR.</p><a className="button button-dark" href="/">Go to the shop <span>↗</span></a></div>
-            ) : orders.slice()
-              .filter((order) => orderFilter === "all" || (order.status === "Delivered") === (orderFilter === "delivered"))
-              .sort((a, b) => Date.parse(b.placedAt) - Date.parse(a.placedAt)).map((order) => {
+            ) : shownOrders.map((order) => {
               const changes = getOrderDraft(order);
               const total = order.items.reduce((sum, item) => sum + item.price * item.quantity, 0);
               return (
