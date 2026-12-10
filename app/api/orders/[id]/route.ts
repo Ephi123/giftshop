@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { requireRoles } from "../../../lib/server/access";
-import { getDb } from "../../../lib/server/db";
+import { ensureSchema, getDb } from "../../../lib/server/db";
+import { siteOrigin } from "../../../lib/server/payments";
+import { sendSms } from "../../../lib/server/sms";
 import { firstError, hasErrors, validateOrderUpdate } from "../../../lib/validation";
 
 type UpdateBody = {
@@ -49,7 +51,11 @@ export async function PATCH(
     return NextResponse.json({ error: firstError(updateErrors) }, { status: 400 });
   }
 
+  await ensureSchema();
   const client = await getDb().connect();
+  // Set when the order goes to a new delivery person: they're texted after saving.
+  let newDriverPhone: string | null = null;
+  let orderNumber = "";
   try {
     await client.query("BEGIN");
     const current = await client.query<{
@@ -57,8 +63,9 @@ export async function PATCH(
       tracking_number: string | null;
       customer_id: string;
       order_number: string;
+      delivery_person_id: string | null;
     }>(
-      "SELECT status, tracking_number, customer_id::text, order_number FROM orders WHERE id = $1 FOR UPDATE",
+      "SELECT status, tracking_number, customer_id::text, order_number, delivery_person_id::text FROM orders WHERE id = $1 FOR UPDATE",
       [id],
     );
     if (!current.rows[0]) {
@@ -90,8 +97,15 @@ export async function PATCH(
     await client.query(
       `UPDATE orders
           SET status = $2, tracking_number = $3, delivery_person_id = $4,
-              -- A different (or no) delivery person has to accept the order again.
-              delivery_accepted_at = CASE WHEN delivery_person_id IS NOT DISTINCT FROM $4::uuid THEN delivery_accepted_at END
+              -- A different (or no) delivery person has to accept the order again,
+              -- and the live-tracking steps start over.
+              delivery_accepted_at = CASE WHEN delivery_person_id IS NOT DISTINCT FROM $4::uuid THEN delivery_accepted_at END,
+              driver_nearby_at = CASE WHEN delivery_person_id IS NOT DISTINCT FROM $4::uuid THEN driver_nearby_at END,
+              driver_arrived_at = CASE WHEN delivery_person_id IS NOT DISTINCT FROM $4::uuid THEN driver_arrived_at END,
+              delivery_assigned_at = CASE
+                WHEN delivery_person_id IS NOT DISTINCT FROM $4::uuid THEN delivery_assigned_at
+                WHEN $4::uuid IS NULL THEN NULL
+                ELSE now() END
         WHERE id = $1`,
       [
         id,
@@ -100,6 +114,26 @@ export async function PATCH(
         body.deliveryPersonId || null,
       ],
     );
+    const newDriver = body.deliveryPersonId && body.deliveryPersonId !== current.rows[0].delivery_person_id
+      ? body.deliveryPersonId : null;
+    if (newDriver) {
+      orderNumber = current.rows[0].order_number;
+      const driver = await client.query<{ phone_e164: string }>(
+        "SELECT phone_e164 FROM delivery_profiles WHERE user_id = $1",
+        [newDriver],
+      );
+      newDriverPhone = driver.rows[0]?.phone_e164 || null;
+      await client.query(
+        `INSERT INTO user_notifications (recipient_user_id, order_id, event_type, message)
+         VALUES ($1, $2, 'delivery_assigned', $3)`,
+        [newDriver, id, `New delivery for you: order ${orderNumber}. Accept it when you pick up the parcel.`],
+      );
+      await client.query(
+        `INSERT INTO user_notifications (recipient_user_id, order_id, event_type, message)
+         VALUES ($1, $2, 'delivery_assigned', $3)`,
+        [current.rows[0].customer_id, id, `A delivery person has been assigned to order ${orderNumber}.`],
+      );
+    }
     const trackingNumber = body.trackingNumber.trim() || null;
     const statusChanged = current.rows[0].status !== body.status.toLowerCase();
     const trackingChanged = current.rows[0].tracking_number !== trackingNumber;
@@ -133,11 +167,20 @@ export async function PATCH(
       );
     }
     await client.query("COMMIT");
-    return NextResponse.json({ updated: true });
   } catch {
     await client.query("ROLLBACK");
     return NextResponse.json({ error: "The delivery update could not be saved." }, { status: 500 });
   } finally {
     client.release();
   }
+
+  // After saving: an SMS problem must not undo the assignment.
+  let driverTexted = false;
+  if (newDriverPhone) {
+    driverTexted = await sendSms(
+      newDriverPhone,
+      `Mesbo: new delivery for you, order ${orderNumber}. Open ${siteOrigin(request)}/delivery to see the address and accept it when you pick up the parcel.`,
+    ).then(() => true, () => false);
+  }
+  return NextResponse.json({ updated: true, driverTexted });
 }

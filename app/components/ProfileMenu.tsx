@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { signOut, useSession } from "next-auth/react";
 import { useT } from "./Preferences";
 
@@ -10,18 +10,46 @@ export default function ProfileMenu() {
   const user = session?.user;
   const [unreadCount, setUnreadCount] = useState(0);
   const [notificationError, setNotificationError] = useState(false);
+  // The newest notification, shown as a pop-up when it arrives.
+  const [toast, setToast] = useState<{ id: string; message: string } | null>(null);
+  const [alerts, setAlerts] = useState<NotificationPermission | "unsupported">("unsupported");
+  const lastUnread = useRef<number | null>(null);
+  const roles = user?.roles || [];
+  const hasBell = roles.includes("customer") || roles.includes("admin") || roles.includes("delivery");
+  const bellLink = roles.includes("admin") ? "/admin" : roles.includes("delivery") && !roles.includes("customer") ? "/delivery" : "/account/orders";
 
   useEffect(() => {
-    if (!user?.id || !user.roles.includes("customer")) {
+    setAlerts(typeof window !== "undefined" && "Notification" in window ? Notification.permission : "unsupported");
+  }, []);
+
+  useEffect(() => {
+    if (!user?.id || !hasBell) {
       setUnreadCount(0);
       setNotificationError(false);
       return;
     }
 
     let active = true;
+    async function showNewest() {
+      const response = await fetch("/api/notifications", { cache: "no-store" });
+      const list: unknown = await response.json();
+      if (!response.ok || !Array.isArray(list)) return;
+      const newest = (list as { id: string; message: string; readAt: string | null }[]).find((item) => !item.readAt);
+      if (!newest || !active) return;
+      setToast({ id: newest.id, message: newest.message });
+      if ("Notification" in window && Notification.permission === "granted" && document.visibilityState !== "visible") {
+        try {
+          const alert = new Notification("Mesbo", { body: newest.message, tag: newest.id, icon: "/favicon.ico" });
+          alert.onclick = () => { window.focus(); window.location.assign(bellLink); };
+        } catch {
+          // Some phones only allow alerts from an installed app; the pop-up still shows.
+        }
+      }
+    }
+
     async function loadNotifications() {
       try {
-        const response = await fetch("/api/notifications?summary=1");
+        const response = await fetch("/api/notifications?summary=1", { cache: "no-store" });
         const result: unknown = await response.json();
         if (
           !response.ok || typeof result !== "object" || result === null ||
@@ -29,24 +57,46 @@ export default function ProfileMenu() {
         ) {
           throw new Error("Notifications could not be loaded.");
         }
-        if (active) {
-          setUnreadCount(result.unreadCount);
-          setNotificationError(false);
-        }
+        if (!active) return;
+        const count = result.unreadCount;
+        // Something new arrived since the last check (not on the first load).
+        if (lastUnread.current !== null && count > lastUnread.current) void showNewest().catch(() => undefined);
+        lastUnread.current = count;
+        setUnreadCount(count);
+        setNotificationError(false);
       } catch {
         if (active) setNotificationError(true);
       }
     }
 
     void loadNotifications();
+    // Check by itself every 30 s (and when the tab comes back), so updates arrive
+    // without reloading the page.
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible" || ("Notification" in window && Notification.permission === "granted")) {
+        void loadNotifications();
+      }
+    }, 30_000);
     window.addEventListener("focus", loadNotifications);
     window.addEventListener("mesbo:notifications-changed", loadNotifications);
     return () => {
       active = false;
+      window.clearInterval(timer);
       window.removeEventListener("focus", loadNotifications);
       window.removeEventListener("mesbo:notifications-changed", loadNotifications);
     };
-  }, [user?.id, user?.roles]);
+  }, [user?.id, hasBell, bellLink]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 9_000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  async function turnOnAlerts() {
+    if (!("Notification" in window)) return;
+    setAlerts(await Notification.requestPermission());
+  }
 
   if (!user?.id) return status === "loading" ? null : <a className="profile-menu-signin" href="/account">{t("Sign in")}</a>;
 
@@ -64,10 +114,17 @@ export default function ProfileMenu() {
 
   return (
     <div className="account-nav-controls">
-      {user.roles.includes("customer") && (
+      {toast && (
+        <div className="notification-toast" role="status" aria-live="polite">
+          <span aria-hidden="true">🔔</span>
+          <a href={bellLink} onClick={() => setToast(null)}>{t(toast.message)}</a>
+          <button type="button" aria-label={t("Close")} onClick={() => setToast(null)}>×</button>
+        </div>
+      )}
+      {hasBell && (
         <a
           className="order-notification-link"
-          href="/account/orders"
+          href={bellLink}
           aria-label={notificationError
             ? t("Order notifications, count unavailable")
             : t("{count} unread order notifications", { count: unreadCount })}
@@ -100,6 +157,12 @@ export default function ProfileMenu() {
               <span>{t("Order tracking & notifications")}</span>
             </a>
           )}
+          {alerts === "default" && (
+            <button type="button" className="profile-menu-alerts" onClick={() => void turnOnAlerts()}>
+              🔔 {t("Turn on delivery alerts")}
+            </button>
+          )}
+          {alerts === "denied" && <small className="profile-menu-alerts-note">{t("Alerts are blocked in your browser settings.")}</small>}
           <a href="/account/profile">{t("Profile details")}</a>
           <a href="/account/security">{t("Password & security")}</a>
           <button type="button" onClick={() => void handleSignOut()}>{t("Sign out")}</button>

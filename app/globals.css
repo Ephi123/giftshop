@@ -1547,3 +1547,45 @@ h1.bilingual .bilingual-en { font-size: .55em; font-style: italic; }
 .delivery-accept { display: grid; gap: 10px; margin: 12px 0; padding: 14px 16px; border: 1px solid #f2b632; border-radius: 14px; background: #fff6df; }
 .delivery-accept p { margin: 0; }
 .delivery-accept .button { justify-self: start; }
+
+/* Live order tracking (My orders, Admin). */
+.order-tracking { display: grid; gap: 12px; margin: 14px 0; padding: 14px; border: 1px solid #e1e1d8; border-radius: 12px; background: #fcfbf7; }
+.tracking-live { display: flex; align-items: flex-start; gap: 11px; padding: 11px 12px; border-radius: 10px; background: #eaf2ec; color: #2f4a3a; }
+.tracking-live b { display: block; font-size: 13px; }
+.tracking-live small { display: block; margin-top: 2px; color: #557061; font-size: 11px; }
+.tracking-live a { display: inline-block; margin-top: 5px; color: #2f6b4f; font-size: 12px; font-weight: 600; }
+.tracking-live-dot { flex: none; width: 11px; height: 11px; margin-top: 4px; border-radius: 50%; background: #2fa565; box-shadow: 0 0 0 0 #2fa56566; animation: tracking-pulse 1.8s infinite; }
+@keyframes tracking-pulse { 0% { box-shadow: 0 0 0 0 #2fa56577; } 70% { box-shadow: 0 0 0 10px #2fa56500; } 100% { box-shadow: 0 0 0 0 #2fa56500; } }
+.tracking-map { height: 280px; border-radius: 10px; }
+.tracking-steps { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.tracking-steps li { position: relative; display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center; gap: 9px; padding: 7px 0; color: #9a9c93; font-size: 12px; }
+.tracking-steps li::before { content: ""; position: absolute; left: 12px; top: -7px; height: 14px; border-left: 2px dotted #d8d6cb; }
+.tracking-steps li:first-child::before { display: none; }
+.tracking-steps li.done { color: #2f3a31; }
+.tracking-steps li.done::before { border-left: 2px solid #8fb79e; }
+.tracking-steps li.next { color: #2f6b4f; font-weight: 600; }
+.tracking-icon { display: grid; width: 26px; height: 26px; place-items: center; border-radius: 50%; background: #f0efe8; font-size: 13px; }
+.tracking-steps li.done .tracking-icon { background: #e3efe6; }
+.tracking-steps small { color: #8a8c84; font-size: 10px; white-space: nowrap; }
+.tracking-steps li.next small { color: #2f6b4f; }
+.tracking-history { margin: 12px 0; }
+.tracking-history summary { color: #2f6b4f; font-size: 12px; font-weight: 600; cursor: pointer; }
+.tracking-loading, .tracking-error { margin: 10px 0; color: #8a8c84; font-size: 11px; }
+.admin-tracking { display: grid; gap: 4px; margin: 10px 0; justify-items: start; }
+.admin-tracking .order-tracking { width: 100%; box-sizing: border-box; }
+/* The driver's "sharing your location" bar on the delivery screen. */
+.driver-sharing { display: flex; align-items: flex-start; gap: 11px; margin: 0 0 16px; padding: 12px 14px; border-radius: 12px; background: #eaf2ec; color: #2f4a3a; }
+.driver-sharing b { display: block; font-size: 13px; }
+.driver-sharing small { display: block; margin-top: 3px; color: #557061; font-size: 11px; line-height: 1.5; }
+.driver-sharing-denied, .driver-sharing-unsupported { background: #f8ebe7; color: #7d3b2f; }
+.driver-sharing-denied small, .driver-sharing-unsupported small { color: #8d5448; }
+.driver-sharing-denied .tracking-live-dot, .driver-sharing-unsupported .tracking-live-dot { background: #c0573f; animation: none; }
+.driver-sharing-starting .tracking-live-dot { background: #d6a63c; }
+/* New-notification pop-up under the header. */
+.notification-toast { position: fixed; z-index: 60; top: 74px; right: 18px; display: flex; align-items: center; gap: 10px; max-width: min(380px, calc(100vw - 36px)); padding: 12px 12px 12px 14px; border: 1px solid #cfe0d4; border-radius: 12px; background: #fcfbf7; box-shadow: 0 14px 34px #18221c2e; animation: toast-in .25s ease-out; }
+.notification-toast a { flex: 1; color: #2f3a31; font-size: 12px; line-height: 1.45; text-decoration: none; }
+.notification-toast button { padding: 0 4px; border: 0; background: none; color: #8a8c84; font-size: 18px; cursor: pointer; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+.profile-menu-panel .profile-menu-alerts { width: 100%; color: #2f6b4f; font-weight: 600; }
+.profile-menu-alerts-note { display: block; padding: 6px 10px; color: #8a8c84; font-size: 10px; }
+@media (prefers-reduced-motion: reduce) { .tracking-live-dot, .notification-toast { animation: none; } }

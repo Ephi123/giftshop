@@ -2,10 +2,12 @@ import { NextResponse } from "next/server";
 import { requireRoles } from "../../../../../lib/server/access";
 import { ensureSchema, getDb } from "../../../../../lib/server/db";
 import { notifyGiftRecipient, siteOrigin } from "../../../../../lib/server/payments";
+import { sendSms } from "../../../../../lib/server/sms";
 
 // The assigned delivery person accepts the order: it is now on its way (shipped),
 // the sender and the shop are told, and the gift recipient gets the "your gift is
-// on its way" SMS with a link to confirm or change the delivery location.
+// on its way" SMS with a link to confirm or change the delivery location. The sender
+// gets an SMS with a link to track the delivery.
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const access = await requireRoles("delivery");
@@ -18,13 +20,21 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   await ensureSchema();
   const client = await getDb().connect();
   let orderNumber = "";
+  let senderPhone: string | null = null;
+  let recipientName = "";
   try {
     await client.query("BEGIN");
-    const found = await client.query<{ status: string; accepted: boolean; order_number: string; customer_id: string }>(
+    const found = await client.query<{
+      status: string; accepted: boolean; order_number: string; customer_id: string;
+      sender_phone: string | null; recipient_name: string | null;
+    }>(
       `SELECT orders.status::text AS status, orders.delivery_accepted_at IS NOT NULL AS accepted,
-              orders.order_number, orders.customer_id::text AS customer_id
+              orders.order_number, orders.customer_id::text AS customer_id,
+              senders.phone_e164 AS sender_phone, deliveries.recipient_name
          FROM orders
          JOIN delivery_profiles profiles ON profiles.user_id = orders.delivery_person_id
+         LEFT JOIN customer_profiles senders ON senders.user_id = orders.customer_id
+         LEFT JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
         WHERE orders.id = $1 AND orders.delivery_person_id = $2 AND profiles.active = true
           AND orders.payment_status IN ('paid', 'unpaid')
         FOR UPDATE OF orders`,
@@ -44,6 +54,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       return NextResponse.json({ accepted: true, alreadyAccepted: true });
     }
     orderNumber = order.order_number;
+    senderPhone = order.sender_phone;
+    recipientName = order.recipient_name || "";
     await client.query(
       "UPDATE orders SET delivery_accepted_at = now(), status = 'shipped' WHERE id = $1",
       [id],
@@ -75,6 +87,13 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   }
 
   // After the order is saved: an SMS problem must not undo the acceptance.
-  const recipientTexted = await notifyGiftRecipient(id, siteOrigin(request)).catch(() => false);
+  const origin = siteOrigin(request);
+  const recipientTexted = await notifyGiftRecipient(id, origin).catch(() => false);
+  if (senderPhone) {
+    await sendSms(
+      senderPhone,
+      `Mesbo: your gift (order ${orderNumber}) is on its way${recipientName ? ` to ${recipientName.split(" ")[0]}` : ""}. Track it live: ${origin}/account/orders?order=${id}`,
+    ).catch(() => undefined);
+  }
   return NextResponse.json({ accepted: true, orderNumber, recipientTexted });
 }

@@ -6,6 +6,7 @@ import SiteHeader from "../components/SiteHeader";
 import { FieldError, Spinner } from "../components/form";
 import { validateOtp } from "../lib/validation";
 import DeliveryRouteMap, { directionsLink } from "../components/DeliveryRouteMap";
+import DriverLocationSharer from "../components/DriverLocationSharer";
 import type { ShopOrder } from "../lib/shop";
 
 type ApplicationState = { applied: boolean; active: boolean };
@@ -82,6 +83,17 @@ export default function DeliveryPage() {
     });
     return () => { active = false; };
   }, [session?.user?.id, session?.user?.roles, status]);
+
+  // New assignments show up by themselves: check every 30 s while the page is open.
+  useEffect(() => {
+    if (status !== "authenticated" || !session?.user?.roles.includes("delivery")) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void loadOrders().catch(() => undefined);
+    }, 30_000);
+    return () => window.clearInterval(timer);
+    // loadOrders only sets state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.user?.roles, status]);
 
   async function applyForDelivery() {
     setError("");
@@ -225,9 +237,11 @@ export default function DeliveryPage() {
           ) : (() => {
             const active = orders.filter((order) => order.status !== "Delivered");
             const done = orders.filter((order) => order.status === "Delivered");
+            const onTheWay = active.filter((order) => order.status === "Shipped" && order.deliveryAcceptedAt).length;
             return (
               <>
                 <div className="orders-heading"><div><p className="eyebrow">Your route</p><h2>To deliver <span>{active.length}</span></h2></div></div>
+                <DriverLocationSharer active={onTheWay} onEvent={(message) => { setNotice(message); void loadOrders().catch(() => undefined); }} />
                 {active.length === 0 ? (
                   <div className="orders-empty"><span>✓</span><h3>All caught up.</h3><p>New assignments will appear here when an admin assigns them to you.</p></div>
                 ) : (

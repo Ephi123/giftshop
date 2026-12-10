@@ -1,3 +1,30 @@
+# Changes — Automatic delivery updates and live tracking
+
+- **Assigning a driver** (Admin → order → Delivery person) texts them "new delivery
+  for you" with a link, and notifies them and the customer in the app.
+- **Driver accepts** → as before, plus the sender gets an SMS with a link to track
+  the delivery live.
+- **The delivery screen shares the driver's live location** by itself while they
+  have an accepted delivery on the way (every ~10 s, or after 40 m), and keeps the
+  screen awake where the browser allows. A bar shows that it's sharing, or why not.
+- **Automatic "nearly there" and "arrived"** from that position and the recipient's
+  map pin: within ~1 km the customer and admins are notified and the recipient is
+  texted to get ready; within ~150 m (with GPS precise to 200 m) it's "arrived".
+  Each happens once. Orders without a map pin skip these two steps.
+- **Live tracking for customers and admins** (My orders; Admin → "Track live"):
+  every step with its time (placed, paid, assigned, picked up, location confirmed,
+  nearly there, arrived, delivered, message opened, thank-you) and, while on the way,
+  a map with the driver's dot and the distance. It refreshes by itself. Customers
+  see the driver's first name; admins also see the phone number.
+- **Notifications arrive by themselves**: the bell (customers, admins and drivers)
+  checks every 30 s and shows a pop-up for anything new; "Turn on delivery alerts"
+  in the profile menu also shows phone/computer alerts while the site is open.
+  Admin's order list refreshes when something new happens; the driver's list
+  checks for new assignments every 30 s.
+- Fixed: the "gift has arrived" SMS still told recipients to type a gift code.
+- **Database:** `database/migrations/016-live-delivery-tracking.sql` (applied
+  automatically on start-up).
+
 # Changes — Admins make the word cards; anyone can use their words
 
 - **Admin → Word cards** (new tab): add, edit, hide/show, reorder (↑ ↓) and delete

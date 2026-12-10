@@ -193,6 +193,10 @@ CREATE TABLE orders (
   delivery_person_id uuid REFERENCES delivery_profiles(user_id) ON DELETE SET NULL,
   -- When the assigned delivery person accepted the order (the recipient is texted then).
   delivery_accepted_at timestamptz,
+  -- Live tracking: assigned, within about 1 km, arrived (about 150 m).
+  delivery_assigned_at timestamptz,
+  driver_nearby_at timestamptz,
+  driver_arrived_at timestamptz,
   order_number text NOT NULL UNIQUE,
   status order_status NOT NULL DEFAULT 'placed',
   tracking_number text,
@@ -259,7 +263,7 @@ CREATE TABLE user_notifications (
   recipient_user_id uuid REFERENCES app_users(id) ON DELETE CASCADE,
   recipient_role account_role,
   order_id uuid NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-  event_type text NOT NULL CHECK (event_type IN ('order_placed', 'order_status_updated', 'delivery_completed', 'gift_opened', 'gift_replied', 'delivery_location_confirmed')),
+  event_type text NOT NULL CHECK (event_type IN ('order_placed', 'order_status_updated', 'delivery_completed', 'gift_opened', 'gift_replied', 'delivery_location_confirmed', 'delivery_assigned', 'driver_nearby', 'driver_arrived')),
   message text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   read_at timestamptz,
@@ -455,3 +459,12 @@ CREATE TABLE IF NOT EXISTS word_cards (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS word_cards_order_idx ON word_cards(sort_order, created_at);
+
+-- Each delivery person's last known position (live tracking; migrations/016).
+CREATE TABLE IF NOT EXISTS delivery_positions (
+  user_id uuid PRIMARY KEY REFERENCES app_users(id) ON DELETE CASCADE,
+  latitude double precision NOT NULL CHECK (latitude BETWEEN -90 AND 90),
+  longitude double precision NOT NULL CHECK (longitude BETWEEN -180 AND 180),
+  accuracy_m double precision,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);

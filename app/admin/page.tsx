@@ -7,6 +7,7 @@ import { useSession } from "next-auth/react";
 import SiteHeader from "../components/SiteHeader";
 import GiftQrCard from "../components/GiftQrCard";
 import WordCardsAdmin from "./WordCardsAdmin";
+import OrderTracking from "../components/OrderTracking";
 import { CharacterCount, FieldError, FieldHint, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
 import {
   firstError,
@@ -174,6 +175,8 @@ export default function AdminPage() {
   const [activeTab, setActiveTab] = useState<"products" | "orders" | "delivery" | "users" | "cards">("orders");
   const [productPage, setProductPage] = useState(1);
   const [printingOrderId, setPrintingOrderId] = useState("");
+  // Orders whose live tracking panel is open.
+  const [trackingOpen, setTrackingOpen] = useState<Record<string, boolean>>({});
   const [editingId, setEditingId] = useState("");
   const [draft, setDraft] = useState<ProductDraft>(emptyDraft);
   const [uploadingImages, setUploadingImages] = useState(false);
@@ -283,6 +286,30 @@ export default function AdminPage() {
         setError(loadError instanceof Error ? loadError.message : "Admin notifications could not be loaded.");
       });
   }, [authStatus, session]);
+
+  // Stay up to date by itself: every 30 s, check for new notifications (driver
+  // accepted, nearly there, arrived, delivered, opened…) and refresh the orders.
+  const newestNotification = notifications[0]?.id;
+  useEffect(() => {
+    if (authStatus !== "authenticated" || !session?.user?.roles.includes("admin")) return;
+    const timer = window.setInterval(async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const response = await fetch("/api/notifications", { cache: "no-store" });
+        const result: unknown = await response.json();
+        if (!response.ok || !Array.isArray(result)) return;
+        const latest = result as AdminNotification[];
+        if (latest[0]?.id === newestNotification) return;
+        setNotifications(latest);
+        const refreshed = await fetch("/api/orders", { cache: "no-store" });
+        const nextOrders: unknown = await refreshed.json();
+        if (refreshed.ok && Array.isArray(nextOrders)) setOrders(nextOrders as ShopOrder[]);
+      } catch {
+        // Try again on the next tick.
+      }
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [authStatus, session?.user?.roles, newestNotification]);
 
   useEffect(() => {
     if (activeTab !== "users" || authStatus !== "authenticated" ||
@@ -1251,6 +1278,19 @@ export default function AdminPage() {
                           <a className="map-link" href={deliveryMapLink(order.delivery)!} target="_blank" rel="noreferrer">📍 Pinned location on map</a>
                         )}
                         {order.delivery.locationConfirmedAt && <span className="route-confirmed-badge">✓ Location confirmed by recipient</span>}
+                      </div>
+                    )}
+                    {order.paymentStatus !== "cancelled" && (
+                      <div className="admin-tracking">
+                        <button
+                          type="button"
+                          className="location-button"
+                          aria-expanded={Boolean(trackingOpen[order.id])}
+                          onClick={() => setTrackingOpen((current) => ({ ...current, [order.id]: !current[order.id] }))}
+                        >
+                          {trackingOpen[order.id] ? "Hide tracking" : order.status === "Shipped" && order.deliveryAcceptedAt ? "🛰 Track live" : "🛰 Tracking timeline"}
+                        </button>
+                        {trackingOpen[order.id] && <OrderTracking orderId={order.id} />}
                       </div>
                     )}
                     <div className="admin-order-lines">

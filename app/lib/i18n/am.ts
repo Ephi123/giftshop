@@ -558,7 +558,31 @@ export const am: Record<string, string> = {
   "Voice reply": "የድምፅ ምላሽ",
   "New": "አዲስ",
   "Recipient access opens {date}.": "የተቀባዩ መዳረሻ {date} ይከፈታል።",
-  "Your preview is private to your account. Remember to share the password with them.": "ቅድመ እይታዎ ለመለያዎ ብቻ የግል ነው። የይለፍ ቃሉን ለእነሱ ማጋራትዎን አይርሱ።",
+  "Your preview is private to your account. After delivery, they scan the QR card and we text them a code to open it.": "ቅድመ እይታዎ ለመለያዎ ብቻ የግል ነው። ከደረሰ በኋላ የQR ካርዱን ይቃኛሉ፣ ለመክፈት ኮድ በSMS እንልክላቸዋለን።",
+  // Live order tracking
+  "About {km} km away": "ወደ {km} ኪ.ሜ ቀርቷል",
+  "About {meters} m away": "ወደ {meters} ሜ ቀርቷል",
+  "Alerts are blocked in your browser settings.": "ማሳወቂያዎች በአሳሽዎ ቅንብሮች ታግደዋል።",
+  "Arrived at the location": "ቦታው ደርሷል",
+  "Delivery person assigned": "አድራሽ ተመድቧል",
+  "Delivery timeline": "የማድረስ ሂደት",
+  "Gift message opened": "የስጦታ መልዕክቱ ተከፍቷል",
+  "Less than 1 km away": "ከ1 ኪ.ሜ ያነሰ ቀርቷል",
+  "Live tracking for order {number}": "የትዕዛዝ {number} ቀጥታ ክትትል",
+  "Loading tracking…": "ክትትሉ በመጫን ላይ…",
+  "Map of the delivery": "የማድረሻ ካርታ",
+  "Next": "ቀጣይ",
+  "On the way to {name}": "ወደ {name} በመንገድ ላይ",
+  "Order placed": "ትዕዛዝ ተሰጥቷል",
+  "Picked up and on the way": "ተወስዶ በመንገድ ላይ ነው",
+  "Thank-you received": "ምስጋና ደርሷል",
+  "Tracking couldn't be loaded. It will try again.": "ክትትሉን መጫን አልተቻለም። እንደገና ይሞክራል።",
+  "Turn on delivery alerts": "የማድረስ ማሳወቂያዎችን ያብሩ",
+  "Waiting for the delivery person's live location.": "የአድራሹን ቀጥታ አካባቢ በመጠባበቅ ላይ።",
+  "updated just now": "አሁን ተዘምኗል",
+  "updated {minutes} min ago": "ከ{minutes} ደቂቃ በፊት ተዘምኗል",
+  "{driver} is on the way to {name}": "{driver} ወደ {name} በመንገድ ላይ ነው",
+  "{name} confirmed the location": "{name} ቦታውን አረጋግጠዋል",
   "Open recipient page": "የተቀባዩን ገጽ ክፈት",
   "Delivery status: {status}": "የማድረሻ ሁኔታ፦ {status}",
   "DELIVERING TO": "የሚደርሰው ለ",
@@ -905,6 +929,10 @@ export const amLabels: Record<string, string> = {
  * More specific patterns come first.
  */
 export const amPatterns: Array<[RegExp, string]> = [
+  // Delivery notifications
+  [/^A delivery person has been assigned to order (.+)\.$/, "ለትዕዛዝ {1} አድራሽ ተመድቧል።"],
+  [/^Order (.+) is nearly there: the delivery person is less than 1 km from (.+)\.$/, "ትዕዛዝ {1} ሊደርስ ነው፦ አድራሹ ከ{2} ከ1 ኪ.ሜ ባነሰ ርቀት ላይ ነው።"],
+  [/^Order (.+): the delivery person has arrived at (.+)'s location\.$/, "ትዕዛዝ {1}፦ አድራሹ {2} ያሉበት ቦታ ደርሷል።"],
   // Validation
   [/^Enter the 6-digit (.+)\.$/, "ባለ 6 አሃዝ {1} ያስገቡ።"],
   [/^The (.+) is exactly 6 digits\.$/, "{1} በትክክል 6 አሃዞች ነው።"],

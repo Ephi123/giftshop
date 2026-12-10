@@ -38,7 +38,7 @@ export function ensureSchema(): Promise<void> {
         await client.query(
           `ALTER TABLE user_notifications ADD CONSTRAINT user_notifications_event_type_check
              CHECK (event_type IN ('order_placed', 'order_status_updated', 'delivery_completed', 'gift_opened', 'gift_replied',
-                                   'delivery_location_confirmed'))`,
+                                   'delivery_location_confirmed', 'delivery_assigned', 'driver_nearby', 'driver_arrived'))`,
         );
         await client.query(
           `CREATE TABLE IF NOT EXISTS gift_access_attempts (
@@ -150,6 +150,18 @@ export function ensureSchema(): Promise<void> {
   source text NOT NULL DEFAULT 'NBE',
   fetched_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (rate_date, currency)
+)`);
+        // Live delivery tracking (migration 016): when the driver was assigned, came
+        // near (about 1 km) and arrived (about 150 m), and each driver's last position.
+        await client.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_assigned_at timestamptz`);
+        await client.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS driver_nearby_at timestamptz`);
+        await client.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS driver_arrived_at timestamptz`);
+        await client.query(`CREATE TABLE IF NOT EXISTS delivery_positions (
+  user_id uuid PRIMARY KEY REFERENCES app_users(id) ON DELETE CASCADE,
+  latitude double precision NOT NULL CHECK (latitude BETWEEN -90 AND 90),
+  longitude double precision NOT NULL CHECK (longitude BETWEEN -180 AND 180),
+  accuracy_m double precision,
+  updated_at timestamptz NOT NULL DEFAULT now()
 )`);
         // Word cards admins edit (migration 015). The first cards are added only when
         // the table is created, so cards an admin deleted don't come back.

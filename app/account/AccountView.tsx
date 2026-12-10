@@ -4,6 +4,7 @@ import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { signIn, signOut, useSession } from "next-auth/react";
 import SiteHeader from "../components/SiteHeader";
 import GiftQrCard from "../components/GiftQrCard";
+import OrderTracking from "../components/OrderTracking";
 import { usePreferences } from "../components/Preferences";
 import { FieldError, FieldHint, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
 import { customerStorageKey, deliveryMapLink } from "../lib/shop";
@@ -964,7 +965,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                         )}
                         <small className="customer-gift-unlock">
                           {t("Recipient access opens {date}.", { date: new Date(order.gift.unlockAt).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" }) })}{" "}
-                          {t("Your preview is private to your account. Remember to share the password with them.")}
+                          {t("Your preview is private to your account. After delivery, they scan the QR card and we text them a code to open it.")}
                         </small>
                       </div>
                       <aside className="customer-gift-qr">
@@ -984,6 +985,12 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                       );
                     })}
                   </div>
+                  {order.paymentStatus !== "cancelled" && (order.status === "Delivered" ? (
+                    <details className="tracking-history">
+                      <summary>{t("Delivery timeline")}</summary>
+                      <OrderTracking orderId={order.id} />
+                    </details>
+                  ) : <OrderTracking orderId={order.id} />)}
                   {order.delivery && (
                     <div className="customer-delivery-address">
                       <span>{t("DELIVERING TO")}</span>
