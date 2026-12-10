@@ -19,6 +19,7 @@ import { ensureSchema, getDb } from "../../lib/server/db";
 import { normalizePhone } from "../../lib/server/accounts";
 import { firstError, hasErrors, limits, validateDelivery, validateGiftMessage } from "../../lib/validation";
 import type { GiftReply, ShopOrder } from "../../lib/shop";
+import { formatQuantity, isStoredQuantity, isValidQuantity, lineTotal, quantityStep, roundQuantity, soldByKg } from "../../lib/units";
 
 const scrypt = promisify(scryptCallback);
 
@@ -64,9 +65,8 @@ function parseItems(value: unknown): RequestedItem[] | null {
     if (
       typeof record.productId !== "string" ||
       !/^[0-9a-f-]{36}$/i.test(record.productId) ||
-      typeof record.quantity !== "number" ||
-      !Number.isInteger(record.quantity) ||
-      record.quantity < 1 ||
+      !isStoredQuantity(record.quantity) ||
+      record.quantity > 100_000 ||
       !isStringRecord(record.options)
     ) {
       return null;
@@ -181,7 +181,7 @@ export async function GET(request: Request) {
     const orderIds = orderResult.rows.map((row) => row.id);
     const itemResult = await getDb().query(
       `SELECT order_id::text, product_id::text AS id, product_name AS name,
-              unit_price::float8 AS price, quantity, image_reference AS image,
+              unit_price::float8 AS price, quantity::float8 AS quantity, sale_unit, image_reference AS image,
               selected_options AS options
          FROM order_items WHERE order_id = ANY($1::uuid[]) ORDER BY created_at`,
       [orderIds],
@@ -194,6 +194,7 @@ export async function GET(request: Request) {
         name: item.name,
         price: Number(item.price),
         quantity: Number(item.quantity),
+        ...(item.sale_unit === "kg" ? { unit: "kg" as const } : {}),
         image: item.image,
         options: item.options,
       });
@@ -356,7 +357,7 @@ export async function POST(request: Request) {
 
   const quantities = new Map<string, number>();
   for (const item of items) {
-    quantities.set(item.productId, (quantities.get(item.productId) || 0) + item.quantity);
+    quantities.set(item.productId, roundQuantity((quantities.get(item.productId) || 0) + item.quantity));
   }
   await ensureSchema();
   const origin = siteOrigin(request);
@@ -374,7 +375,8 @@ export async function POST(request: Request) {
     await client.query("BEGIN");
     const productResult = await client.query(
       `SELECT products.id::text, products.name, products.price::float8 AS price,
-              products.stock_quantity, products.is_active,
+              products.stock_quantity::float8 AS stock_quantity, products.is_active,
+              products.sale_unit, products.unit_step::float8 AS unit_step,
               (SELECT image_url FROM product_images
                 WHERE product_id = products.id AND color_option_id IS NULL
                 ORDER BY is_primary DESC, position LIMIT 1) AS image
@@ -390,12 +392,12 @@ export async function POST(request: Request) {
         await client.query("ROLLBACK");
         return NextResponse.json({ error: "A gift in your bag is no longer available." }, { status: 409 });
       }
-      if (quantity > product.stock_quantity) {
+      if (quantity > product.stock_quantity + 1e-9) {
         await client.query("ROLLBACK");
         return NextResponse.json(
-          { error: product.stock_quantity === 0
+          { error: product.stock_quantity <= 0
             ? `${product.name} has sold out.`
-            : `Only ${product.stock_quantity} ${product.name} remain in stock.` },
+            : `Only ${formatQuantity(product.stock_quantity, product.sale_unit)} ${product.name} remain in stock.` },
           { status: 409 },
         );
       }
@@ -404,6 +406,17 @@ export async function POST(request: Request) {
     for (const item of items) {
       const product = products.get(item.productId);
       if (!product) continue;
+      // Whole pieces, or multiples of the product's kg step (e.g. 0.5 kg).
+      const sold = { saleUnit: product.sale_unit, unitStep: product.unit_step };
+      if (!isValidQuantity(item.quantity, sold)) {
+        await client.query("ROLLBACK");
+        return NextResponse.json(
+          { error: soldByKg(sold)
+            ? `Choose ${product.name} in steps of ${formatQuantity(quantityStep(sold), "kg")}.`
+            : `Choose a whole number of ${product.name}.` },
+          { status: 400 },
+        );
+      }
       if (item.options.Color) {
         const color = await client.query(
           "SELECT 1 FROM product_color_options WHERE product_id = $1 AND name = $2",
@@ -426,10 +439,11 @@ export async function POST(request: Request) {
       }
     }
 
-    const subtotal = items.reduce((sum, item) => {
+    const subtotalSum = items.reduce((sum, item) => {
       const product = products.get(item.productId);
-      return sum + (product ? Number(product.price) * item.quantity : 0);
+      return sum + (product ? lineTotal(Number(product.price), item.quantity) : 0);
     }, 0);
+    const subtotal = Math.round(subtotalSum * 100) / 100;
     subtotalEtb = subtotal;
     orderId = randomUUID();
     giftId = gift ? randomUUID() : undefined;
@@ -464,11 +478,11 @@ export async function POST(request: Request) {
       if (!product) continue;
       await client.query(
         `INSERT INTO order_items
-           (order_id, product_id, product_name, unit_price, quantity, image_reference, selected_options)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+           (order_id, product_id, product_name, unit_price, quantity, image_reference, selected_options, sale_unit)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
         [
           orderId, item.productId, product.name, product.price, item.quantity,
-          product.image || "", JSON.stringify(item.options),
+          product.image || "", JSON.stringify(item.options), product.sale_unit === "kg" ? "kg" : "piece",
         ],
       );
     }

@@ -2,6 +2,26 @@ import { Pool } from "pg";
 import { DEFAULT_WORD_CARDS } from "../wordCards";
 
 // Songs admins add; each may sit under a word card as its category (migration 017).
+// Products sold by the kilogram (migration 018). Quantities become numeric only once.
+const SOLD_BY_KG_SQL = `
+ALTER TABLE products ADD COLUMN IF NOT EXISTS sale_unit text NOT NULL DEFAULT 'piece';
+ALTER TABLE products ADD COLUMN IF NOT EXISTS unit_step numeric(6, 3) NOT NULL DEFAULT 1;
+ALTER TABLE products DROP CONSTRAINT IF EXISTS products_sale_unit_check;
+ALTER TABLE products ADD CONSTRAINT products_sale_unit_check CHECK (
+  (sale_unit = 'piece' AND unit_step = 1) OR (sale_unit = 'kg' AND unit_step IN (0.25, 0.5, 1)));
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS sale_unit text NOT NULL DEFAULT 'piece';
+ALTER TABLE order_items DROP CONSTRAINT IF EXISTS order_items_sale_unit_check;
+ALTER TABLE order_items ADD CONSTRAINT order_items_sale_unit_check CHECK (sale_unit IN ('piece', 'kg'));
+DO $kg$ BEGIN
+  IF (SELECT data_type FROM information_schema.columns WHERE table_name = 'products' AND column_name = 'stock_quantity') = 'integer' THEN
+    ALTER TABLE products ALTER COLUMN stock_quantity TYPE numeric(12, 3);
+  END IF;
+  IF (SELECT data_type FROM information_schema.columns WHERE table_name = 'order_items' AND column_name = 'quantity') = 'integer' THEN
+    ALTER TABLE order_items ALTER COLUMN quantity TYPE numeric(12, 3);
+  END IF;
+END $kg$;
+`;
+
 const MUSIC_CARDS_SQL = `CREATE TABLE IF NOT EXISTS music_cards (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   title text NOT NULL CHECK (btrim(title) <> ''),
@@ -236,6 +256,8 @@ export function ensureSchema(): Promise<void> {
         }
         await client.query(`ALTER TABLE gifts DROP CONSTRAINT IF EXISTS gifts_content_check`);
         await client.query(`ALTER TABLE gifts ADD CONSTRAINT gifts_content_check CHECK (${GIFT_CONTENT_CHECK})`);
+      // Products sold by weight (tef, shiro, berbere): price per kg, stock and order quantities in kg.
+      await client.query(SOLD_BY_KG_SQL);
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK").catch(() => undefined);

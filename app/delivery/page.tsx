@@ -8,6 +8,7 @@ import { validateOtp } from "../lib/validation";
 import DeliveryRouteMap, { directionsLink } from "../components/DeliveryRouteMap";
 import DriverLocationSharer from "../components/DriverLocationSharer";
 import type { ShopOrder } from "../lib/shop";
+import { formatQuantity } from "../lib/units";
 
 type ApplicationState = { applied: boolean; active: boolean };
 type DeliveryPersonOrder = ShopOrder;
@@ -286,7 +287,7 @@ export default function DeliveryPage() {
                             </div>
                           )}
                           <ul className="delivery-items">
-                            {order.items.map((item, index) => <li key={`${item.id}-${index}`}>{item.quantity} × {item.name}</li>)}
+                            {order.items.map((item, index) => <li key={`${item.id}-${index}`}>{formatQuantity(item.quantity, item.unit)} × {item.name}</li>)}
                           </ul>
                           {order.giftId && <p className="gift-card-reminder">♥ This parcel has a <b>gift message QR card</b>. Make sure it&apos;s attached when you hand it over.</p>}
                           {!accepted && (

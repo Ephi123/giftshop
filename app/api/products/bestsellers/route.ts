@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getDb } from "../../../lib/server/db";
+import { ensureSchema, getDb } from "../../../lib/server/db";
 import { mapProductRecord, productSelectQuery } from "../../../lib/server/products";
 
 // The shop's best sellers, for the home page picture. Ranked by how many were sold
@@ -13,6 +13,7 @@ const PERIODS = [30, 90, null] as const;
 export async function GET() {
   const db = getDb();
   try {
+    await ensureSchema();
     const chosen: string[] = [];
     let period: "30" | "90" | "all" | "new" = "new";
     for (const days of PERIODS) {
@@ -25,7 +26,7 @@ export async function GET() {
             AND products.is_active AND products.stock_quantity > 0
             AND ($1::int IS NULL OR orders.placed_at >= now() - make_interval(days => $1::int))
           GROUP BY items.product_id
-          ORDER BY sum(items.quantity) DESC, max(orders.placed_at) DESC
+          ORDER BY sum(CASE WHEN items.sale_unit = 'kg' THEN 1 ELSE items.quantity END) DESC, max(orders.placed_at) DESC
           LIMIT $2`,
         [days, WANTED],
       );

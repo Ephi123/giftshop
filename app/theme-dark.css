@@ -2074,3 +2074,18 @@ html[data-theme="dark"] .song-suggest-note {
 html[data-theme="dark"] .song-suggest-loading {
     color: #92a095
 }
+html[data-theme="dark"] .price-unit {
+    color: #777b71
+}
+html[data-theme="dark"] .weight-hint {
+    color: #879089
+}
+html[data-theme="dark"] .sold-by-field {
+    border: 1px solid #2b271e
+}
+html[data-theme="dark"] .sold-by-field legend {
+    color: #bfd2c6
+}
+html[data-theme="dark"] .sold-by-options small {
+    color: #777b71
+}

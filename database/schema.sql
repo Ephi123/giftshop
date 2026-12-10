@@ -107,7 +107,12 @@ CREATE TABLE products (
   name text NOT NULL,
   description text NOT NULL,
   price numeric(12, 2) NOT NULL CHECK (price > 0),
-  stock_quantity integer NOT NULL DEFAULT 0 CHECK (stock_quantity >= 0),
+  -- Pieces, or kilograms when sale_unit is 'kg' (price is then per kg).
+  stock_quantity numeric(12, 3) NOT NULL DEFAULT 0 CHECK (stock_quantity >= 0),
+  sale_unit text NOT NULL DEFAULT 'piece',
+  unit_step numeric(6, 3) NOT NULL DEFAULT 1,
+  CONSTRAINT products_sale_unit_check CHECK (
+    (sale_unit = 'piece' AND unit_step = 1) OR (sale_unit = 'kg' AND unit_step IN (0.25, 0.5, 1))),
   background_color char(7) NOT NULL DEFAULT '#e8e9df'
     CHECK (background_color ~ '^#[0-9A-Fa-f]{6}$'),
   tag text,
@@ -249,7 +254,9 @@ CREATE TABLE order_items (
   product_id uuid REFERENCES products(id) ON DELETE SET NULL,
   product_name text NOT NULL,
   unit_price numeric(12, 2) NOT NULL CHECK (unit_price > 0),
-  quantity integer NOT NULL CHECK (quantity > 0),
+  -- Pieces, or kilograms when sale_unit is 'kg'.
+  quantity numeric(12, 3) NOT NULL CHECK (quantity > 0),
+  sale_unit text NOT NULL DEFAULT 'piece' CONSTRAINT order_items_sale_unit_check CHECK (sale_unit IN ('piece', 'kg')),
   image_reference text NOT NULL,
   selected_options jsonb NOT NULL DEFAULT '{}'::jsonb
     CHECK (jsonb_typeof(selected_options) = 'object'),

@@ -427,6 +427,14 @@ and an older code-only account setting a password (18 checks passed).
 
 # Changes — video recording and thank-you replies
 
+## Products sold by the kilogram (tef, shiro, berbere…)
+
+- **Admin → Products:** a new "Sold by" choice, the piece or the kilogram. For kg products the price is per kg, stock is in kg (to the gram, e.g. 12.5), and the admin picks the step customers buy in: 250 g, 500 g or 1 kg.
+- **Shop:** kg prices show "per kg". The product page has a weight picker (quick choices such as 500 g, 1 kg, 2 kg, 5 kg, plus − / +) and shows "120 birr per kg × 2.5 kg = 300 birr".
+- **Bag, checkout, My orders, Admin orders, delivery screen and the gift reveal** show the weight (e.g. 2.5 kg) and the line price is price × kg, rounded to the cent.
+- **Server checks:** amounts must be whole pieces or multiples of the product's step; stock is checked in kg; the order total is computed on the server.
+- **Sales figures:** a kg line counts as one product sold.
+- **Database:** migration 018 (decimal quantities, `sale_unit`, `unit_step`) runs automatically, now also before product lists load.
 ## Gifter: record a video
 - The gift composer now has **Record a video** next to **Record a voice note**
   and the file upload. Video opens a live camera preview first (with Flip

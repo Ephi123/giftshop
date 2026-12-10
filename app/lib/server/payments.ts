@@ -47,7 +47,7 @@ export async function cancelPendingOrder(orderId: string) {
     if (cancelled.rowCount) {
       await client.query(
         `UPDATE products SET stock_quantity = products.stock_quantity + items.quantity
-           FROM (SELECT product_id, SUM(quantity)::int AS quantity FROM order_items WHERE order_id = $1 GROUP BY product_id) items
+           FROM (SELECT product_id, SUM(quantity) AS quantity FROM order_items WHERE order_id = $1 GROUP BY product_id) items
           WHERE products.id = items.product_id`,
         [orderId],
       );

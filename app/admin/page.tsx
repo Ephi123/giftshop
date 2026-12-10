@@ -28,12 +28,17 @@ import {
   deliveryMapLink,
 } from "../lib/shop";
 import type { OrderStatus, Product, ProductColor, ShopOrder } from "../lib/shop";
+import { formatQuantity, lineTotal, quantityStep, roundQuantity, soldByKg } from "../lib/units";
 
 type ProductDraft = {
   name: string;
   category: string;
   price: string;
   stockQuantity: string;
+  /** "kg": price is per kg and stock is in kg. */
+  saleUnit: "piece" | "kg";
+  /** Step customers buy in, for kg products: "0.25", "0.5" or "1". */
+  unitStep: string;
   description: string;
   image: string;
   color: string;
@@ -73,6 +78,8 @@ const emptyDraft: ProductDraft = {
   category: "",
   price: "",
   stockQuantity: "",
+  saleUnit: "piece",
+  unitStep: "1",
   description: "",
   image: "",
   color: "#e8e9df",
@@ -97,6 +104,8 @@ function draftFromProduct(product: Product): ProductDraft {
     category: product.category,
     price: String(product.price),
     stockQuantity: String(getProductStock(product)),
+    saleUnit: soldByKg(product) ? "kg" : "piece",
+    unitStep: String(quantityStep(product)),
     description: product.description,
     image: product.image,
     color: product.color,
@@ -199,6 +208,7 @@ export default function AdminPage() {
       category: draft.category,
       price: draft.price,
       stockQuantity: draft.stockQuantity,
+      saleUnit: draft.saleUnit,
       description: draft.description,
       image: draft.image,
       galleryUrls: draft.gallery.split(/\r?\n/).map((image) => image.trim()).filter(Boolean),
@@ -501,7 +511,7 @@ export default function AdminPage() {
       return;
     }
     const price = Number(draft.price);
-    const stockQuantity = Number(draft.stockQuantity);
+    const stockQuantity = draft.saleUnit === "kg" ? roundQuantity(Number(draft.stockQuantity)) : Number(draft.stockQuantity);
     const colorsWithImages: ProductColor[] = [];
     const colorNames = new Set<string>();
     for (const option of draft.colors) {
@@ -543,6 +553,7 @@ export default function AdminPage() {
       category: draft.category.trim(),
       price,
       stockQuantity,
+      ...(draft.saleUnit === "kg" ? { saleUnit: "kg" as const, unitStep: Number(draft.unitStep) } : {}),
       description: draft.description.trim(),
       image:
         draft.image.trim() ||
@@ -927,8 +938,9 @@ export default function AdminPage() {
                     <span>{product.category}</span>
                     <h3>{product.name}</h3>
                     <p>{product.description}</p>
-                    <small className={getProductStock(product) === 0 ? "admin-stock-count sold-out" : "admin-stock-count"}>
-                      {getProductStock(product) === 0 ? "Sold out" : `${getProductStock(product)} in stock`}
+                    <small className={getProductStock(product) <= 0 ? "admin-stock-count sold-out" : "admin-stock-count"}>
+                      {getProductStock(product) <= 0 ? "Sold out" : `${formatQuantity(getProductStock(product), product.saleUnit)} in stock`}
+                      {soldByKg(product) && <> · {formatPrice(product.price)} per kg · sold in steps of {formatQuantity(quantityStep(product), "kg")}</>}
                     </small>
                   </div>
                   <b>{formatPrice(product.price)}</b>
@@ -990,13 +1002,30 @@ export default function AdminPage() {
                   <FieldError idPrefix="product" name="category" message={productForm.errors.category} />
                   <datalist id="product-categories">{Array.from(new Set(products.map((product) => product.category))).map((category) => <option value={category} key={category} />)}</datalist>
                 </label>
-                <label className="field-label">Price (ETB, birr)
+                <label className="field-label">{draft.saleUnit === "kg" ? "Price per kg (ETB, birr)" : "Price (ETB, birr)"}
                   <input type="number" inputMode="decimal" min="0.01" step="0.01" value={draft.price} onChange={(event) => setDraft({ ...draft, price: event.target.value })} {...productForm.field("price", "product")} />
                   <FieldError idPrefix="product" name="price" message={productForm.errors.price} />
                 </label>
               </div>
-              <label className="field-label">Quantity in stock
-                <input type="number" inputMode="numeric" min="0" step="1" value={draft.stockQuantity} onChange={(event) => setDraft({ ...draft, stockQuantity: event.target.value })} {...productForm.field("stockQuantity", "product")} />
+              <fieldset className="sold-by-field">
+                <legend>Sold by</legend>
+                <div className="sold-by-options">
+                  <label><input type="radio" name="sale-unit" checked={draft.saleUnit === "piece"} onChange={() => setDraft({ ...draft, saleUnit: "piece", unitStep: "1" })} /> The piece</label>
+                  <label><input type="radio" name="sale-unit" checked={draft.saleUnit === "kg"} onChange={() => setDraft({ ...draft, saleUnit: "kg" })} /> The kilogram <small>(tef, shiro, berbere…)</small></label>
+                </div>
+                {draft.saleUnit === "kg" && (
+                  <label className="field-label">Customers buy in steps of
+                    <select value={draft.unitStep} onChange={(event) => setDraft({ ...draft, unitStep: event.target.value })}>
+                      <option value="0.25">250 g (0.25 kg)</option>
+                      <option value="0.5">500 g (0.5 kg)</option>
+                      <option value="1">1 kg</option>
+                    </select>
+                    <FieldHint>The price above is per kg. A customer buying 2.5 kg pays 2.5 × that price.</FieldHint>
+                  </label>
+                )}
+              </fieldset>
+              <label className="field-label">{draft.saleUnit === "kg" ? "Kilograms in stock" : "Quantity in stock"}
+                <input type="number" inputMode={draft.saleUnit === "kg" ? "decimal" : "numeric"} min="0" step={draft.saleUnit === "kg" ? "0.001" : "1"} value={draft.stockQuantity} onChange={(event) => setDraft({ ...draft, stockQuantity: event.target.value })} {...productForm.field("stockQuantity", "product")} />
                 <FieldError idPrefix="product" name="stockQuantity" message={productForm.errors.stockQuantity} />
               </label>
               <label className="field-label">Description
@@ -1361,7 +1390,7 @@ export default function AdminPage() {
               <div className="orders-empty"><span>♡</span><h3>No orders yet.</h3><p>Customer orders will appear here with delivery controls and a tracking QR.</p><a className="button button-dark" href="/">Go to the shop <span>↗</span></a></div>
             ) : shownOrders.map((order) => {
               const changes = getOrderDraft(order);
-              const total = order.items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+              const total = Math.round(order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), 0) * 100) / 100;
               return (
                 <article className="admin-order-card" key={order.id}>
                   <div className="admin-order-main">
@@ -1409,7 +1438,7 @@ export default function AdminPage() {
                       </div>
                     )}
                     <div className="admin-order-lines">
-                      {order.items.map((item, index) => <div key={`${order.id}-${item.id}-${index}`}><span>{item.name} × {item.quantity}{item.options && Object.entries(item.options).map(([name, value]) => <small className="order-option" key={name}>{name}: {value}</small>)}</span><b>{formatPrice(item.price * item.quantity)}</b></div>)}
+                      {order.items.map((item, index) => <div key={`${order.id}-${item.id}-${index}`}><span>{item.name} × {formatQuantity(item.quantity, item.unit)}{item.options && Object.entries(item.options).map(([name, value]) => <small className="order-option" key={name}>{name}: {value}</small>)}</span><b>{formatPrice(lineTotal(item.price, item.quantity))}</b></div>)}
                       <div className="admin-order-total"><span>Total</span><b>{formatPrice(total)}</b></div>
                     </div>
                     {order.status === "Delivered" ? (

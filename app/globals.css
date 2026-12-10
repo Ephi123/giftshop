@@ -1850,3 +1850,15 @@ html[data-theme="dark"] .viz-root { --viz-surface: #1b201c; --viz-ink: #efefef; 
 .song-suggest-popup .song-suggestion-none { margin: 4px 0 10px; font-size: 13px; }
 .song-suggest-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; }
 .song-suggest-popup .privacy-note { margin: 12px 0 0; }
+
+/* Products sold by the kilogram: "per kg" after prices, the weight picker, admin "Sold by". */
+.price-unit { margin-left: 2px; color: #75796f; font-size: .72em; font-weight: 500; letter-spacing: 0; }
+.weight-group .weight-options button { min-width: 64px; }
+.weight-hint { display: block; margin-top: 8px; color: #5d665f; font-size: 13px; }
+.detail-quantity-kg span { min-width: 64px; text-align: center; white-space: nowrap; }
+.cart-item .quantity-control span { white-space: nowrap; }
+.sold-by-field { display: grid; gap: 10px; margin: 0 0 14px; padding: 12px 14px; border: 1px solid #ddd8c8; border-radius: 10px; }
+.sold-by-field legend { padding: 0 4px; color: #213027; font-size: 13px; font-weight: 600; }
+.sold-by-options { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.sold-by-options label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; cursor: pointer; }
+.sold-by-options small { color: #75796f; }

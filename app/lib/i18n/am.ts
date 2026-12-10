@@ -146,6 +146,16 @@ export const am: Record<string, string> = {
   "Send a song that fits your note?": "ከመልዕክትዎ ጋር የሚስማማ ዘፈን ይላኩ?",
   "Send {name} a song that fits your note?": "ከመልዕክትዎ ጋር የሚስማማ ዘፈን ለ{name} ይላኩ?",
   "✨ AI is reading your note to find songs…": "✨ AI ዘፈን ለማግኘት መልዕክትዎን እያነበበ ነው…",
+  "per kg": "በኪሎ",
+  "How much?": "ምን ያህል?",
+  "Choose the weight": "መጠኑን ይምረጡ",
+  "Less": "ቀንስ",
+  "More": "ጨምር",
+  "Less {name}": "{name} ቀንስ",
+  "More {name}": "{name} ጨምር",
+  "{price} per kg × {weight} = {total}": "በኪሎ {price} × {weight} = {total}",
+  "Enter how many kg are in stock (0 or more).": "በክምችት ያለውን ኪሎ ያስገቡ (0 ወይም ከዚያ በላይ)።",
+  "Stock must be 0 kg or more, to the gram (e.g. 12.5).": "ክምችቱ 0 ኪሎ ወይም ከዚያ በላይ መሆን አለበት (ለምሳሌ 12.5)።",
   "Or use words from a card:": "ወይም ከካርድ ላይ ቃላት ይጠቀሙ፦",
   "Your Amharic note is ready. Choose a gift for it, then add your message at checkout.": "የአማርኛ ማስታወሻዎ ዝግጁ ነው። ስጦታ ይምረጡ፣ ከዚያም ክፍያ ላይ መልዕክትዎን ያክሉ።",
   "Love": "ፍቅር", // feeling meanings are shown in the English UI only, kept for completeness
@@ -1007,6 +1017,8 @@ export const amPatterns: Array<[RegExp, string]> = [
   [/^Order (.+) is nearly there: the delivery person is less than 1 km from (.+)\.$/, "ትዕዛዝ {1} ሊደርስ ነው፦ አድራሹ ከ{2} ከ1 ኪ.ሜ ባነሰ ርቀት ላይ ነው።"],
   [/^Order (.+): the delivery person has arrived at (.+)'s location\.$/, "ትዕዛዝ {1}፦ አድራሹ {2} ያሉበት ቦታ ደርሷል።"],
   // Validation
+  [/^Choose (.+) in steps of (.+)\.$/, "{1}ን በ{2} ደረጃ ይምረጡ።"],
+  [/^Choose a whole number of (.+)\.$/, "የ{1} ሙሉ ቁጥር ይምረጡ።"],
   [/^Enter the 6-digit (.+)\.$/, "ባለ 6 አሃዝ {1} ያስገቡ።"],
   [/^The (.+) is exactly 6 digits\.$/, "{1} በትክክል 6 አሃዞች ነው።"],
   [/^Enter a valid (.+), such as 0912 345 678 or \+251 912 345 678\.$/, "ትክክለኛ {1} ያስገቡ፤ ለምሳሌ 0912 345 678 ወይም +251 912 345 678።"],
@@ -1021,7 +1033,7 @@ export const amPatterns: Array<[RegExp, string]> = [
   [/^Choose a (.+)\.$/, "{1} ይምረጡ።"],
   // Order errors from the server
   [/^(.+) has sold out\.$/, "{1} ተሽጦ አልቋል።"],
-  [/^Only (\d+) (.+) remain in stock\.$/, "በክምችት ውስጥ የቀሩት {1} {2} ብቻ ናቸው።"],
+  [/^Only (\d+(?:\.\d+)? ?(?:kg|g)?) (.+) remain in stock\.$/, "በክምችት ውስጥ የቀሩት {1} {2} ብቻ ናቸው።"],
   [/^(.+) color selection is unavailable\.$/, "የ{1} የቀለም ምርጫ አይገኝም።"],
   [/^(.+) size selection is unavailable\.$/, "የ{1} የመጠን ምርጫ አይገኝም።"],
   // Notifications in My orders

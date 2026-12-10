@@ -288,6 +288,8 @@ export function isHttpUrl(value: string): boolean {
 
 export function validateProduct(values: {
   name: string; category: string; price: string | number; stockQuantity: string | number;
+  /** "kg": price is per kg and stock is in kg (up to 3 decimals). */
+  saleUnit?: "piece" | "kg";
   description: string; image: string; galleryUrls: string[];
   colors: { name: string; hex: string; images?: string[] }[];
   sizes: string[]; tag: string;
@@ -304,8 +306,11 @@ export function validateProduct(values: {
   else if (!/^\d+(\.\d{1,2})?$/.test(priceText) && typeof values.price === "string") priceError = "Use at most two decimal places.";
 
   let stockError = "";
-  if (!stockText) stockError = "Enter how many are in stock (0 or more).";
-  else if (!Number.isInteger(stock) || stock < 0) stockError = "Stock must be a whole number of 0 or more.";
+  const byKg = values.saleUnit === "kg";
+  if (!stockText) stockError = byKg ? "Enter how many kg are in stock (0 or more)." : "Enter how many are in stock (0 or more).";
+  else if (byKg ? !Number.isFinite(stock) || stock < 0 || !/^\d+(\.\d{1,3})?$/.test(stockText) : !Number.isInteger(stock) || stock < 0) {
+    stockError = byKg ? "Stock must be 0 kg or more, to the gram (e.g. 12.5)." : "Stock must be a whole number of 0 or more.";
+  }
   else if (stock > limits.productStockMax) stockError = "That stock quantity is too high.";
 
   const colorNames = new Set<string>();

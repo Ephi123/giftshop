@@ -23,6 +23,7 @@ import {
   validateSignIn,
 } from "../lib/validation";
 import type { CustomerAccount, ShopOrder } from "../lib/shop";
+import { formatQuantity, lineTotal } from "../lib/units";
 
 const orderStatuses = ["Placed", "Processing", "Shipped", "Delivered"] as const;
 const maxProfileSourceBytes = 10 * 1024 * 1024;
@@ -908,8 +909,8 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                     {order.items.map((item, index) => (
                       <div className="customer-order-item" key={`${order.id}-${item.id}-${index}`}>
                         <img src={item.image} alt="" />
-                        <span>{t(item.name)} <small>× {item.quantity}</small>{item.options && Object.entries(item.options).map(([name, value]) => <small className="order-option" key={name}>{t(name)}: {t(value)}</small>)}</span>
-                        <b>{orderMoney(order, item.price * item.quantity)}</b>
+                        <span>{t(item.name)} <small>× {formatQuantity(item.quantity, item.unit)}</small>{item.options && Object.entries(item.options).map(([name, value]) => <small className="order-option" key={name}>{t(name)}: {t(value)}</small>)}</span>
+                        <b>{orderMoney(order, lineTotal(item.price, item.quantity))}</b>
                       </div>
                     ))}
                   </div>
@@ -1014,7 +1015,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                   {order.trackingNumber && <p className="tracking-info">{t("Carrier tracking:")} <b>{order.trackingNumber}</b></p>}
                   <div className="customer-order-total">
                     <span>{t("Order total")}{order.paymentStatus ? <small className={`payment-pill payment-${order.paymentStatus}`}>{t(paymentLabels[order.paymentStatus] || order.paymentStatus)}</small> : null}</span>
-                    <b>{formatMoney(order.amountDue ?? order.items.reduce((sum, item) => sum + item.price * item.quantity, 0), order.currency || "ETB")}</b>
+                    <b>{formatMoney(order.amountDue ?? order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), 0), order.currency || "ETB")}</b>
                   </div>
                   {order.currency === "USD" && order.exchangeRate && (
                     <p className="order-rate-note">{t("Charged in US dollars at the National Bank of Ethiopia rate of {rate} per USD{date}.", { rate: formatMoney(order.exchangeRate, "ETB"), date: order.exchangeRateDate ? ` (${order.exchangeRateDate})` : "" })}</p>

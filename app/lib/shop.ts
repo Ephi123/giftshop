@@ -1,4 +1,5 @@
 import { formatMoney } from "./money";
+import { formatQuantity, isStoredQuantity, isValidQuantity, roundQuantity, kgSteps, type SaleUnit } from "./units";
 export type Product = {
   id: string;
   createdAt?: string;
@@ -9,7 +10,12 @@ export type Product = {
   image: string;
   color: string;
   tag?: string;
+  /** Pieces, or kilograms for products sold by weight. */
   stockQuantity?: number;
+  /** "kg": sold by weight, price is per kg. Absent: sold by the piece. */
+  saleUnit?: SaleUnit;
+  /** For kg products: the step customers buy in (0.25, 0.5 or 1 kg). */
+  unitStep?: number;
   gallery?: string[];
   colors?: ProductColor[];
   sizes?: string[];
@@ -67,8 +73,10 @@ export function deliveryMapLink(delivery: Pick<DeliveryAddress, "latitude" | "lo
 export type OrderItem = {
   id: string;
   name: string;
+  /** Per piece, or per kg when unit is "kg". */
   price: number;
   quantity: number;
+  unit?: SaleUnit;
   image: string;
   options?: Record<string, string>;
 };
@@ -264,9 +272,11 @@ export function isProduct(value: unknown): value is Product {
     typeof record.image === "string" &&
     typeof record.color === "string" &&
     (record.tag === undefined || typeof record.tag === "string") &&
+    (record.saleUnit === undefined || record.saleUnit === "piece" || record.saleUnit === "kg") &&
+    (record.unitStep === undefined || (kgSteps as readonly unknown[]).includes(record.unitStep)) &&
     (record.stockQuantity === undefined ||
       (typeof record.stockQuantity === "number" &&
-        Number.isInteger(record.stockQuantity) &&
+        (record.saleUnit === "kg" ? record.stockQuantity === 0 || isStoredQuantity(record.stockQuantity) : Number.isInteger(record.stockQuantity)) &&
         record.stockQuantity >= 0)) &&
     (record.gallery === undefined ||
       (Array.isArray(record.gallery) && record.gallery.every((image) => typeof image === "string"))) &&
@@ -334,9 +344,8 @@ export function isShopOrder(value: unknown): value is ShopOrder {
         typeof line.price === "number" &&
         Number.isFinite(line.price) &&
         line.price > 0 &&
-        typeof line.quantity === "number" &&
-        Number.isInteger(line.quantity) &&
-        line.quantity > 0 &&
+        isStoredQuantity(line.quantity) &&
+        (line.unit === undefined || line.unit === "piece" || line.unit === "kg") &&
         typeof line.image === "string" &&
         (line.options === undefined || isStringRecord(line.options))
       );
@@ -447,9 +456,7 @@ function normalizeCart(value: unknown): CartState | null {
     const line = entry as Record<string, unknown>;
     if (
       typeof line.productId !== "string" ||
-      typeof line.quantity !== "number" ||
-      !Number.isInteger(line.quantity) ||
-      line.quantity <= 0 ||
+      !isStoredQuantity(line.quantity) ||
       !isStringRecord(line.options)
     ) {
       return null;
@@ -476,15 +483,15 @@ export function productImageForOptions(product: Product, options: Record<string,
 }
 
 export class ProductStockLimitError extends Error {
-  constructor(readonly productName: string, readonly remaining: number) {
-    super(remaining <= 0 ? `${productName} is sold out.` : `Only ${remaining} ${productName} left in stock.`);
+  constructor(readonly productName: string, readonly remaining: number, readonly unit?: SaleUnit) {
+    super(remaining <= 0 ? `${productName} is sold out.` : `Only ${formatQuantity(remaining, unit)} ${productName} left in stock.`);
   }
 
   /** The message in the visitor's language. */
   translated(t: (text: string, vars?: Record<string, string | number>) => string): string {
     return this.remaining <= 0
       ? t("{name} is sold out.", { name: this.productName })
-      : t("Only {count} {name} left in stock.", { count: this.remaining, name: this.productName });
+      : t("Only {count} {name} left in stock.", { count: formatQuantity(this.remaining, this.unit), name: this.productName });
   }
 }
 
@@ -502,15 +509,15 @@ export function addProductToCart(
   const alreadyInCart = Object.values(cart)
     .filter((entry) => entry.productId === product.id)
     .reduce((total, entry) => total + entry.quantity, 0);
-  const remaining = getProductStock(product) - alreadyInCart;
-  if (quantity <= 0 || !Number.isInteger(quantity) || quantity > remaining) {
-    throw new ProductStockLimitError(product.name, remaining);
+  const remaining = roundQuantity(getProductStock(product) - alreadyInCart);
+  if (!isValidQuantity(quantity, product) || quantity > remaining + 1e-9) {
+    throw new ProductStockLimitError(product.name, remaining, product.saleUnit);
   }
   return {
     ...cart,
     [key]: {
       productId: product.id,
-      quantity: (current?.quantity || 0) + quantity,
+      quantity: roundQuantity((current?.quantity || 0) + quantity),
       options,
     },
   };

@@ -3,7 +3,8 @@ import type { Product } from "../shop";
 export const productSelectQuery = `
   SELECT p.id::text AS id, p.name, categories.name AS category, p.price::float8 AS price,
          p.description, p.background_color AS color, p.tag,
-         p.stock_quantity AS "stockQuantity", p.created_at AS "createdAt",
+         p.stock_quantity::float8 AS "stockQuantity", p.created_at AS "createdAt",
+         p.sale_unit, p.unit_step::float8 AS unit_step,
          COALESCE((
            SELECT json_agg(base_images.image_url ORDER BY base_images.position)
              FROM product_images base_images
@@ -46,6 +47,7 @@ export function mapProductRecord(row: Record<string, unknown>): Product {
     color: String(row.color),
     ...(typeof row.tag === "string" ? { tag: row.tag } : {}),
     stockQuantity: Number(row.stockQuantity),
+    ...(row.sale_unit === "kg" ? { saleUnit: "kg" as const, unitStep: Number(row.unit_step) } : {}),
     ...(images.length > 1 ? { gallery: images.slice(1) } : {}),
     ...(Array.isArray(row.colors) && row.colors.length ? { colors: row.colors } : {}),
     ...(Array.isArray(row.sizes) && row.sizes.length ? { sizes: row.sizes } : {}),

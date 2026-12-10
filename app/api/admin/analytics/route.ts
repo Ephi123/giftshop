@@ -31,7 +31,7 @@ export async function GET(request: Request) {
       db.query<{ today: string }>(`SELECT (now() AT TIME ZONE '${ZONE}')::date::text AS today`),
       db.query<{ day: string; items: string; orders: string; revenue: string }>(
         `SELECT (orders.placed_at AT TIME ZONE '${ZONE}')::date::text AS day,
-                sum(items.quantity)::text AS items, count(DISTINCT orders.id)::text AS orders,
+                sum(CASE WHEN items.sale_unit = 'kg' THEN 1 ELSE items.quantity END)::text AS items, count(DISTINCT orders.id)::text AS orders,
                 sum(items.quantity * items.unit_price)::text AS revenue
            FROM orders JOIN order_items items ON items.order_id = orders.id
           WHERE orders.payment_status IN ('paid', 'unpaid')
@@ -70,14 +70,14 @@ export async function GET(request: Request) {
 
     const categories = await db.query<{ name: string; items: string; revenue: string }>(
       `SELECT COALESCE(categories.name, 'Removed products') AS name,
-              sum(items.quantity)::text AS items, sum(items.quantity * items.unit_price)::text AS revenue
+              sum(CASE WHEN items.sale_unit = 'kg' THEN 1 ELSE items.quantity END)::text AS items, sum(items.quantity * items.unit_price)::text AS revenue
          FROM orders
          JOIN order_items items ON items.order_id = orders.id
          LEFT JOIN products ON products.id = items.product_id
          LEFT JOIN categories ON categories.id = products.category_id
         WHERE orders.payment_status IN ('paid', 'unpaid')
           AND (orders.placed_at AT TIME ZONE '${ZONE}')::date BETWEEN $1::date AND $2::date
-        GROUP BY 1 ORDER BY sum(items.quantity) DESC, 1`,
+        GROUP BY 1 ORDER BY sum(CASE WHEN items.sale_unit = 'kg' THEN 1 ELSE items.quantity END) DESC, 1`,
       [from, to],
     );
 

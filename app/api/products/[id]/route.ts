@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getDb } from "../../../lib/server/db";
+import { ensureSchema, getDb } from "../../../lib/server/db";
 import { mapProductRecord, productSelectQuery } from "../../../lib/server/products";
 
 export async function GET(
@@ -11,6 +11,7 @@ export async function GET(
     return NextResponse.json({ error: "Product not found." }, { status: 404 });
   }
   try {
+    await ensureSchema();
     const result = await getDb().query(
       `${productSelectQuery} WHERE p.id = $1 AND p.is_active = true`,
       [id],

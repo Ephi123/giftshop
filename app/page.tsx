@@ -31,6 +31,7 @@ import {
 } from "./lib/shop";
 import type { CartState, CustomerAccount, DeliveryAddress, DeliveryTextField, Product } from "./lib/shop";
 import LocationPicker, { type FoundAddress, type MapPoint } from "./components/LocationPicker";
+import { formatQuantity, lineTotal, quantityStep, roundQuantity, soldByKg } from "./lib/units";
 const emptyDelivery: DeliveryAddress = {
   recipientName: "",
   phone: "",
@@ -316,11 +317,12 @@ export default function Home() {
     const product = products.find((item) => item.id === line.productId);
     return product ? [{ key, line, product }] : [];
   });
-  const cartCount = cartItems.reduce((sum, item) => sum + item.line.quantity, 0);
-  const cartTotal = cartItems.reduce(
-    (sum, item) => sum + item.product.price * item.line.quantity,
+  // A kg line (e.g. 2.5 kg of tef) counts as one item in the bag badge.
+  const cartCount = cartItems.reduce((sum, item) => sum + (soldByKg(item.product) ? 1 : item.line.quantity), 0);
+  const cartTotal = Math.round(cartItems.reduce(
+    (sum, item) => sum + lineTotal(item.product.price, item.line.quantity),
     0,
-  );
+  ) * 100) / 100;
 
   function persistCart(next: CartState): boolean {
     setCart(next);
@@ -348,22 +350,23 @@ export default function Home() {
   function updateQuantity(cartKey: string, change: number) {
     const line = cart[cartKey];
     if (!line) return;
-    const quantity = line.quantity + change;
     const product = products.find((item) => item.id === line.productId);
+    // Pieces go up and down by 1; kg products by their step (e.g. 0.5 kg).
+    const quantity = roundQuantity(line.quantity + change * quantityStep(product));
     if (change > 0 && product) {
       const otherQuantity = Object.entries(cart).reduce(
         (total, [key, entry]) =>
           total + (key !== cartKey && entry.productId === product.id ? entry.quantity : 0),
         0,
       );
-      const maxLineQuantity = getProductStock(product) - otherQuantity;
-      if (quantity > maxLineQuantity) {
-        setNotice(t("Only {count} {name} can be in your bag.", { count: Math.max(0, maxLineQuantity), name: t(product.name) }));
+      const maxLineQuantity = roundQuantity(getProductStock(product) - otherQuantity);
+      if (quantity > maxLineQuantity + 1e-9) {
+        setNotice(t("Only {count} {name} can be in your bag.", { count: formatQuantity(Math.max(0, maxLineQuantity), product.saleUnit), name: t(product.name) }));
         return;
       }
     }
     const next = { ...cart };
-    if (quantity <= 0) delete next[cartKey];
+    if (quantity <= 1e-9) delete next[cartKey];
     else next[cartKey] = { ...line, quantity };
     persistCart(next);
   }
@@ -773,7 +776,7 @@ export default function Home() {
                 <span className="image-index">{String(index + 1).padStart(2, "0")}</span>
               </div>
               <div className="product-details">
-                <div><a className="product-title-link" href={`/product/${product.id}`}><h3>{t(product.name)}</h3></a><span className="product-price">{price(product.price)}</span></div>
+                <div><a className="product-title-link" href={`/product/${product.id}`}><h3>{t(product.name)}</h3></a><span className="product-price">{price(product.price)}{soldByKg(product) && <small className="price-unit"> {t("per kg")}</small>}</span></div>
                 <p>{t(product.description)}</p>
               </div>
             </article>
@@ -942,7 +945,7 @@ export default function Home() {
                   {cartItems.map(({ key, line, product }) => (
                     <div className="cart-item" key={key}>
                       <img src={productImageForOptions(product, line.options)} alt="" />
-                      <div className="cart-item-info"><h3>{t(product.name)}</h3>{Object.entries(line.options).map(([name, value]) => <small className="cart-option" key={name}>{t(name)}: {t(value)}</small>)}<span>{price(product.price)}</span><div className="quantity-control"><button aria-label={t("Remove one {name}", { name: t(product.name) })} onClick={() => updateQuantity(key, -1)}>−</button><span>{line.quantity}</span><button aria-label={t("Add one {name}", { name: t(product.name) })} onClick={() => updateQuantity(key, 1)}>+</button></div></div>
+                      <div className="cart-item-info"><h3>{t(product.name)}</h3>{Object.entries(line.options).map(([name, value]) => <small className="cart-option" key={name}>{t(name)}: {t(value)}</small>)}<span>{price(product.price)}{soldByKg(product) && <> {t("per kg")} · <b>{price(lineTotal(product.price, line.quantity))}</b></>}</span><div className="quantity-control"><button aria-label={soldByKg(product) ? t("Less {name}", { name: t(product.name) }) : t("Remove one {name}", { name: t(product.name) })} onClick={() => updateQuantity(key, -1)}>−</button><span>{formatQuantity(line.quantity, product.saleUnit)}</span><button aria-label={soldByKg(product) ? t("More {name}", { name: t(product.name) }) : t("Add one {name}", { name: t(product.name) })} onClick={() => updateQuantity(key, 1)}>+</button></div></div>
                     </div>
                   ))}
                 </div>
