@@ -7,7 +7,7 @@ import { limits } from "../../../lib/validation";
 
 // GET: whether suggestions use Google Gemini (so the page can say the note is sent
 // to Google). POST { note, recipient }: up to 3 songs for a customer's gift note.
-// Signed-in customers only; each may ask Gemini 8 times in 10 minutes, after which
+// Signed-in accounts only; each may ask Gemini 8 times in 10 minutes, after which
 // the built-in matcher answers.
 
 const AI_PER_WINDOW = 8;
@@ -32,7 +32,8 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const access = await requireRoles("customer");
+  // Any signed-in account may ask: admins try checkout too, and it only reads the song list.
+  const access = await requireRoles("customer", "admin", "delivery");
   if (!access.ok) return access.response;
   let input: { note?: unknown; recipient?: unknown };
   try {
