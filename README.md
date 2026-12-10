@@ -229,3 +229,25 @@ international `+251…` and are stored in E.164 form.
   Unpaid orders are held for 2 hours ("Pay now" in My orders), then cancelled
   and their stock returned.
 - Apply `database/migrations/010-chapa-payments-and-nbe-rates.sql`.
+
+## Music cards and song suggestions
+
+Admins add songs in **Admin → Music cards**: the file, title, artist, lyrics and the
+words for the gift note, grouped by the word cards as categories. By default only a
+clip is kept (at most half the song, the part the admin chooses; MP3 or WAV); "Keep
+the whole song" stores the file as uploaded. **Sync the lyrics with the song** records
+when each line starts, so the recipient's page highlights the lyrics as they're sung.
+
+When the customer adds a message at checkout, a pop-up offers a song for the
+recipient, and **✨ Suggest songs for my note** recommends up to 3 songs for what
+they wrote:
+
+- With `GEMINI_API_KEY` set (free key from Google AI Studio), Google Gemini reads the
+  note and picks songs with a short reason in English and Amharic. The page tells the
+  customer their note is sent to Google. Each customer can ask Gemini 8 times in 10
+  minutes. `GEMINI_MODEL` changes the model (default `gemini-flash-lite-latest`).
+- Without a key, when Gemini fails or after the limit, a built-in matcher finds
+  feeling words in the note (Amharic and English: ፍቅር, ናፍቆት, love, miss you,
+  congratulations, holidays, blessings…) and words shared with the songs.
+
+Only add songs you have the right to share.

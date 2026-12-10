@@ -87,8 +87,9 @@ export type OrderGift = {
   recipient: string;
   note: string;
   unlockAt: string;
-  mediaType: "video" | "audio";
+  mediaType: "video" | "audio" | null;
   mediaName: string;
+  song?: { id: string; title: string; artist: string; audioVersion: number };
   replies?: GiftReply[];
 };
 
@@ -356,7 +357,7 @@ function isOrderGift(value: unknown): value is OrderGift {
     typeof record.note === "string" &&
     typeof record.unlockAt === "string" &&
     Number.isFinite(Date.parse(record.unlockAt)) &&
-    (record.mediaType === "video" || record.mediaType === "audio") &&
+    (record.mediaType === "video" || record.mediaType === "audio" || record.mediaType === null) &&
     typeof record.mediaName === "string";
 }
 

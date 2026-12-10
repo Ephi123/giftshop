@@ -5,6 +5,8 @@ import { signIn, signOut, useSession } from "next-auth/react";
 import SiteHeader from "../components/SiteHeader";
 import GiftQrCard from "../components/GiftQrCard";
 import OrderTracking from "../components/OrderTracking";
+import SongPlayer from "../components/SongPlayer";
+import { musicAudioUrl } from "../lib/musicCards";
 import { usePreferences } from "../components/Preferences";
 import { FieldError, FieldHint, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
 import { customerStorageKey, deliveryMapLink } from "../lib/shop";
@@ -918,7 +920,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                         <h3>{t("For {name}", { name: order.gift.recipient })}</h3>
                         <p className="customer-gift-for">{t("Attached to {items}", { items: order.items.map((item) => item.name).join(", ") })}</p>
                         {order.gift.note && <p className="customer-gift-note">{order.gift.note}</p>}
-                        {order.gift.mediaType === "video" ? (
+                        {order.gift.mediaType === null ? null : order.gift.mediaType === "video" ? (
                           <video
                             className="customer-gift-media"
                             src={`/api/account/gifts/${encodeURIComponent(order.gift.id)}/media`}
@@ -933,6 +935,12 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                             controls
                             preload="metadata"
                           />
+                        )}
+                        {order.gift.song && (
+                          <div className="customer-gift-song">
+                            <small>♪ {t("Song")}: <b>{order.gift.song.title}</b>{order.gift.song.artist ? ` · ${order.gift.song.artist}` : ""}</small>
+                            <SongPlayer src={musicAudioUrl(order.gift.song)} title={order.gift.song.title} playLabel={t("Play")} pauseLabel={t("Pause")} />
+                          </div>
                         )}
                         <div className="gift-journey" aria-label={t("Gift message progress")}>
                           <span className="done">✓ {t("Message saved")}</span>

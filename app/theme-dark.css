@@ -1838,3 +1838,239 @@ html[data-theme="dark"] .admin-search select {
 html[data-theme="dark"] .admin-search small {
     color: #777b71
 }
+html[data-theme="dark"] .music-section {
+    background: #12110e
+}
+html[data-theme="dark"] .music-card {
+    background: #100e0b
+}
+html[data-theme="dark"] .music-card:hover {
+    border-color: #4f411c;
+    box-shadow: 0 14px 30px rgba(0, 0, 0, 0.141)
+}
+html[data-theme="dark"] .music-card-category {
+    background: #1a1711;
+    color: #a79363
+}
+html[data-theme="dark"] .music-card h3 {
+    color: #bfd2c6
+}
+html[data-theme="dark"] .music-card-artist {
+    color: #777b71
+}
+html[data-theme="dark"] .song-lyrics p {
+    background: #17150f;
+    color: #aab5a5
+}
+html[data-theme="dark"] .music-card-send:hover,
+html[data-theme="dark"] .music-card.chosen .music-card-send {
+    color: #141815
+}
+html[data-theme="dark"] .song-seek {
+    background: linear-gradient(90deg, var(--tibeb-a, var(--green)) var(--song-progress, 0%), #27241b var(--song-progress, 0%))
+}
+html[data-theme="dark"] .song-time {
+    color: #777b71
+}
+html[data-theme="dark"] .composer-song-hint {
+    color: #777b71
+}
+html[data-theme="dark"] .customer-gift-song {
+    color: #9fa69c
+}
+html[data-theme="dark"] .recipient-song {
+    border: 1px solid #272114;
+    background: #0f0e0c
+}
+html[data-theme="dark"] .recipient-song h2 {
+    color: #bfd2c6
+}
+html[data-theme="dark"] .recipient-song-label,
+html[data-theme="dark"] .recipient-lyrics-label {
+    color: #9c7f4d
+}
+html[data-theme="dark"] .recipient-lyrics {
+    border-top: 1px dashed #2c2518
+}
+html[data-theme="dark"] .recipient-lyrics p {
+    color: #a4b6a6
+}
+html[data-theme="dark"] .music-rights-note {
+    border-left: 3px solid #693e00;
+    background: #15130d;
+    color: #a49b87
+}
+html[data-theme="dark"] .admin-filter-row button {
+    border: 1px solid #323832;
+    color: #9fa69c
+}
+html[data-theme="dark"] .music-trim-note {
+    color: #a49b87
+}
+html[data-theme="dark"] .clip-chooser {
+    border: 1px solid #282419;
+    background: #15130d
+}
+html[data-theme="dark"] .clip-loading {
+    color: #777b71
+}
+html[data-theme="dark"] .clip-heading b {
+    color: #b6c3b8
+}
+html[data-theme="dark"] .clip-heading span {
+    color: #a49b87
+}
+html[data-theme="dark"] .clip-track {
+    background: #27241b
+}
+html[data-theme="dark"] .clip-selected {
+    background: #67a384
+}
+html[data-theme="dark"] .clip-playhead {
+    background: #693e00
+}
+html[data-theme="dark"] .clip-sliders input[type="range"] {
+    accent-color: #67a384
+}
+html[data-theme="dark"] .clip-actions button {
+    border: 1px solid #323832;
+    background: #100e0b;
+    color: #9fa69c
+}
+html[data-theme="dark"] .clip-actions button:hover {
+    border-color: #9cc0a9
+}
+html[data-theme="dark"] .music-keep-whole small {
+    color: #777b71
+}
+html[data-theme="dark"] .song-chooser-backdrop {
+    background: rgba(212, 225, 217, 0.769)
+}
+html[data-theme="dark"] .song-chooser {
+    background: #100e0b;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6)
+}
+html[data-theme="dark"] .song-ask h2 {
+    color: #bfd2c6
+}
+html[data-theme="dark"] .song-ask p {
+    color: #80857a
+}
+html[data-theme="dark"] .song-chooser-head h2 {
+    color: #bfd2c6
+}
+html[data-theme="dark"] .song-option {
+    background: #1e231f
+}
+html[data-theme="dark"] .song-option-head b {
+    color: #bfd2c6
+}
+html[data-theme="dark"] .song-option-head small {
+    color: #777b71
+}
+html[data-theme="dark"] .song-option-lyrics {
+    background: #17150f;
+    color: #aab5a5
+}
+html[data-theme="dark"] .composer-song-label {
+    color: #bdc5bc
+}
+html[data-theme="dark"] .composer-song-label small {
+    color: #65685f
+}
+html[data-theme="dark"] .composer-song-add {
+    border: 1px dashed #453a1f;
+    background: #13120d;
+    color: #bdc5bc
+}
+html[data-theme="dark"] .composer-song-add:hover {
+    background: #17160f
+}
+html[data-theme="dark"] .composer-song-add small {
+    color: #777b71
+}
+html[data-theme="dark"] .composer-song-chosen {
+    background: #1e231f
+}
+html[data-theme="dark"] .composer-song-title small {
+    color: #777b71
+}
+html[data-theme="dark"] .lyric-line {
+    color: #4f5249
+}
+html[data-theme="dark"] .lyric-line.sung {
+    color: #798075
+}
+html[data-theme="dark"] .lyric-line.active {
+    color: #bfd2c6;
+    background: #1a170f
+}
+html[data-theme="dark"] .lyrics-sync {
+    border: 1px solid #282419;
+    background: #15130d
+}
+html[data-theme="dark"] .lyrics-sync-head b {
+    color: #b6c3b8
+}
+html[data-theme="dark"] .lyrics-sync-head span,
+html[data-theme="dark"] .lyrics-sync-hint {
+    color: #a49b87
+}
+html[data-theme="dark"] .lyrics-sync-actions button {
+    border: 1px solid #323832;
+    background: #100e0b;
+    color: #9fa69c
+}
+html[data-theme="dark"] .lyrics-sync-count {
+    color: #a49b87
+}
+html[data-theme="dark"] .lyrics-sync-tap {
+    border: 2px solid #67a384;
+    background: #1e231f;
+    color: #b6c3b8
+}
+html[data-theme="dark"] .lyrics-sync-tap:disabled {
+    border-color: #323832;
+    color: #65685f
+}
+html[data-theme="dark"] .lyrics-sync-lines li {
+    color: #65685f
+}
+html[data-theme="dark"] .lyrics-sync-lines li.timed {
+    color: #b6c3b8
+}
+html[data-theme="dark"] .lyrics-sync-lines li.next {
+    background: #171b15;
+    color: #bfd2c6
+}
+html[data-theme="dark"] .lyrics-sync-time {
+    color: #777b71
+}
+html[data-theme="dark"] .song-suggest-button {
+    border: 1px solid #352d17;
+    background: linear-gradient(120deg, #16130b, #141611);
+    color: #bdc5bc
+}
+html[data-theme="dark"] .song-suggest-button small {
+    color: #777b71
+}
+html[data-theme="dark"] .song-suggestion-source {
+    color: #9c7f4d
+}
+html[data-theme="dark"] .song-suggestion {
+    background: #1e231f
+}
+html[data-theme="dark"] .song-suggestion-reason {
+    color: #9fa69c
+}
+html[data-theme="dark"] .song-suggestion-none {
+    color: #777b71
+}
+html[data-theme="dark"] .song-suggest-note {
+    border-left: 3px solid #509a6a;
+    background: #1a1710;
+    color: #a8b4ac
+}
+html[data-theme="dark"] .song-suggest-loading {
+    color: #92a095
+}

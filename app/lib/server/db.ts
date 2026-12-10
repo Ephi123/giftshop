@@ -1,6 +1,34 @@
 import { Pool } from "pg";
 import { DEFAULT_WORD_CARDS } from "../wordCards";
 
+// Songs admins add; each may sit under a word card as its category (migration 017).
+const MUSIC_CARDS_SQL = `CREATE TABLE IF NOT EXISTS music_cards (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  title text NOT NULL CHECK (btrim(title) <> ''),
+  artist text NOT NULL DEFAULT '',
+  word_card_id uuid REFERENCES word_cards(id) ON DELETE SET NULL,
+  lyrics text NOT NULL DEFAULT '',
+  note text NOT NULL DEFAULT '',
+  audio_content_type text NOT NULL CHECK (audio_content_type LIKE 'audio/%'),
+  audio_file_name text NOT NULL,
+  audio_data bytea NOT NULL,
+  audio_size_bytes integer NOT NULL CHECK (audio_size_bytes > 0),
+  audio_updated_at timestamptz NOT NULL DEFAULT now(),
+  audio_seconds real,
+  original_seconds real,
+  clip_start_seconds real,
+  sort_order integer NOT NULL DEFAULT 0,
+  is_active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+)`;
+
+// A gift carries a recorded video or voice message, a song, or both.
+const GIFT_CONTENT_CHECK = `(media_type IS NOT NULL AND media_content_type IS NOT NULL AND media_file_name IS NOT NULL
+     AND media_data_base64 IS NOT NULL AND media_size_bytes IS NOT NULL)
+  OR (media_type IS NULL AND media_content_type IS NULL AND media_file_name IS NULL
+     AND media_data_base64 IS NULL AND media_size_bytes IS NULL AND music_card_id IS NOT NULL)`;
+
 const globalForPool = globalThis as typeof globalThis & {
   mesboPool?: Pool;
   mesboSchemaReady?: Promise<void>;
@@ -196,6 +224,18 @@ export function ensureSchema(): Promise<void> {
             );
           }
         }
+        // Music cards and songs sent with gifts (migration 017).
+        await client.query(MUSIC_CARDS_SQL);
+        await client.query(`CREATE INDEX IF NOT EXISTS music_cards_order_idx ON music_cards(sort_order, created_at)`);
+        await client.query("ALTER TABLE music_cards ADD COLUMN IF NOT EXISTS audio_seconds real");
+        await client.query("ALTER TABLE music_cards ADD COLUMN IF NOT EXISTS original_seconds real");
+        await client.query("ALTER TABLE music_cards ADD COLUMN IF NOT EXISTS clip_start_seconds real");
+        await client.query(`ALTER TABLE gifts ADD COLUMN IF NOT EXISTS music_card_id uuid REFERENCES music_cards(id) ON DELETE RESTRICT`);
+        for (const column of ["media_type", "media_content_type", "media_file_name", "media_storage_key", "media_data_base64", "media_size_bytes"]) {
+          await client.query(`ALTER TABLE gifts ALTER COLUMN ${column} DROP NOT NULL`);
+        }
+        await client.query(`ALTER TABLE gifts DROP CONSTRAINT IF EXISTS gifts_content_check`);
+        await client.query(`ALTER TABLE gifts ADD CONSTRAINT gifts_content_check CHECK (${GIFT_CONTENT_CHECK})`);
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK").catch(() => undefined);

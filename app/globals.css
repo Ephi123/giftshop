@@ -1671,3 +1671,182 @@ html[data-theme="dark"] .viz-root { --viz-surface: #1b201c; --viz-ink: #efefef; 
 .hero-visual .hero-note, .hero-visual .hero-image-label { z-index: 3; }
 @media (max-width: 560px) { .hero-slide-caption { top: 10px; left: 10px; padding: 8px 10px; } .hero-slide-caption b { font-size: 14px; } .hero-slide-dots { top: 14px; right: 12px; } }
 @media (prefers-reduced-motion: reduce) { .hero-slide, .hero-slide img { transition: none; } .hero-slide.active img { transform: none; } }
+
+/* Music cards: songs customers send with a gift (Admin -> Music cards). */
+.music-section { padding: 70px 7.2% 76px; background: #fbf9f3; border-top: 1px solid var(--line); }
+.music-categories { display: flex; flex-wrap: wrap; gap: 8px; margin: -6px 0 22px; }
+.music-categories .category-chip { font-size: 11px; }
+.music-categories .category-chip span[lang="am"] { font-family: "Noto Serif Ethiopic", var(--serif); font-size: 13px; }
+.music-categories .category-chip small { opacity: .75; }
+.music-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+.music-card { --tibeb-a: #2f6b4f; --tibeb-b: #d6a63c; --tibeb-c: #a8433a; position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 30px 22px 20px; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: #fffdf7; transition: border-color .2s, box-shadow .2s; }
+.music-card::before { content: ""; position: absolute; inset: 0 0 auto; height: 11px; background:
+  linear-gradient(90deg, transparent 0 6px, var(--tibeb-b) 6px 8px, transparent 8px) 0 0 / 14px 11px,
+  repeating-linear-gradient(45deg, var(--tibeb-a) 0 3px, transparent 3px 7px),
+  repeating-linear-gradient(-45deg, var(--tibeb-c) 0 3px, transparent 3px 7px);
+  border-bottom: 2px solid var(--tibeb-b); opacity: .85; }
+.music-card:hover { border-color: #c4b48c; box-shadow: 0 14px 30px #1c2a2014; }
+.music-card.chosen { border-color: var(--green); box-shadow: 0 0 0 1px var(--green); }
+.music-card-category { padding: 3px 10px; border-radius: 999px; background: #f3efe3; color: #6d5a2b; font-family: "Noto Serif Ethiopic", var(--serif); font-size: 12px; }
+.music-card h3 { margin: 2px 0 0; color: #213027; font-family: var(--serif); font-size: 21px; font-weight: 500; line-height: 1.25; }
+.music-card-artist { margin: -4px 0 2px; color: #75796f; font-size: 12px; }
+.music-card .feeling-note { margin-top: 2px; }
+.song-lyrics { width: 100%; }
+.song-lyrics summary { width: max-content; color: var(--green); font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; cursor: pointer; }
+.song-lyrics p { max-height: 220px; overflow: auto; margin: 8px 0 0; padding: 10px 12px; border-radius: 8px; background: #f7f3e8; color: #3d4639; font-family: "Noto Serif Ethiopic", var(--serif); font-size: 13px; line-height: 1.7; white-space: pre-line; }
+.music-card-send { margin-top: auto; padding: 9px 15px; border: 1px solid var(--green); border-radius: 999px; background: transparent; color: var(--green); font-size: 11px; font-weight: 600; letter-spacing: .04em; cursor: pointer; transition: background .2s, color .2s; }
+.music-card-send:hover, .music-card.chosen .music-card-send { background: var(--green); color: #fff; }
+.music-card-send:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+
+.song-player { display: flex; align-items: center; gap: 10px; width: 100%; }
+.song-play-button { display: grid; flex: 0 0 auto; width: 38px; height: 38px; place-items: center; padding: 0; border: 0; border-radius: 50%; background: var(--tibeb-a, var(--green)); color: #fff; font-size: 12px; cursor: pointer; }
+.song-play-button:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.song-seek { flex: 1 1 auto; min-width: 0; height: 4px; margin: 0; appearance: none; -webkit-appearance: none; border-radius: 4px; background: linear-gradient(90deg, var(--tibeb-a, var(--green)) var(--song-progress, 0%), #e2ddcf var(--song-progress, 0%)); cursor: pointer; }
+.song-seek::-webkit-slider-thumb { width: 12px; height: 12px; -webkit-appearance: none; appearance: none; border-radius: 50%; background: var(--tibeb-a, var(--green)); }
+.song-seek::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: var(--tibeb-a, var(--green)); }
+.song-seek:disabled { opacity: .6; cursor: default; }
+.song-time { flex: 0 0 auto; min-width: 72px; color: #75796f; font-size: 11px; font-variant-numeric: tabular-nums; text-align: right; }
+.song-player.playing .song-play-button { animation: song-pulse 1.6s ease-in-out infinite; }
+@keyframes song-pulse { 50% { box-shadow: 0 0 0 6px #2f6b4f26; } }
+.song-player-compact { max-width: 340px; margin-top: 6px; }
+.song-player-compact .song-play-button { width: 30px; height: 30px; font-size: 10px; }
+
+.composer-song { display: grid; gap: 8px; margin: 0 0 14px; }
+.composer-song .field-label { margin: 0; }
+.composer-song-hint { color: #75796f; font-size: 11px; }
+.customer-gift-song { display: grid; gap: 6px; margin: 10px 0 4px; color: #4b5148; }
+
+.recipient-song { --tibeb-a: #2f6b4f; display: grid; justify-items: center; gap: 8px; width: min(100%, 420px); margin: 22px auto 0; padding: 22px 20px 20px; border: 1px solid #eadfca; border-radius: 14px; background: #fffdf8; text-align: center; }
+.recipient-song h2 { margin: 0; color: #213027; font: 26px/1.15 var(--serif); }
+.recipient-song .music-card-artist { margin: -2px 0 4px; }
+.recipient-song-label, .recipient-lyrics-label { color: #8a6d3b; font-size: 12px; }
+.recipient-lyrics { width: 100%; margin-top: 10px; padding-top: 12px; border-top: 1px dashed #e4d9c3; }
+.recipient-lyrics p { max-height: 320px; overflow: auto; margin: 6px 0 0; color: #39483b; font-family: "Noto Serif Ethiopic", var(--serif); font-size: 15px; line-height: 1.85; white-space: pre-line; }
+
+.music-rights-note { margin: 0 0 14px; padding: 10px 14px; border-left: 3px solid #d6a63c; border-radius: 6px; background: #faf6ec; color: #5d5543; font-size: 12px; line-height: 1.5; }
+.admin-filter-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.admin-filter-row button { padding: 6px 11px; border: 1px solid #dedfd7; border-radius: 999px; background: transparent; color: #4b5148; font-size: 11px; cursor: pointer; }
+.admin-filter-row button.active { border-color: #344b3e; background: #344b3e; color: #fff; }
+.admin-filter-row span[lang="am"] { font-family: "Noto Serif Ethiopic", var(--serif); }
+.music-upload { margin-bottom: 10px; }
+.music-upload-preview { width: 100%; margin: -2px 0 12px; }
+.music-lyrics-input { font-family: "Noto Serif Ethiopic", var(--serif); line-height: 1.6; }
+
+@media (max-width: 560px) { .music-section { padding: 50px 6% 56px; } .music-grid { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .song-player.playing .song-play-button { animation: none; } .music-card, .music-card-send { transition: none; } }
+
+/* Admin -> Music cards: choosing the part of a song to keep. */
+.music-trim-note { margin: 0 0 14px; color: #5d5543; font-size: 11px; line-height: 1.5; }
+.clip-chooser { display: grid; gap: 10px; margin: 0 0 12px; padding: 14px; border: 1px solid #e4dccb; border-radius: 10px; background: #faf6ec; }
+.clip-loading { margin: 0; color: #75796f; font-size: 12px; }
+.clip-heading { display: grid; gap: 2px; }
+.clip-heading b { color: #2f3a31; font-size: 13px; }
+.clip-heading span { color: #5d5543; font-size: 12px; font-variant-numeric: tabular-nums; }
+.clip-track { position: relative; height: 12px; border-radius: 6px; background: #e2ddcf; overflow: hidden; }
+.clip-selected { position: absolute; top: 0; bottom: 0; border-radius: 6px; background: #2f6b4f; }
+.clip-playhead { position: absolute; top: -2px; bottom: -2px; width: 2px; background: #d6a63c; }
+.clip-sliders { margin: 0; }
+.clip-sliders .field-label { margin: 0; font-variant-numeric: tabular-nums; }
+.clip-sliders input[type="range"] { width: 100%; padding: 0; border: 0; background: transparent; accent-color: #2f6b4f; box-shadow: none; }
+.clip-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.clip-actions button { padding: 6px 11px; border: 1px solid #dedfd7; border-radius: 999px; background: #fffdf7; color: #4b5148; font-size: 11px; cursor: pointer; }
+.clip-actions button:hover { border-color: #344b3e; }
+.clip-actions .clip-play { border-color: #2f6b4f; background: #2f6b4f; color: #fff; }
+.music-keep-whole { align-items: flex-start; margin: 0 0 12px; }
+.music-keep-whole span { display: grid; gap: 2px; }
+.music-keep-whole small { color: #75796f; font-size: 11px; font-weight: 400; }
+
+/* Checkout: "Do you want to send a song to …?" pop-up and the song picker. */
+.song-chooser-backdrop { position: fixed; z-index: 55; inset: 0; display: grid; place-items: center; padding: 18px; background: #18221cc4; backdrop-filter: blur(3px); }
+.song-chooser { position: relative; display: flex; flex-direction: column; width: min(560px, 100%); max-height: min(88vh, 760px); padding: 34px 30px 22px; overflow: hidden; border-radius: 16px; background: #fffdf7; box-shadow: 0 24px 60px #0d150f55; }
+.song-chooser-ask { width: min(440px, 100%); text-align: center; }
+.song-ask { display: grid; justify-items: center; gap: 12px; }
+.song-ask-notes { font-size: 46px; line-height: 1; animation: song-bob 1.8s ease-in-out infinite; }
+@keyframes song-bob { 50% { transform: translateY(-6px) rotate(-6deg); } }
+.song-ask h2 { margin: 0; color: #213027; font: 28px/1.15 var(--serif); }
+.song-ask p { max-width: 330px; margin: 0; color: #6b7066; font-size: 13px; line-height: 1.6; }
+.song-ask-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 8px; }
+.song-chooser-head h2 { margin: 2px 0 12px; color: #213027; font: 28px/1.1 var(--serif); }
+.song-chooser-categories { margin: 0 0 14px; }
+.song-chooser-list { display: grid; flex: 1 1 auto; gap: 10px; min-height: 0; margin: 0; padding: 0 4px 4px 0; overflow-y: auto; list-style: none; }
+.song-option { --tibeb-a: #2f6b4f; --tibeb-b: #d6a63c; display: grid; gap: 8px; padding: 14px 14px 12px; border: 1px solid var(--line); border-left: 4px solid var(--tibeb-a); border-radius: 10px; background: #fff; }
+.song-option.chosen { border-color: var(--green); box-shadow: 0 0 0 1px var(--green); }
+.song-option-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.song-option-head b { display: block; color: #213027; font-size: 15px; }
+.song-option-head small { color: #75796f; font-size: 11px; }
+.song-option-choose { flex: 0 0 auto; padding: 8px 14px !important; font-size: 11px !important; }
+.song-option-lyrics-toggle { justify-self: start; font-size: 11px; }
+.song-option-lyrics { max-height: 160px; overflow: auto; margin: 0; padding: 8px 10px; border-radius: 8px; background: #f7f3e8; color: #3d4639; font-family: "Noto Serif Ethiopic", var(--serif); font-size: 13px; line-height: 1.7; white-space: pre-line; }
+.song-chooser-foot { display: flex; justify-content: center; padding-top: 12px; }
+.composer-song-label { color: #30362f; font-size: 11px; font-weight: 600; letter-spacing: .03em; }
+.composer-song-label small { margin-left: 4px; color: #8a8d84; font-size: 9px; font-weight: 400; }
+.composer-song-add { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border: 1px dashed #c9bd9e; border-radius: 10px; background: #fbf8ef; color: #30362f; text-align: left; cursor: pointer; }
+.composer-song-add:hover { border-color: var(--green); background: #f4f2e6; }
+.composer-song-add > span:first-child { font-size: 22px; }
+.composer-song-add > span:nth-child(2) { display: grid; flex: 1; gap: 2px; }
+.composer-song-add small { color: #75796f; font-size: 11px; }
+.composer-song-chosen { --tibeb-a: #2f6b4f; display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-left: 4px solid var(--tibeb-a); border-radius: 10px; background: #fff; }
+.composer-song-title { display: flex; align-items: center; gap: 10px; }
+.composer-song-title > span:nth-child(2) { display: grid; flex: 1; gap: 1px; }
+.composer-song-title small { color: #75796f; font-size: 11px; }
+.composer-song-title .text-button { font-size: 11px; }
+
+/* Recipient: lyrics that follow the song. */
+.synced-lyrics { position: relative; display: grid; gap: 2px; max-height: 260px; margin-top: 8px; padding: 70px 6px; overflow-y: auto; scrollbar-width: thin;
+  -webkit-mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent); mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent); }
+.lyric-line { padding: 5px 8px; border: 0; border-radius: 8px; background: transparent; color: #a3a69c; font-family: "Noto Serif Ethiopic", var(--serif); font-size: 16px; line-height: 1.6; text-align: center; cursor: pointer; transition: color .3s, transform .3s, background .3s; }
+.lyric-line.sung { color: #6f766b; }
+.lyric-line.active { color: #213027; background: #f4efe0; font-weight: 600; transform: scale(1.06); }
+.lyric-line:focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
+
+/* Admin: Sync lyrics. */
+.lyrics-sync-open { justify-self: start; margin: -6px 0 14px; }
+.lyrics-sync { display: grid; gap: 10px; margin: -6px 0 14px; padding: 14px; border: 1px solid #e4dccb; border-radius: 10px; background: #faf6ec; }
+.lyrics-sync-head { display: grid; gap: 2px; }
+.lyrics-sync-head b { color: #2f3a31; font-size: 13px; }
+.lyrics-sync-head span, .lyrics-sync-hint { color: #5d5543; font-size: 11px; }
+.lyrics-sync audio { width: 100%; }
+.lyrics-sync-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.lyrics-sync-actions button { padding: 6px 11px; border: 1px solid #dedfd7; border-radius: 999px; background: #fffdf7; color: #4b5148; font-size: 11px; cursor: pointer; }
+.lyrics-sync-actions button:disabled { opacity: .5; cursor: default; }
+.lyrics-sync-actions .lyrics-sync-save { border-color: #2f6b4f; background: #2f6b4f; color: #fff; }
+.lyrics-sync-count { margin-left: auto; color: #5d5543; font-size: 11px; font-variant-numeric: tabular-nums; }
+.lyrics-sync-tap { display: grid; gap: 4px; padding: 16px; border: 2px solid #2f6b4f; border-radius: 10px; background: #fff; color: #2f3a31; font-size: 11px; text-align: center; cursor: pointer; }
+.lyrics-sync-tap b { font-family: "Noto Serif Ethiopic", var(--serif); font-size: 17px; }
+.lyrics-sync-tap:disabled { border-color: #dedfd7; color: #8a8d84; cursor: default; }
+.lyrics-sync-lines { display: grid; gap: 2px; max-height: 220px; margin: 0; padding: 0; overflow-y: auto; list-style: none; font-family: "Noto Serif Ethiopic", var(--serif); font-size: 13px; }
+.lyrics-sync-lines li { display: flex; gap: 10px; padding: 3px 6px; border-radius: 6px; color: #8a8d84; }
+.lyrics-sync-lines li.timed { color: #2f3a31; }
+.lyrics-sync-lines li.next { background: #e8efe4; color: #213027; font-weight: 600; }
+.lyrics-sync-lines li.gap { height: 8px; }
+.lyrics-sync-time { flex: 0 0 56px; color: #75796f; font-family: var(--sans, inherit); font-size: 11px; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 560px) { .song-chooser { padding: 30px 18px 18px; } .song-ask h2, .song-chooser-head h2 { font-size: 24px; } }
+@media (prefers-reduced-motion: reduce) { .song-ask-notes { animation: none; } .lyric-line { transition: none; } .lyric-line.active { transform: none; } }
+
+/* Gift note: "✨ Suggest songs for my note". */
+.song-suggestions { display: grid; gap: 8px; margin: -4px 0 14px; }
+.song-suggest-button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 14px; border: 1px solid #d8cfb4; border-radius: 10px; background: linear-gradient(120deg, #fbf6e7, #f1f5ec); color: #30362f; text-align: left; cursor: pointer; }
+.song-suggest-button:hover:not(:disabled) { border-color: var(--green); }
+.song-suggest-button:disabled { opacity: .7; cursor: default; }
+.song-suggest-button > span:first-child { font-size: 20px; }
+.song-suggest-button > span:last-child { display: grid; gap: 2px; }
+.song-suggest-button small { color: #75796f; font-size: 11px; }
+.song-suggestion-list { display: grid; gap: 8px; }
+.song-suggestion-list.stale { opacity: .65; }
+.song-suggestion-source { margin: 2px 0 0; color: #8a6d3b; font-size: 11px; }
+.song-suggestion { --tibeb-a: #2f6b4f; display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-left: 4px solid var(--tibeb-a); border-radius: 10px; background: #fff; }
+.song-suggestion.chosen { border-color: var(--green); box-shadow: 0 0 0 1px var(--green); }
+.song-suggestion-reason { margin: 0; color: #4b5148; font-size: 12px; line-height: 1.5; }
+.song-suggestion-reason[lang="am"] { font-family: "Noto Serif Ethiopic", var(--serif); font-size: 13px; }
+.song-suggestion .song-player-compact { margin-top: 0; }
+.song-suggestion-none { margin: 0; color: #75796f; font-size: 12px; }
+
+/* "Songs that fit your note" pop-up, opened once the note is written. */
+.song-suggest-popup { overflow-y: auto; }
+.song-suggest-note { margin: 0 0 14px; padding: 10px 14px; border-left: 3px solid #2f7a4c; border-radius: 6px; background: #f4efe2; color: #3c463f; font: italic 15px/1.45 var(--serif); overflow-wrap: anywhere; }
+.song-suggest-loading { display: flex; align-items: center; gap: 10px; margin: 6px 0 14px; color: #4d5a50; font-size: 14px; }
+.song-suggest-popup .song-suggestion-list { margin-bottom: 4px; }
+.song-suggest-popup .song-suggestion-none { margin: 4px 0 10px; font-size: 13px; }
+.song-suggest-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; }
+.song-suggest-popup .privacy-note { margin: 12px 0 0; }

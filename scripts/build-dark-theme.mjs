@@ -27,6 +27,7 @@ const KEEP = [
   "reveal-photo",
   "hero-slide",         // product photos with their own background colours
   "viz",                // sales charts: dark colours chosen and validated by hand
+  "song-play-button",   // white play icon on the woven band's green, which stays
 ];
 
 // Declarations containing any of these values are left alone (flag stripes).

@@ -1,3 +1,42 @@
+# Changes — Music cards: songs with lyrics to send with a gift
+
+- **✨ Songs that fit the note:** as soon as the customer finishes the gift note (or picks a word card), a pop-up asks "Send {name} a song that fits your note?" and shows up to 3 songs, with "See all songs" and "No, thanks". A "Suggest songs for my note" button under the note asks again after changes. Up to 3 songs that fit it, each with a short reason in English and Amharic. With GEMINI_API_KEY set, Google Gemini picks them (the pop-up says the note is sent to Google); without a key, or if Gemini fails, a built-in matcher that knows feeling words in both languages answers instead.
+- **Admin → Music cards:** add songs (MP3 or WAV, up to 25 MB) with title, artist,
+  lyrics and words for the gift note.
+- **Only a clip is kept, at most half the song:** the admin picks the start and end
+  (or "First half", "Middle", "Second half") and plays the part before saving. The
+  server cuts it and stores only that clip; the rest is never saved or played, and
+  asking for more than half keeps half. MP3s are cut frame by frame at their original
+  quality (tags and the full-length header removed); WAVs get a short fade-in and
+  fade-out; the player fades the last seconds of every clip. Other formats (M4A, AAC…)
+  must be converted to MP3 to be trimmed. Admin shows each clip, e.g. "Clip 0:30–2:10
+  of 3:20".
+- **Or keep the whole song:** a "Keep the whole song (no trimming)" tick box stores the
+  file exactly as uploaded, in any audio format (MP3, M4A, AAC, OGG, WEBM, FLAC, WAV),
+  for songs the shop owns or is licensed to share in full. Admin shows "Whole song". The word cards (ፍቅር,
+  ናፍቆት, …) are the categories; "Use the card's words" copies a category's note.
+  Play, edit, replace the file, reorder, hide or delete. A song already sent with a
+  gift can't be deleted, only hidden, so its recipients can still play it.
+- **Shop:** a "Send a song with your gift" section with category chips (የፍቅር, የናፍቆት,
+  …), a player per song, its lyrics and "Send this song", which opens checkout at
+  the message step with the song chosen and its words on the note.
+- **Checkout:** opening "Add a message" pops up "🎶 Do you want to send a song to
+  {name}?". "Yes" opens the song picker (categories, a player and lyrics per song,
+  "Choose"); "No, thanks" goes on to the message. The message window shows the chosen
+  song with Change / Remove, or "Add a song for {name}". With a song, recording a
+  video or voice note is optional; a gift can carry a recording, a song, or both.
+- **Recipient:** after opening, the gift page plays the song with its lyrics following
+  along: the line being sung is highlighted and kept in the middle, and tapping a line
+  plays from there. It starts by itself when the gift has no recording.
+- **Admin → Music cards → Sync the lyrics with the song:** play the saved song and tap
+  (or press Space) as each line starts; the times are saved in the lyrics as
+  "[0:12.40] a line". Lyrics that aren't synced are spread over the song by line length.
+- **My orders** shows the song sent with each gift.
+- Database: `music_cards` table; `gifts.music_card_id`; a gift's recording columns may
+  be empty when it has a song (`database/migrations/017-music-cards.sql`, applied by
+  the app itself on start-up). Songs are stored in the database and stream with
+  byte ranges so phones can seek.
+- Only add songs and lyrics you have the right to share.
 # Changes — The home page picture shows the best sellers
 
 - The "A little something that says a lot" picture is now a slideshow of the 4

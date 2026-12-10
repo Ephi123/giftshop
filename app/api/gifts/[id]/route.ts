@@ -168,8 +168,20 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
           }
         }
       }
-      const media = await client.query<{ note: string; media_type: "video" | "audio"; media_content_type: string; media_file_name: string; media_data_base64: string }>(
-        "SELECT note, media_type, media_content_type, media_file_name, media_data_base64 FROM gifts WHERE id = $1",
+      const media = await client.query<{
+        note: string; media_type: "video" | "audio" | null; media_content_type: string | null;
+        media_file_name: string | null; media_data_base64: string | null;
+        song_id: string | null; song_title: string | null; song_artist: string | null; song_lyrics: string | null;
+        song_version: Date | null; song_category: string | null; song_category_symbol: string | null;
+      }>(
+        `SELECT gifts.note, gifts.media_type, gifts.media_content_type, gifts.media_file_name, gifts.media_data_base64,
+                songs.id::text AS song_id, songs.title AS song_title, songs.artist AS song_artist,
+                songs.lyrics AS song_lyrics, songs.audio_updated_at AS song_version,
+                word_cards.word AS song_category, word_cards.symbol AS song_category_symbol
+           FROM gifts
+           LEFT JOIN music_cards songs ON songs.id = gifts.music_card_id
+           LEFT JOIN word_cards ON word_cards.id = songs.word_card_id
+          WHERE gifts.id = $1`,
         [id],
       );
       await client.query("COMMIT");
@@ -183,8 +195,19 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         senderImage: gift.sender_image && /^data:image\/(jpeg|png|webp);base64,/.test(gift.sender_image) ? gift.sender_image : null,
         note: content.note,
         mediaType: content.media_type,
-        mediaName: content.media_file_name,
-        mediaData: `data:${content.media_content_type};base64,${content.media_data_base64}`,
+        mediaName: content.media_file_name || "",
+        mediaData: content.media_type && content.media_data_base64
+          ? `data:${content.media_content_type};base64,${content.media_data_base64}`
+          : "",
+        song: content.song_id ? {
+          id: content.song_id,
+          title: content.song_title || "",
+          artist: content.song_artist || "",
+          lyrics: content.song_lyrics || "",
+          category: content.song_category || "",
+          categorySymbol: content.song_category_symbol || "",
+          audioVersion: content.song_version ? new Date(content.song_version).getTime() : 0,
+        } : null,
         items,
         replies,
         replyToken: createGiftReplyToken(id),

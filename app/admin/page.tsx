@@ -7,6 +7,7 @@ import { useSession } from "next-auth/react";
 import SiteHeader from "../components/SiteHeader";
 import GiftQrCard from "../components/GiftQrCard";
 import WordCardsAdmin from "./WordCardsAdmin";
+import MusicCardsAdmin from "./MusicCardsAdmin";
 import AdminSales from "./AdminSales";
 import OrderTracking from "../components/OrderTracking";
 import { CharacterCount, FieldError, FieldHint, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
@@ -173,7 +174,7 @@ export default function AdminPage() {
   const [temporaryPassword, setTemporaryPassword] = useState<{ userId: string; value: string } | null>(null);
   const [siteOrigin, setSiteOrigin] = useState("");
   const [orderDrafts, setOrderDrafts] = useState<Record<string, OrderDraft>>({});
-  const [activeTab, setActiveTab] = useState<"products" | "orders" | "delivery" | "users" | "cards" | "sales">("orders");
+  const [activeTab, setActiveTab] = useState<"products" | "orders" | "delivery" | "users" | "cards" | "music" | "sales">("orders");
   const [productPage, setProductPage] = useState(1);
   const [printingOrderId, setPrintingOrderId] = useState("");
   // Orders whose live tracking panel is open.
@@ -889,6 +890,7 @@ export default function AdminPage() {
             <button type="button" className={activeTab === "users" ? "selected" : ""} onClick={() => { setUserPage(1); setActiveTab("users"); }} role="tab" aria-selected={activeTab === "users"}>Users <span>{usersTotal}</span></button>
             <button type="button" className={activeTab === "sales" ? "selected" : ""} onClick={() => setActiveTab("sales")} role="tab" aria-selected={activeTab === "sales"}>Sales</button>
             <button type="button" className={activeTab === "cards" ? "selected" : ""} onClick={() => setActiveTab("cards")} role="tab" aria-selected={activeTab === "cards"}>Word cards</button>
+            <button type="button" className={activeTab === "music" ? "selected" : ""} onClick={() => setActiveTab("music")} role="tab" aria-selected={activeTab === "music"}>Music cards</button>
           </div>
           {activeTab === "products" && <button type="button" className="button button-dark" onClick={startNewProduct}>Add a product <span>+</span></button>}
         </div>
@@ -1105,6 +1107,8 @@ export default function AdminPage() {
           </div>
         ) : activeTab === "cards" ? (
           <WordCardsAdmin />
+        ) : activeTab === "music" ? (
+          <MusicCardsAdmin />
         ) : activeTab === "sales" ? (
           <AdminSales />
         ) : activeTab === "users" ? (

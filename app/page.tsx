@@ -1,6 +1,6 @@
 "use client";
 
-import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
+import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { QRCodeSVG } from "qrcode.react";
 import { translator } from "./lib/i18n";
@@ -11,6 +11,11 @@ import MessageRecorder from "./components/MessageRecorder";
 import { usePreferences } from "./components/Preferences";
 import { usePricing } from "./lib/usePricing";
 import { DEFAULT_WORD_CARDS, isWordCard, type WordCard } from "./lib/wordCards";
+import { isMusicCard, musicAudioUrl, plainLyrics, type MusicCard, type MusicCategory } from "./lib/musicCards";
+import SongPlayer from "./components/SongPlayer";
+import SongChooser from "./components/SongChooser";
+import SongSuggestions, { noteReadyForSongs } from "./components/SongSuggestions";
+import SongSuggestPopup from "./components/SongSuggestPopup";
 import { CharacterCount, FieldError, FieldHint, SubmitButton, readApiError, useFormValidation } from "./components/form";
 import { limits, validateDelivery, validateGiftMessage } from "./lib/validation";
 import {
@@ -116,9 +121,20 @@ export default function Home() {
   const [mediaPreview, setMediaPreview] = useState("");
   const [notifyRecipient, setNotifyRecipient] = useState(true);
   const deliveryForm = useFormValidation(delivery, validateDelivery);
+  // A song picked from the music cards; with one, the recording is optional.
+  const [selectedSong, setSelectedSong] = useState<MusicCard | null>(null);
+  // The song pop-up over the message window: asking first, or straight to the songs.
+  const [songChooser, setSongChooser] = useState<"ask" | "pick" | null>(null);
+  // The note the "songs that fit your note" pop-up is open for, and the last note it was offered for.
+  const [songSuggestNote, setSongSuggestNote] = useState<string | null>(null);
+  const offeredSongsFor = useRef("");
   const giftForm = useFormValidation(
-    { note, unlockAt, media: mediaFile ? { type: mediaFile.type, size: mediaFile.size } : null },
-    (values) => validateGiftMessage({ ...values, unlockAt: values.unlockAt ? new Date(values.unlockAt).toISOString() : "" }),
+    { note, unlockAt, media: mediaFile ? { type: mediaFile.type, size: mediaFile.size } : null, song: selectedSong?.id || "" },
+    ({ song, ...values }) => validateGiftMessage({
+      ...values,
+      requireMedia: !song,
+      unlockAt: values.unlockAt ? new Date(values.unlockAt).toISOString() : "",
+    }),
   );
   const customer: CustomerAccount | null = session?.user?.id && session.user.phoneVerified
     ? {
@@ -147,6 +163,45 @@ export default function Home() {
       });
     return () => { cancelled = true; };
   }, []);
+
+  // Songs from Admin → Music cards, grouped by their word card category.
+  const [musicCards, setMusicCards] = useState<MusicCard[]>([]);
+  const [songCategory, setSongCategory] = useState("all");
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/music-cards", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error("unavailable"))))
+      .then((result: unknown) => { if (!cancelled) setMusicCards(Array.isArray(result) ? result.filter(isMusicCard) : []); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
+  const songCategories = useMemo(() => {
+    const seen = new Map<string, MusicCategory>();
+    for (const song of musicCards) if (song.category && !seen.has(song.category.id)) seen.set(song.category.id, song.category);
+    return [...seen.values()];
+  }, [musicCards]);
+  const shownSongs = songCategory === "all"
+    ? musicCards
+    : musicCards.filter((song) => (song.category?.id || "other") === songCategory);
+  // Words from a card or a song may be swapped for another's; the customer's own words stay.
+  const presetNotes = useMemo(
+    () => new Set([...wordCards.map((card) => card.note), ...musicCards.map((song) => song.note)].filter(Boolean)),
+    [wordCards, musicCards],
+  );
+
+  // Once the note is written, offer songs that fit it (once per note, and not when one is chosen).
+  function offerSongsFor(text: string) {
+    const words = text.trim();
+    if (!musicCards.length || selectedSong || !noteReadyForSongs(words) || offeredSongsFor.current === words) return;
+    offeredSongsFor.current = words;
+    setSongChooser(null);
+    setSongSuggestNote(words);
+  }
+
+  function chooseSong(song: MusicCard | null) {
+    setSelectedSong(song);
+    if (song?.note && (!note.trim() || presetNotes.has(note.trim()))) setNote(song.note);
+  }
 
   useEffect(() => {
     try {
@@ -348,6 +403,21 @@ export default function Home() {
       // Go straight to the message step, with the note already filled in.
       setRecipient(delivery.recipientName.trim());
       setComposerOpen(true);
+      offerSongsFor(words);
+    }
+  }
+
+  function applySong(song: MusicCard) {
+    chooseSong(song);
+    if (cartItems.length === 0) {
+      setNotice(t("Your song is ready. Choose a gift for it, then add your message at checkout."));
+      document.querySelector("#shop")?.scrollIntoView({ behavior: "smooth" });
+      return;
+    }
+    beginCheckout();
+    if (customer) {
+      setRecipient(delivery.recipientName.trim());
+      setComposerOpen(true);
     }
   }
 
@@ -359,6 +429,8 @@ export default function Home() {
     setCheckoutError("");
     setRecipient(delivery.recipientName.trim());
     setComposerOpen(true);
+    // Songs are offered once the note is written (straight away if it already is).
+    offerSongsFor(note);
   }
 
   function placeOrder(event: FormEvent<HTMLFormElement>) {
@@ -450,6 +522,7 @@ export default function Home() {
 
   function resetComposerFields() {
     setGift(null);
+    setSelectedSong(null);
     setMediaFile(null);
     setMediaData("");
     setNote("");
@@ -508,7 +581,7 @@ export default function Home() {
       return;
     }
     if (!giftForm.check(event)) return;
-    if (!mediaFile || !mediaData) {
+    if ((mediaFile && !mediaData) || (!mediaFile && !selectedSong)) {
       setFormError(t("Your file is still loading. Try again in a moment."));
       return;
     }
@@ -517,9 +590,10 @@ export default function Home() {
       recipient: recipient.trim() || delivery.recipientName.trim(),
       note: note.trim(),
       unlockAt: new Date(unlockAt).toISOString(),
-      mediaName: mediaFile.name,
-      mediaType: mediaFile.type.startsWith("video/") ? "video" : "audio",
-      mediaData,
+      mediaName: mediaFile ? mediaFile.name : "",
+      mediaType: mediaFile ? (mediaFile.type.startsWith("video/") ? "video" : "audio") : null,
+      mediaData: mediaFile ? mediaData : "",
+      ...(selectedSong ? { songId: selectedSong.id, songTitle: selectedSong.title } : {}),
       notifyRecipient,
     };
     setGift(record);
@@ -527,6 +601,9 @@ export default function Home() {
 
   function closeComposer() {
     setComposerOpen(false);
+    setSongChooser(null);
+    setSongSuggestNote(null);
+    offeredSongsFor.current = "";
     resetComposerFields();
   }
 
@@ -751,6 +828,59 @@ export default function Home() {
         </div>
       </section>}
 
+      {musicCards.length > 0 && <section className="music-section" id="songs" aria-labelledby="songs-title">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow">{t("Send a song with your gift")}</p>
+            <h2 id="songs-title">{t("When words aren't enough,")}<br /><em>{t("let a song say it.")}</em></h2>
+          </div>
+          <p className="section-aside">{t("Play a song, read its lyrics, and send it with your gift.")}<br />{t("They hear it when they open your message.")}</p>
+        </div>
+        {songCategories.length > 0 && (
+          <div className="music-categories" role="group" aria-label={t("Song categories")}>
+            <button type="button" className={`category-chip${songCategory === "all" ? " active" : ""}`} aria-pressed={songCategory === "all"} onClick={() => setSongCategory("all")}>{t("All songs")}</button>
+            {songCategories.map((category) => (
+              <button
+                type="button"
+                key={category.id}
+                className={`category-chip${songCategory === category.id ? " active" : ""}`}
+                aria-pressed={songCategory === category.id}
+                onClick={() => setSongCategory(category.id)}
+              >
+                {category.symbol && <span aria-hidden="true">{category.symbol} </span>}<span lang="am">የ{category.word}</span>
+                {lang !== "am" && category.meaningEn && <small> · {category.meaningEn}</small>}
+              </button>
+            ))}
+            {musicCards.some((song) => !song.category) && (
+              <button type="button" className={`category-chip${songCategory === "other" ? " active" : ""}`} aria-pressed={songCategory === "other"} onClick={() => setSongCategory("other")}>{t("Other songs")}</button>
+            )}
+          </div>
+        )}
+        <div className="music-grid">
+          {shownSongs.map((song) => {
+            const chosen = selectedSong?.id === song.id;
+            return (
+              <article className={`music-card feeling-${song.category?.colour || "green"}${chosen ? " chosen" : ""}`} key={song.id}>
+                {song.category && <span className="music-card-category" lang="am">{song.category.symbol} የ{song.category.word}</span>}
+                <h3>{song.title}</h3>
+                {song.artist && <p className="music-card-artist">{song.artist}</p>}
+                <SongPlayer src={musicAudioUrl(song)} title={song.title} playLabel={t("Play")} pauseLabel={t("Pause")} />
+                {song.note && <p className="feeling-note" lang="am">“{song.note}”</p>}
+                {song.lyrics && (
+                  <details className="song-lyrics">
+                    <summary>{t("Lyrics")}</summary>
+                    <p lang="am">{plainLyrics(song.lyrics)}</p>
+                  </details>
+                )}
+                <button type="button" className="music-card-send" onClick={() => applySong(song)} aria-pressed={chosen}>
+                  {chosen ? t("Chosen for your gift ✓") : <>{t("Send this song")} <span aria-hidden="true">→</span></>}
+                </button>
+              </article>
+            );
+          })}
+        </div>
+      </section>}
+
       <section className="keepsake-section" id="story">
         <div className="keepsake-art">
           {/* Photo: Unsplash (images.unsplash.com/photo-1523693916903-027d144a2b7d), Unsplash License. */}
@@ -890,13 +1020,16 @@ export default function Home() {
               {checkoutGift ? (
                 <div className="attached-gift">
                   <span className="attached-gift-icon">✓</span>
-                  <div><b>{checkoutGift.mediaType === "video" ? t("Video message") : t("Voice message")} · {checkoutGift.mediaName}</b><small>{t("Opens {date}", { date: new Date(checkoutGift.unlockAt).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" }) })} · {t("we print a QR card for the parcel")}</small></div>
+                  <div><b>{[
+                    checkoutGift.mediaType ? `${checkoutGift.mediaType === "video" ? t("Video message") : t("Voice message")} · ${checkoutGift.mediaName}` : "",
+                    checkoutGift.songTitle ? `♪ ${checkoutGift.songTitle}` : "",
+                  ].filter(Boolean).join(" + ")}</b><small>{t("Opens {date}", { date: new Date(checkoutGift.unlockAt).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" }) })} · {t("we print a QR card for the parcel")}</small></div>
                   <button type="button" onClick={() => setCheckoutGift(null)}>{t("Remove")}</button>
                 </div>
               ) : (
                 <button type="button" className="attach-gift-button" onClick={openGiftComposer}>
                   <span className="attach-gift-plus">+</span>
-                  <span><b>{t("Add a message for them")}</b><small>{t("Record or upload a video or voice note. They scan the QR on the parcel to open it.")}</small></span>
+                  <span><b>{t("Add a message for them")}</b><small>{t("Record a video or voice note, or send a song. They scan the QR on the parcel to open it.")}</small></span>
                   <span className="attach-gift-arrow">↗</span>
                 </button>
               )}
@@ -940,7 +1073,16 @@ export default function Home() {
                     <input value={recipient} onChange={(event) => setRecipient(event.target.value)} placeholder={delivery.recipientName || t("Who is this little surprise for?")} maxLength={limits.recipientName.max} />
                   </label>
                   <label className="field-label">{t("Your note")} <span>{t("OPTIONAL")}</span>
-                    <textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder={t("A few words to go with your message...")} rows={2} maxLength={limits.giftNote.max} {...giftForm.field("note", "gift")} />
+                    <textarea
+                      value={note}
+                      onChange={(event) => setNote(event.target.value)}
+                      onBlur={(event) => {
+                        // Finished writing: offer songs, unless they went straight to "Review message".
+                        const next = event.relatedTarget as HTMLElement | null;
+                        if (next?.closest?.('button[type="submit"]')) return;
+                        offerSongsFor(event.target.value);
+                      }}
+                      placeholder={t("A few words to go with your message...")} rows={2} maxLength={limits.giftNote.max} {...giftForm.field("note", "gift")} />
                     <CharacterCount value={note} max={limits.giftNote.max} />
                     <FieldError idPrefix="gift" name="note" message={giftForm.errors.note} />
                   </label>
@@ -955,12 +1097,44 @@ export default function Home() {
                             className={`note-word-chip feeling-${card.colour}${note === card.note ? " selected" : ""}`}
                             aria-pressed={note === card.note}
                             title={card.note}
-                            onClick={() => setNote(card.note)}
+                            onClick={() => { setNote(card.note); offerSongsFor(card.note); }}
                           >
                             {card.symbol && <span aria-hidden="true">{card.symbol}</span>} <b lang="am">{card.word}</b>
                           </button>
                         ))}
                       </div>
+                    </div>
+                  )}
+                  <SongSuggestions
+                    note={note}
+                    recipient={(recipient.trim() || delivery.recipientName.trim()).split(" ")[0] || ""}
+                    songs={musicCards}
+                    selectedId={selectedSong?.id}
+                    lang={lang}
+                    t={t}
+                    onChoose={(song) => setSelectedSong(song)}
+                  />
+                  {musicCards.length > 0 && (
+                    <div className="composer-song">
+                      <span className="composer-song-label">{t("Send a song")} <small>{t("OPTIONAL")}</small></span>
+                      {selectedSong ? (
+                        <div className={`composer-song-chosen feeling-${selectedSong.category?.colour || "green"}`}>
+                          <div className="composer-song-title">
+                            <span aria-hidden="true">🎶</span>
+                            <span><b>{selectedSong.title}</b>{selectedSong.artist && <small>{selectedSong.artist}</small>}</span>
+                            <button type="button" className="text-button" onClick={() => setSongChooser("pick")}>{t("Change")}</button>
+                            <button type="button" className="text-button" onClick={() => chooseSong(null)}>{t("Remove")}</button>
+                          </div>
+                          <SongPlayer key={selectedSong.id} src={musicAudioUrl(selectedSong)} title={selectedSong.title} playLabel={t("Play")} pauseLabel={t("Pause")} preload="metadata" />
+                        </div>
+                      ) : (
+                        <button type="button" className="composer-song-add" onClick={() => setSongChooser("pick")}>
+                          <span aria-hidden="true">🎵</span>
+                          <span><b>{t("Add a song for {name}", { name: (recipient.trim() || delivery.recipientName.trim()).split(" ")[0] || t("them") })}</b><small>{t("They hear it with the lyrics when they open your gift.")}</small></span>
+                          <span aria-hidden="true">↗</span>
+                        </button>
+                      )}
+                      {selectedSong && !mediaFile && <small className="composer-song-hint">{t("With a song, your own video or voice note is optional. Add one too if you like.")}</small>}
                     </div>
                   )}
                   <div className={`media-picker${giftForm.errors.media ? " invalid" : ""}`}>
@@ -1004,7 +1178,7 @@ export default function Home() {
                       <small>{t("When a delivery person accepts the order, we text {phone} that a gift is on its way, with a link to confirm or change the delivery location. Untick to keep it a complete surprise (they won't be asked to confirm the location).", { phone: delivery.phone.trim() || t("their phone") })}</small>
                     </span>
                   </label>
-                  {formError && mediaFile && <p className="form-error" role="alert">{formError}</p>}
+                  {formError && (mediaFile || selectedSong) && <p className="form-error" role="alert">{formError}</p>}
                   <button className="button button-dark form-submit" type="submit">{t("Review message")} <span>↗</span></button>
                   <p className="privacy-note">{t("It opens only after delivery: they scan the QR card and type the code we text to their phone.")}</p>
                 </form>
@@ -1015,7 +1189,7 @@ export default function Home() {
                 <h2>{t("Made with")} <em>{t("love.")}</em></h2>
                 <p className="created-description">{t("Attach this message to your order. Its QR is created after you place the gift order.")}</p>
                 <div className="staged-gift-summary">
-                  <b>{gift.mediaName}</b>
+                  <b>{[gift.mediaName, gift.songTitle ? `♪ ${gift.songTitle}` : ""].filter(Boolean).join(" + ")}</b>
                   <span>{t("For {name}", { name: gift.recipient || delivery.recipientName || t("your recipient") })}</span>
                   <span>{t("Opens {date}", { date: new Date(gift.unlockAt).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" }) })}</span>
                   <span>{gift.notifyRecipient === false ? t("No SMS: it stays a complete surprise") : t("We'll text them when it's on its way, with a link to confirm where to deliver it")}</span>
@@ -1028,6 +1202,32 @@ export default function Home() {
               </div>
             )}
           </section>
+          {songSuggestNote !== null && (
+            <SongSuggestPopup
+              note={songSuggestNote}
+              recipientName={recipient.trim() || delivery.recipientName.trim()}
+              songs={musicCards}
+              selectedId={selectedSong?.id}
+              lang={lang}
+              t={t}
+              onChoose={(song) => { chooseSong(song); setSongSuggestNote(null); }}
+              onBrowse={() => { setSongSuggestNote(null); setSongChooser("pick"); }}
+              onClose={() => setSongSuggestNote(null)}
+            />
+          )}
+          {songChooser && (
+            <SongChooser
+              songs={musicCards}
+              categories={songCategories}
+              recipientName={recipient.trim() || delivery.recipientName.trim()}
+              stage={songChooser}
+              selectedId={selectedSong?.id}
+              lang={lang}
+              t={t}
+              onChoose={(song) => { chooseSong(song); setSongChooser(null); }}
+              onSkip={() => setSongChooser(null)}
+            />
+          )}
         </div>
       )}
     </main>

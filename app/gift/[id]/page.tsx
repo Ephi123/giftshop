@@ -8,6 +8,9 @@ import DeliveryLocationCard from "../../components/DeliveryLocationCard";
 import { FloatingPetals, GiftPhotos, MesobReveal, type RevealItem } from "../../components/GiftReveal";
 import { celebrate } from "../../components/celebrate";
 import { PreferenceToggles, usePreferences } from "../../components/Preferences";
+import SongPlayer, { type SongPlayerHandle } from "../../components/SongPlayer";
+import { musicAudioUrl } from "../../lib/musicCards";
+import SyncedLyrics from "../../components/SyncedLyrics";
 import type { GiftReply } from "../../lib/shop";
 
 type Stage = "on-the-way" | "delivered" | "waiting" | "open";
@@ -30,9 +33,11 @@ type GiftSummary = {
 type OpenedGift = GiftSummary & {
   senderImage: string | null;
   note: string;
-  mediaType: "video" | "audio";
+  /** null when the gift carries only a song. */
+  mediaType: "video" | "audio" | null;
   mediaName: string;
   mediaData: string;
+  song?: { id: string; title: string; artist: string; lyrics: string; category: string; categorySymbol: string; audioVersion: number } | null;
   items?: RevealItem[];
   replies?: GiftReply[];
   replyToken: string;
@@ -79,6 +84,9 @@ export default function GiftPage() {
   const [demoCode, setDemoCode] = useState("");
   const [sending, setSending] = useState(false);
   const mediaRef = useRef<HTMLVideoElement & HTMLAudioElement>(null);
+  const songRef = useRef<SongPlayerHandle>(null);
+  // Where the song is, so its lyrics can follow along.
+  const [songClock, setSongClock] = useState({ time: 0, duration: 0, started: false });
 
   const load = useCallback(async () => {
     try {
@@ -185,7 +193,10 @@ export default function GiftPage() {
     setRevealing(false);
     // Start the message once the gift is out of the mesob; if the browser blocks
     // autoplay with sound, the controls are right there.
-    window.setTimeout(() => void mediaRef.current?.play().catch(() => undefined), 300);
+    window.setTimeout(() => {
+      if (mediaRef.current) void mediaRef.current.play().catch(() => undefined);
+      else songRef.current?.play();
+    }, 300);
   }
 
   function messageEnded() {
@@ -236,16 +247,53 @@ export default function GiftPage() {
         <Bi as="h1" am={recipient ? `${recipient}፣ ይህ ስጦታ ለእርስዎ ነው 🎁` : "ይህ ስጦታ ለእርስዎ ነው 🎁"} en={recipient ? `${recipient}, this is for you` : "This is for you"} />
         <GiftPhotos items={items} />
         {gift.note && <p className="recipient-note">{gift.note}</p>}
-        <div className="recipient-media-frame">
-          {gift.mediaType === "video" ? (
-            <video ref={mediaRef} className="recipient-media" src={gift.mediaData} controls playsInline onEnded={messageEnded} />
-          ) : (
-            <div className="recipient-audio-wrap">
-              <span className="audio-wave" aria-hidden="true">{Array.from({ length: 14 }, (_, index) => <i key={index} style={{ animationDelay: `${(index % 7) * 0.11}s` }} />)}</span>
-              <audio ref={mediaRef} className="recipient-audio" src={gift.mediaData} controls onEnded={messageEnded} />
-            </div>
-          )}
-        </div>
+        {gift.mediaType && gift.mediaData && (
+          <div className="recipient-media-frame">
+            {gift.mediaType === "video" ? (
+              <video ref={mediaRef} className="recipient-media" src={gift.mediaData} controls playsInline onEnded={messageEnded} />
+            ) : (
+              <div className="recipient-audio-wrap">
+                <span className="audio-wave" aria-hidden="true">{Array.from({ length: 14 }, (_, index) => <i key={index} style={{ animationDelay: `${(index % 7) * 0.11}s` }} />)}</span>
+                <audio ref={mediaRef} className="recipient-audio" src={gift.mediaData} controls onEnded={messageEnded} />
+              </div>
+            )}
+          </div>
+        )}
+        {gift.song && (
+          <section className="recipient-song" aria-label={gift.song.title}>
+            <Bi as="span" className="recipient-song-label" am={sender ? `🎶 ${sender} ይህን ዘፈን ልከውልዎታል` : "🎶 ዘፈን ተልኮልዎታል"} en={sender ? `🎶 ${sender} sent you this song` : "🎶 A song for you"} />
+            {gift.song.category && <span className="music-card-category" lang="am">{gift.song.categorySymbol} የ{gift.song.category}</span>}
+            <h2>{gift.song.title}</h2>
+            {gift.song.artist && <p className="music-card-artist">{gift.song.artist}</p>}
+            <SongPlayer
+              ref={songRef}
+              src={musicAudioUrl({ id: gift.song.id, audioVersion: gift.song.audioVersion })}
+              title={gift.song.title}
+              playLabel={t("Play")}
+              pauseLabel={t("Pause")}
+              preload="metadata"
+              onEnded={gift.mediaType ? undefined : messageEnded}
+              onTime={(time, duration) => setSongClock((clock) => ({
+                time,
+                duration: Number.isFinite(duration) ? duration : clock.duration,
+                started: clock.started || time > 0,
+              }))}
+            />
+            {gift.song.lyrics && (
+              <div className="recipient-lyrics">
+                <Bi as="span" className="recipient-lyrics-label" am="🎤 ግጥሙ ከዘፈኑ ጋር" en="Sing along" />
+                <SyncedLyrics
+                  lyrics={gift.song.lyrics}
+                  time={songClock.time}
+                  duration={songClock.duration}
+                  started={songClock.started}
+                  onSeek={(seconds) => songRef.current?.seek(seconds)}
+                  seekLabel={t("Play from here")}
+                />
+              </div>
+            )}
+          </section>
+        )}
         <span className="recipient-media-caption">{t("TAKE A MOMENT. THIS ONE'S FOR YOU.")}</span>
         <ThankYouReply
           giftId={params.id}
@@ -294,7 +342,7 @@ export default function GiftPage() {
       <>
         <span className="recipient-emoji recipient-emoji-bounce" aria-hidden="true">🎉</span>
         <Bi as="h1" am={recipient ? `${recipient}፣ ስጦታዎ ደርሷል!` : "ስጦታዎ ደርሷል!"} en={recipient ? `${recipient}, your gift has arrived!` : "Your gift has arrived!"} />
-        {sender && <Bi am={`💝 ${sender} የቪዲዮ ወይም የድምፅ መልዕክት ትተውልዎታል።`} en={`💝 ${sender} left you a video or voice message.`} />}
+        {sender && <Bi am={`💝 ${sender} የግል መልዕክት ትተውልዎታል።`} en={`💝 ${sender} left you a private message.`} />}
         {codeSentTo ? openCodeForm : (
           <>
             <Bi am={`🔒 መልዕክቱ የግል ነው። ለመክፈት ወደ ${summary.phoneHint || "ስልክዎ"} ኮድ እንልካለን።`} en={`🔒 The message is private. To open it, we'll text a code to ${summary.phoneHint || "your phone"}.`} />

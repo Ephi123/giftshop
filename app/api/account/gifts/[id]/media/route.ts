@@ -4,9 +4,9 @@ import { getDb } from "../../../../../lib/server/db";
 import { mediaResponse } from "../../../../../lib/server/giftReplies";
 
 type GiftMediaRow = {
-  media_data_base64: string;
-  media_content_type: string;
-  media_type: "video" | "audio";
+  media_data_base64: string | null;
+  media_content_type: string | null;
+  media_type: "video" | "audio" | null;
 };
 
 export async function GET(
@@ -31,6 +31,10 @@ export async function GET(
     );
     const gift = result.rows[0];
     if (!gift) return NextResponse.json({ error: "Gift not found." }, { status: 404 });
+    // A gift sent with only a song has no recording.
+    if (!gift.media_type || !gift.media_content_type || !gift.media_data_base64) {
+      return NextResponse.json({ error: "This gift has no recorded message." }, { status: 404 });
+    }
     if (!gift.media_content_type.startsWith(`${gift.media_type}/`)) {
       return NextResponse.json({ error: "Gift media is unavailable." }, { status: 500 });
     }

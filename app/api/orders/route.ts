@@ -162,6 +162,8 @@ export async function GET(request: Request) {
               gifts.id::text AS gift_id, gifts.recipient_name AS gift_recipient_name,
               gifts.note AS gift_note, gifts.unlock_at AS gift_unlock_at,
               gifts.media_type AS gift_media_type, gifts.media_file_name AS gift_media_name,
+              gift_songs.id::text AS gift_song_id, gift_songs.title AS gift_song_title,
+              gift_songs.artist AS gift_song_artist, gift_songs.audio_updated_at AS gift_song_version,
               gifts.opened_at AS gift_opened_at, gifts.message_code AS gift_message_code,
               gifts.recipient_notified_at AS gift_recipient_notified_at
          FROM orders
@@ -169,6 +171,7 @@ export async function GET(request: Request) {
          JOIN customer_profiles profiles ON profiles.user_id = orders.customer_id
          LEFT JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
          LEFT JOIN gifts ON gifts.order_id = orders.id
+         LEFT JOIN music_cards gift_songs ON gift_songs.id = gifts.music_card_id
          ${filter}
         ORDER BY orders.placed_at DESC`,
       isAdmin ? [] : [session.user.id],
@@ -262,8 +265,16 @@ export async function GET(request: Request) {
           recipient: row.gift_recipient_name,
           note: row.gift_note,
           unlockAt: new Date(row.gift_unlock_at).toISOString(),
-          mediaType: row.gift_media_type,
-          mediaName: row.gift_media_name,
+          mediaType: row.gift_media_type || null,
+          mediaName: row.gift_media_name || "",
+          ...(row.gift_song_id ? {
+            song: {
+              id: row.gift_song_id,
+              title: row.gift_song_title,
+              artist: row.gift_song_artist || "",
+              audioVersion: new Date(row.gift_song_version).getTime(),
+            },
+          } : {}),
           replies: repliesByGift.get(row.gift_id) || [],
         },
       } : {}),
@@ -329,9 +340,17 @@ export async function POST(request: Request) {
     }
     gift.note = gift.note.trim();
     gift.mediaName = gift.mediaName.replace(/[^\p{L}\p{N} ._()-]/gu, "_").slice(0, 120) || "gift-message";
+    if (gift.songId !== undefined && !/^[0-9a-f-]{36}$/i.test(gift.songId)) {
+      return NextResponse.json({ error: "The chosen song is no longer available." }, { status: 400 });
+    }
   }
-  const giftContentType = gift?.mediaData.match(/^data:((?:video|audio)\/[a-z0-9.+-]+);base64,/i)?.[1];
-  if (gift && !giftContentType?.toLowerCase().startsWith(`${gift.mediaType}/`)) {
+  // A gift carries a recording, a song, or both.
+  const giftHasMedia = Boolean(gift?.mediaData);
+  if (gift && !giftHasMedia && !gift.songId) {
+    return NextResponse.json({ error: "Add a video or voice note, or choose a song." }, { status: 400 });
+  }
+  const giftContentType = giftHasMedia ? gift?.mediaData.match(/^data:((?:video|audio)\/[a-z0-9.+-]+);base64,/i)?.[1] : undefined;
+  if (gift && giftHasMedia && (!gift.mediaType || !giftContentType?.toLowerCase().startsWith(`${gift.mediaType}/`))) {
     return NextResponse.json({ error: "The attached gift media format is invalid." }, { status: 400 });
   }
 
@@ -462,9 +481,16 @@ export async function POST(request: Request) {
     if (gift && giftId) {
       // The gift opens with its gift code now; the old password column gets an unguessable value.
       const passwordHash = await hashGiftPassword(randomBytes(24).toString("base64url"));
-      const mediaBase64 = gift.mediaData.split(",", 2)[1] || "";
-      const mediaSize = Buffer.from(mediaBase64, "base64").length;
-      if (!mediaSize || mediaSize > limits.giftMediaBytes) throw new Error("Attached media data is invalid.");
+      const mediaBase64 = giftHasMedia ? gift.mediaData.split(",", 2)[1] || "" : "";
+      const mediaSize = giftHasMedia ? Buffer.from(mediaBase64, "base64").length : 0;
+      if (giftHasMedia && (!mediaSize || mediaSize > limits.giftMediaBytes)) throw new Error("Attached media data is invalid.");
+      if (gift.songId) {
+        const song = await client.query("SELECT 1 FROM music_cards WHERE id = $1 AND is_active", [gift.songId]);
+        if (!song.rowCount) {
+          await client.query("ROLLBACK");
+          return NextResponse.json({ error: "The chosen song is no longer available. Choose another one." }, { status: 409 });
+        }
+      }
       // A fresh code is checked first; 32^8 codes make a clash very unlikely.
       for (let attempt = 0; attempt < 5 && !giftCode; attempt += 1) {
         const candidate = newGiftCode();
@@ -475,12 +501,15 @@ export async function POST(request: Request) {
       await client.query(
         `INSERT INTO gifts
            (id, order_id, recipient_name, note, password_hash, unlock_at, media_type, media_content_type,
-            media_file_name, media_storage_key, media_data_base64, media_size_bytes, message_code, notify_recipient)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+            media_file_name, media_storage_key, media_data_base64, media_size_bytes, message_code, notify_recipient,
+            music_card_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
         [
-          giftId, orderId, delivery.recipientName, gift.note, passwordHash,
-          gift.unlockAt, gift.mediaType, giftContentType, gift.mediaName, `postgres:${giftId}`,
-          mediaBase64, mediaSize, giftCode, gift.notifyRecipient !== false,
+          giftId, orderId, delivery.recipientName, gift.note, passwordHash, gift.unlockAt,
+          giftHasMedia ? gift.mediaType : null, giftHasMedia ? giftContentType : null,
+          giftHasMedia ? gift.mediaName : null, giftHasMedia ? `postgres:${giftId}` : null,
+          giftHasMedia ? mediaBase64 : null, giftHasMedia ? mediaSize : null,
+          giftCode, gift.notifyRecipient !== false, gift.songId || null,
         ],
       );
     }
