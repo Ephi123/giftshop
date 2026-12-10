@@ -1,3 +1,22 @@
+# Changes — Admin sales dashboard
+
+- **Admin → Sales** (new tab), for the last 30 days, 90 days, 12 months or all time:
+  - Tiles: products sold, orders, sales in birr, best category, best holiday, and
+    how many products are sold out right now.
+  - **Products sold per day** (per week past ~3 months), with orders and sales on hover.
+  - **Holidays that sell most** (all time): products sold in the 7 days up to
+    Enkutatash, Meskel, Genna, Timket, Valentine's Day, Adwa, Fasika, Eid al-Fitr
+    and Eid al-Adha, with how that compares to a usual week (e.g. "2.1× usual") and
+    each year's figure on hover. A holiday shows once its week has passed since the
+    first sale.
+  - **Categories that sell most**, with their share.
+  - Every chart has "Show as table"; colours work in light and dark mode.
+- Sales = paid orders plus orders placed to pay on delivery; unpaid online orders
+  and cancelled ones are left out. Days are Addis Ababa days.
+- Holiday dates: Ethiopian holidays by their Gregorian dates (moving a day in
+  Ethiopian leap years), Fasika calculated, Eid dates listed for 2023–2030 in
+  `app/lib/holidays.ts` (add later years there).
+
 # Changes — Automatic delivery updates and live tracking
 
 - **Assigning a driver** (Admin → order → Delivery person) texts them "new delivery

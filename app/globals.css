@@ -1589,3 +1589,48 @@ h1.bilingual .bilingual-en { font-size: .55em; font-style: italic; }
 .profile-menu-panel .profile-menu-alerts { width: 100%; color: #2f6b4f; font-weight: 600; }
 .profile-menu-alerts-note { display: block; padding: 6px 10px; color: #8a8c84; font-size: 10px; }
 @media (prefers-reduced-motion: reduce) { .tracking-live-dot, .notification-toast { animation: none; } }
+/* Admin → Sales charts. Colours by role; dark values chosen, not inverted
+   ("viz" is on the dark-theme generator's keep list). Bars: #257de0 light /
+   #338ced dark, both validated against their surface. */
+.viz-root { --viz-surface: #ffffff; --viz-ink: #191919; --viz-ink-2: #666666; --viz-grid: #e7e7e7; --viz-axis: #c2c2c2; --viz-bar: #257de0; --viz-bar-active: #1b64be; --viz-ring: rgba(11, 11, 11, .10); --viz-tile: #fcfbf7; }
+html[data-theme="dark"] .viz-root { --viz-surface: #1b201c; --viz-ink: #efefef; --viz-ink-2: #9c9c9c; --viz-grid: #303530; --viz-axis: #4a504a; --viz-bar: #338ced; --viz-bar-active: #6aabf1; --viz-ring: rgba(255, 255, 255, .10); --viz-tile: #181d19; }
+.admin-sales .admin-users-heading { align-items: flex-start; flex-wrap: wrap; }
+.viz-ranges { display: flex; flex-wrap: wrap; gap: 6px; }
+.viz-ranges button { padding: 7px 12px; border: 1px solid var(--viz-ring); border-radius: 999px; background: var(--viz-surface); color: var(--viz-ink-2); font: inherit; font-size: 12px; cursor: pointer; }
+.viz-ranges button:hover { color: var(--viz-ink); }
+.viz-ranges button.selected { border-color: var(--viz-ink-2); color: var(--viz-ink); font-weight: 700; }
+.viz-body { display: grid; gap: 16px; transition: opacity .2s; }
+.viz-loading { opacity: .55; }
+.viz-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.viz-tile { display: grid; gap: 3px; padding: 14px 15px; border: 1px solid var(--viz-ring); border-radius: 12px; background: var(--viz-tile); }
+.viz-tile span { color: var(--viz-ink-2); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 11px; }
+.viz-tile b { color: var(--viz-ink); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 26px; font-weight: 650; line-height: 1.15; }
+.viz-tile b.viz-tile-text { font-size: 16px; line-height: 1.3; }
+.viz-tile small { overflow: hidden; color: var(--viz-ink-2); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.viz-card { padding: 16px 16px 12px; border: 1px solid var(--viz-ring); border-radius: 12px; background: var(--viz-surface); }
+.viz-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.viz-card-head h3 { margin: 0; color: var(--viz-ink); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; font-weight: 650; }
+.viz-card-head p { margin: 2px 0 0; color: var(--viz-ink-2); font-size: 11px; }
+.viz-table-toggle { flex: none; padding: 0; border: 0; background: none; color: var(--viz-ink-2); font: inherit; font-size: 11px; text-decoration: underline; cursor: pointer; }
+.viz-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+.viz-plot { position: relative; min-height: 40px; }
+.viz-plot svg { display: block; overflow: visible; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+.viz-grid { stroke: var(--viz-grid); stroke-width: 1; }
+.viz-baseline { stroke: var(--viz-axis); stroke-width: 1; }
+.viz-tick { fill: var(--viz-ink-2); font-size: 10px; font-variant-numeric: tabular-nums; }
+.viz-label { fill: var(--viz-ink); font-size: 11px; }
+.viz-value { fill: var(--viz-ink-2); font-size: 10px; font-variant-numeric: tabular-nums; }
+.viz-bar { fill: var(--viz-bar); transition: fill .12s; }
+.viz-bar.active { fill: var(--viz-bar-active); }
+.viz-tooltip { position: absolute; z-index: 5; display: grid; gap: 3px; min-width: 150px; padding: 9px 11px; border: 1px solid var(--viz-ring); border-radius: 8px; background: var(--viz-surface); box-shadow: 0 8px 22px rgba(0, 0, 0, .16); color: var(--viz-ink); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 11px; pointer-events: none; transform: translate(-50%, -100%); }
+.viz-tooltip b { margin-bottom: 2px; font-size: 12px; }
+.viz-tooltip span { display: flex; justify-content: space-between; gap: 14px; font-variant-numeric: tabular-nums; }
+.viz-tooltip i { color: var(--viz-ink-2); font-style: normal; }
+.viz-empty { margin: 18px 0; color: var(--viz-ink-2); font-size: 12px; }
+.viz-table-wrap { max-height: 320px; overflow: auto; }
+.viz-table { width: 100%; border-collapse: collapse; color: var(--viz-ink); font-size: 12px; }
+.viz-table th { position: sticky; top: 0; padding: 6px 8px; border-bottom: 1px solid var(--viz-axis); background: var(--viz-surface); color: var(--viz-ink-2); font-weight: 600; text-align: left; }
+.viz-table td { padding: 6px 8px; border-bottom: 1px solid var(--viz-grid); font-variant-numeric: tabular-nums; }
+.viz-footnote { margin: 0; color: var(--viz-ink-2); font-size: 10px; line-height: 1.6; }
+@media (prefers-reduced-motion: reduce) { .viz-body, .viz-bar { transition: none; } }
+@media (forced-colors: active) { .viz-bar { fill: CanvasText; } .viz-bar.active { fill: Highlight; } }

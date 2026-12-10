@@ -25,6 +25,7 @@ const KEEP = [
   "driver-dot", "route-navigate", // driver's position and the blue Navigate button
   "photo-caption", "image-overlay", "hero-image", "scan-frame", "scan-video",
   "reveal-photo",
+  "viz",                // sales charts: dark colours chosen and validated by hand
 ];
 
 // Declarations containing any of these values are left alone (flag stripes).
