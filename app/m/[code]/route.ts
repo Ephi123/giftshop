@@ -3,10 +3,10 @@ import { normalizeGiftCode } from "../../lib/giftCode";
 import { ensureSchema, getDb } from "../../lib/server/db";
 import { giftAccessCookie, isSecureRequest } from "../../lib/server/giftAccess";
 
-// /m/<gift code>: the link in the recipient's SMS (and the "type your code" box on
-// /scan). Holding the code proves it's the recipient, so this remembers it in a
-// cookie for that one gift and opens the gift page: before delivery that page
-// confirms the location, after delivery it opens the gift.
+// /m/<gift code>: the link in the recipient's "your gift is on its way" SMS (and the
+// "type your code" box on /scan). It remembers, in a cookie for that one gift, that
+// this browser may confirm or change the delivery location, then opens the gift page.
+// Opening the gift itself needs the code we text when the QR on the parcel is scanned.
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request, context: { params: Promise<{ code: string }> }) {
@@ -19,7 +19,7 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
   const id = result.rows[0]?.id;
   if (!id) return NextResponse.redirect(`${origin}/scan?missing=${encodeURIComponent(code)}`);
   const response = NextResponse.redirect(`${origin}/gift/${id}`);
-  response.headers.append("Set-Cookie", giftAccessCookie(id, isSecureRequest(request)));
+  response.headers.append("Set-Cookie", giftAccessCookie("location", id, isSecureRequest(request)));
   response.headers.set("Cache-Control", "no-store");
   return response;
 }

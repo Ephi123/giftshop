@@ -20,7 +20,7 @@ export default function DeliveryPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busyOrder, setBusyOrder] = useState("");
-  const [busyAction, setBusyAction] = useState<"code" | "confirm" | "">("");
+  const [busyAction, setBusyAction] = useState<"accept" | "code" | "confirm" | "">("");
   const [codeErrors, setCodeErrors] = useState<Record<string, string>>({});
   const [codeSentAt, setCodeSentAt] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
@@ -101,6 +101,32 @@ export default function DeliveryPage() {
     }
   }
 
+  async function acceptOrder(order: ShopOrder) {
+    setBusyOrder(order.id);
+    setBusyAction("accept");
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(`/api/delivery/orders/${encodeURIComponent(order.id)}/accept`, { method: "POST" });
+      const result: unknown = await response.json();
+      if (!response.ok) {
+        const message = typeof result === "object" && result !== null && "error" in result &&
+          typeof result.error === "string" ? result.error : "The order couldn't be accepted.";
+        throw new Error(message);
+      }
+      const texted = typeof result === "object" && result !== null && "recipientTexted" in result && result.recipientTexted === true;
+      await loadOrders();
+      setNotice(texted
+        ? `You accepted ${order.orderNumber}. ${order.delivery?.recipientName || "The recipient"} was texted that the gift is on its way, with a link to confirm the location.`
+        : `You accepted ${order.orderNumber}. It's now on its way.`);
+    } catch (acceptError) {
+      setError(acceptError instanceof Error ? acceptError.message : "The order couldn't be accepted.");
+    } finally {
+      setBusyOrder("");
+      setBusyAction("");
+    }
+  }
+
   async function sendCode(order: ShopOrder) {
     setBusyOrder(order.id);
     setBusyAction("code");
@@ -174,7 +200,7 @@ export default function DeliveryPage() {
       <section className="portal-hero">
         <p className="eyebrow"><span className="eyebrow-mark">✳</span> Mesbo delivery</p>
         <h1>Every gift,<br /><em>arriving with care.</em></h1>
-        <p>View your assigned deliveries and confirm arrival with the recipient&apos;s phone code.</p>
+        <p>Accept your assigned deliveries, find the recipient on the map, and confirm arrival with their phone code.</p>
       </section>
       {error && <p className="portal-error" role="alert">{error}</p>}
       {notice && <p className="admin-notice" role="status">{notice}</p>}
@@ -209,7 +235,8 @@ export default function DeliveryPage() {
                     {active.map((order) => {
                       const sentAt = codeSentAt[order.id];
                       const cooldown = sentAt ? Math.max(0, 60 - Math.floor((now - sentAt) / 1000)) : 0;
-                      const shipped = order.status === "Shipped";
+                      const accepted = Boolean(order.deliveryAcceptedAt);
+                      const shipped = order.status === "Shipped" && accepted;
                       const busy = busyOrder === order.id;
                       return (
                         <article className="customer-order delivery-card" key={order.id}>
@@ -248,7 +275,14 @@ export default function DeliveryPage() {
                             {order.items.map((item, index) => <li key={`${item.id}-${index}`}>{item.quantity} × {item.name}</li>)}
                           </ul>
                           {order.giftId && <p className="gift-card-reminder">♥ This parcel has a <b>gift message QR card</b>. Make sure it&apos;s attached when you hand it over.</p>}
-                          {!shipped && <p className="delivery-complete-note">Not marked shipped yet. Confirmation unlocks once the admin dispatches it.</p>}
+                          {!accepted && (
+                            <div className="delivery-accept">
+                              <p>New delivery for you. Accept it when you pick up the parcel: we&apos;ll text {order.delivery?.recipientName || "the recipient"} that it&apos;s on its way, with a link to confirm the location.</p>
+                              <button type="button" className="button button-dark" disabled={busy} onClick={() => void acceptOrder(order)}>
+                                {busy && busyAction === "accept" ? <>Accepting… <Spinner /></> : <>Accept delivery <span>✓</span></>}
+                              </button>
+                            </div>
+                          )}
                           <ol className="delivery-steps">
                             <li className={sentAt ? "done" : ""}>Hand over the parcel and send the code to the recipient&apos;s phone.</li>
                             <li>Ask them to read the 6-digit code to you and enter it below.</li>

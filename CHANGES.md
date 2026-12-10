@@ -1,3 +1,27 @@
+# Changes — Driver accepts the order; the QR scan texts the code that opens the gift
+
+- **The "on its way" SMS goes out when the delivery person accepts the order**, not
+  at payment. Admin still assigns the driver; the driver taps **Accept delivery**
+  on the delivery screen. That marks the order shipped, tells the sender and the
+  shop, and texts the recipient: "a gift from {sender} is on its way to you! Please
+  confirm or change the delivery location: <link>". Reassigning the order to another
+  driver means they have to accept it again.
+- **The SMS link only lets the recipient confirm or change the location.** It no
+  longer opens the gift, and the SMS no longer contains a gift code.
+- **At delivery, the QR asks for a code we text right then.** After the order is
+  delivered, scanning the QR shows "Your gift has arrived! 🎉" and "Text me the
+  code". We text a 6-digit code to the phone the gift was addressed to (valid 10
+  minutes, 5 tries, at most 3 codes per 15 minutes, 45 s between them). Entering it
+  opens the video or voice message, out of the mesob.
+- **After that first opening, the QR is the key.** Scanning it again, on any phone,
+  plays the message without a code. The mesob animation plays only the first time;
+  later scans go straight to the message, with the sender's photo and name above it,
+  and start playing (if the browser blocks autoplay with sound, one tap on play).
+- **The QR card never prints a code.**
+- **Database:** `database/migrations/014-driver-accepts-and-gift-open-codes.sql` adds
+  `orders.delivery_accepted_at` and the `gift_open_codes` table. The app applies it
+  itself on start-up.
+
 # Changes — The gift code opens the gift; it rises out of a mesob; text or voice thanks
 
 - **The SMS link only says a gift is coming.** `/m/<code>` remembers the gift code

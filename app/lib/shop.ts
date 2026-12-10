@@ -105,6 +105,8 @@ export type ShopOrder = {
   giftReplyCount?: number;
   gift?: OrderGift;
   deliveryPersonId?: string;
+  /** When the assigned delivery person accepted the order. */
+  deliveryAcceptedAt?: string;
   items: OrderItem[];
   status: OrderStatus;
   trackingNumber: string;
@@ -320,6 +322,7 @@ export function isShopOrder(value: unknown): value is ShopOrder {
     (record.giftId === undefined || typeof record.giftId === "string") &&
     (record.gift === undefined || isOrderGift(record.gift)) &&
     (record.deliveryPersonId === undefined || typeof record.deliveryPersonId === "string") &&
+    (record.deliveryAcceptedAt === undefined || typeof record.deliveryAcceptedAt === "string") &&
     Array.isArray(record.items) &&
     record.items.every((item) => {
       if (typeof item !== "object" || item === null) return false;

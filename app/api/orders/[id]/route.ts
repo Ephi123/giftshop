@@ -89,7 +89,9 @@ export async function PATCH(
 
     await client.query(
       `UPDATE orders
-          SET status = $2, tracking_number = $3, delivery_person_id = $4
+          SET status = $2, tracking_number = $3, delivery_person_id = $4,
+              -- A different (or no) delivery person has to accept the order again.
+              delivery_accepted_at = CASE WHEN delivery_person_id IS NOT DISTINCT FROM $4::uuid THEN delivery_accepted_at END
         WHERE id = $1`,
       [
         id,

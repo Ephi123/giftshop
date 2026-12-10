@@ -10,7 +10,6 @@ import { pricingFor } from "../../lib/server/pricing";
 import {
   addOrderPlacedNotification,
   cancelPendingOrder,
-  notifyGiftRecipient,
   releaseStalePendingOrders,
   siteOrigin,
   startChapaPayment,
@@ -147,7 +146,7 @@ export async function GET(request: Request) {
               orders.subtotal::float8 AS subtotal, orders.exchange_rate::float8 AS exchange_rate,
               to_char(orders.exchange_rate_date, 'YYYY-MM-DD') AS exchange_rate_date, orders.paid_at,
               orders.tracking_number, orders.customer_id::text, users.display_name,
-              orders.delivery_person_id::text AS delivery_person_id,
+              orders.delivery_person_id::text AS delivery_person_id, orders.delivery_accepted_at,
               profiles.email, profiles.phone_e164,
               COALESCE((
                 SELECT auth_identities.provider::text
@@ -269,6 +268,7 @@ export async function GET(request: Request) {
         },
       } : {}),
       ...(row.delivery_person_id ? { deliveryPersonId: row.delivery_person_id } : {}),
+      ...(row.delivery_accepted_at ? { deliveryAcceptedAt: new Date(row.delivery_accepted_at).toISOString() } : {}),
       items: itemsByOrder.get(row.id) || [],
       status: `${row.status[0].toUpperCase()}${row.status.slice(1)}` as ShopOrder["status"],
       trackingNumber: row.tracking_number || "",
@@ -513,10 +513,10 @@ export async function POST(request: Request) {
     }
   }
 
-  // No online payment configured: the order stands as placed, unpaid.
-  const recipientNotified = gift && gift.notifyRecipient !== false ? await notifyGiftRecipient(orderId, origin) : false;
+  // No online payment configured: the order stands as placed, unpaid. The recipient is
+  // texted later, when a delivery person accepts the order.
   return NextResponse.json(
-    { id: orderId, orderNumber, giftId, paymentRequired: false, ...(giftCode ? { messageCode: formatGiftCode(giftCode), recipientNotified } : {}) },
+    { id: orderId, orderNumber, giftId, paymentRequired: false, ...(giftCode ? { messageCode: formatGiftCode(giftCode) } : {}) },
     { status: 201 },
   );
 }

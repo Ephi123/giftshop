@@ -191,6 +191,8 @@ CREATE TABLE orders (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   customer_id uuid NOT NULL REFERENCES customer_profiles(user_id) ON DELETE RESTRICT,
   delivery_person_id uuid REFERENCES delivery_profiles(user_id) ON DELETE SET NULL,
+  -- When the assigned delivery person accepted the order (the recipient is texted then).
+  delivery_accepted_at timestamptz,
   order_number text NOT NULL UNIQUE,
   status order_status NOT NULL DEFAULT 'placed',
   tracking_number text,
@@ -346,6 +348,20 @@ CREATE TABLE gift_unlock_attempts (
 
 CREATE INDEX gift_unlock_attempts_recent_idx
   ON gift_unlock_attempts(gift_id, user_id, attempted_at DESC);
+
+-- One-time codes texted to the recipient when they scan the QR on the parcel;
+-- the code opens the gift message.
+CREATE TABLE gift_open_codes (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  gift_id uuid NOT NULL REFERENCES gifts(id) ON DELETE CASCADE,
+  code_hash text NOT NULL,
+  expires_at timestamptz NOT NULL,
+  attempts integer NOT NULL DEFAULT 0,
+  used_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX gift_open_codes_gift_created_idx ON gift_open_codes(gift_id, created_at DESC);
 
 CREATE TABLE gift_access_attempts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

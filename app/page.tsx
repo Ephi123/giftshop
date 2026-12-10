@@ -668,7 +668,7 @@ export default function Home() {
           <p className="eyebrow">{t("Your voice. Their favorite gift.")}</p>
           <h2>{t("Some things are")}<br />{t("better")} <em>{t("heard.")}</em></h2>
           <p>
-            {t("Tuck a video or voice note into your gift. We text them a gift code and print a QR card for the parcel. When it arrives they scan it, type their gift code, and your gift rises out of the mesob with your message. You'll be told when it arrives, when they open it, and when they say thank you.")}
+            {t("Tuck a video or voice note into your gift. When a delivery person picks it up, we text them that it's on its way so they can confirm the location. A QR card goes with the parcel: when it arrives they scan it, we text them a code, and your gift rises out of the mesob with your message. You'll be told when it arrives, when they open it, and when they say thank you.")}
           </p>
           <div className="steps">
             <div><span>01</span><b>{t("Record a little love")}</b></div>
@@ -879,12 +879,12 @@ export default function Home() {
                     <input type="checkbox" checked={notifyRecipient} onChange={(event) => setNotifyRecipient(event.target.checked)} />
                     <span>
                       <b>{t("Text {name} that a gift is on the way", { name: (recipient.trim() || delivery.recipientName.trim()).split(" ")[0] || t("them") })}</b>
-                      <small>{t("We text {phone} a gift code and a link where they confirm the delivery location, then open your message when it arrives. Untick to keep it a complete surprise (they won't be asked to confirm the location).", { phone: delivery.phone.trim() || t("their phone") })}</small>
+                      <small>{t("When a delivery person accepts the order, we text {phone} that a gift is on its way, with a link to confirm or change the delivery location. Untick to keep it a complete surprise (they won't be asked to confirm the location).", { phone: delivery.phone.trim() || t("their phone") })}</small>
                     </span>
                   </label>
                   {formError && mediaFile && <p className="form-error" role="alert">{formError}</p>}
                   <button className="button button-dark form-submit" type="submit">{t("Review message")} <span>↗</span></button>
-                  <p className="privacy-note">{t("It opens only after delivery, for someone who has the gift code we text the recipient.")}</p>
+                  <p className="privacy-note">{t("It opens only after delivery: they scan the QR card and type the code we text to their phone.")}</p>
                 </form>
               </>
             ) : (
@@ -896,7 +896,7 @@ export default function Home() {
                   <b>{gift.mediaName}</b>
                   <span>{t("For {name}", { name: gift.recipient || delivery.recipientName || t("your recipient") })}</span>
                   <span>{t("Opens {date}", { date: new Date(gift.unlockAt).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" }) })}</span>
-                  <span>{gift.notifyRecipient === false ? t("No SMS: it stays a complete surprise") : t("We'll text them a gift code and a link to confirm where to deliver it")}</span>
+                  <span>{gift.notifyRecipient === false ? t("No SMS: it stays a complete surprise") : t("We'll text them when it's on its way, with a link to confirm where to deliver it")}</span>
                 </div>
                 <div className="created-actions">
                   <button type="button" className="button button-outline" onClick={() => setGift(null)}>{t("Edit")}</button>

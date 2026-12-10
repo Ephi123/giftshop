@@ -1507,3 +1507,6 @@ h1.bilingual .bilingual-en { font-size: .55em; font-style: italic; }
 .thank-you-modes button.active { border-color: #1f7a4d; background: #eef6f0; color: #1f5c3c; }
 @media (max-width: 560px) { .mesob-stage { width: 200px; } }
 @media (prefers-reduced-motion: reduce) { .recipient-emoji-bounce { animation: none; } }
+.delivery-accept { display: grid; gap: 10px; margin: 12px 0; padding: 14px 16px; border: 1px solid #f2b632; border-radius: 14px; background: #fff6df; }
+.delivery-accept p { margin: 0; }
+.delivery-accept .button { justify-self: start; }

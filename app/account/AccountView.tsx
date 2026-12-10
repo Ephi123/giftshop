@@ -968,7 +968,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                         </small>
                       </div>
                       <aside className="customer-gift-qr">
-                        <GiftQrCard giftId={order.gift.id} recipientName={order.gift.recipient.split(" ")[0]} messageCode={order.giftMessageCode} compact />
+                        <GiftQrCard giftId={order.gift.id} recipientName={order.gift.recipient.split(" ")[0]} compact />
                         <a href={`/gift/${encodeURIComponent(order.gift.id)}`} target="_blank" rel="noreferrer">{t("Open recipient page")} ↗</a>
                       </aside>
                     </section>

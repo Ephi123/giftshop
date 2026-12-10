@@ -1672,3 +1672,7 @@ html[data-theme="dark"] .thank-you-modes button.active {
     background: #111613;
     color: #77b48f
 }
+html[data-theme="dark"] .delivery-accept {
+    border: 1px solid #5e2900;
+    background: #171206
+}

@@ -853,6 +853,21 @@ export const am: Record<string, string> = {
   "Your recording is still loading. Try again in a moment.": "ቅጂዎ ገና በመጫን ላይ ነው። ትንሽ ቆይተው እንደገና ይሞክሩ።",
   "We couldn't read that recording. Please try again.": "ያንን ቅጂ ማንበብ አልቻልንም። እባክዎ እንደገና ይሞክሩ።",
   "Your thank-you couldn't be read. Try a shorter recording.": "ምስጋናዎ ሊነበብ አልቻለም። አጠር ያለ ቅጂ ይሞክሩ።",
+  // ---------- Driver accepts; code texted after the QR scan ----------
+  "It opens only after delivery: they scan the QR card and type the code we text to their phone.": "የሚከፈተው ከደረሰ በኋላ ብቻ ነው፤ የQR ካርዱን ቃኝተው ወደ ስልካቸው የምንልከውን ኮድ ያስገባሉ።",
+  "Private · opens only with the code texted to the recipient": "የግል · የሚከፈተው ለተቀባዩ በኤስኤምኤስ በሚላከው ኮድ ብቻ ነው",
+  "Tuck a video or voice note into your gift. When a delivery person picks it up, we text them that it's on its way so they can confirm the location. A QR card goes with the parcel: when it arrives they scan it, we text them a code, and your gift rises out of the mesob with your message. You'll be told when it arrives, when they open it, and when they say thank you.": "ከስጦታዎ ጋር የቪዲዮ ወይም የድምፅ መልዕክት ያስቀምጡ። አድራሹ ስጦታውን ሲረከብ፣ ተቀባዩ ቦታውን እንዲያረጋግጡ ስጦታ እየመጣ መሆኑን በኤስኤምኤስ እንነግራቸዋለን። ከእሽጉ ጋር የQR ካርድ ይሄዳል፤ ሲደርስ ቃኝተውት ኮድ እንልክላቸዋለን፣ ስጦታዎም ከመልዕክትዎ ጋር ከመሶቡ ይወጣል። ሲደርስ፣ ሲከፍቱትና ሲያመሰግኑ እናሳውቅዎታለን።",
+  "We'll text them when it's on its way, with a link to confirm where to deliver it": "ስጦታው ሲላክ የማድረሻ ቦታውን የሚያረጋግጡበት ሊንክ በኤስኤምኤስ እንልክላቸዋለን",
+  "When a delivery person accepts the order, we text {phone} that a gift is on its way, with a link to confirm or change the delivery location. Untick to keep it a complete surprise (they won't be asked to confirm the location).": "አድራሹ ትዕዛዙን ሲቀበል፣ ስጦታ እየመጣ መሆኑንና የማድረሻ ቦታውን የሚያረጋግጡበት ወይም የሚቀይሩበት ሊንክ ወደ {phone} እንልካለን። ሙሉ በሙሉ ድንገተኛ እንዲሆን ምልክቱን ያንሱ (ቦታውን እንዲያረጋግጡ አይጠየቁም)።",
+  "Your gift isn't delivered yet. You can open it once it arrives.": "ስጦታዎ ገና አልደረሰም። ሲደርስ መክፈት ይችላሉ።",
+  "Enter the 6-digit code we texted you.": "በኤስኤምኤስ የላክንልዎትን ባለ 6 አሃዝ ኮድ ያስገቡ።",
+  "Tap \"Text me the code\" to get a code first.": "መጀመሪያ ኮድ ለማግኘት \"ኮዱን ላኩልኝ\" የሚለውን ይንኩ።",
+  "That code has expired. Tap \"Text me a new code\".": "ኮዱ ጊዜው አልፏል። \"ኮዱን እንደገና ላኩልኝ\" የሚለውን ይንኩ።",
+  "Too many wrong tries. Tap \"Text me a new code\".": "ብዙ የተሳሳቱ ሙከራዎች ተደርገዋል። \"ኮዱን እንደገና ላኩልኝ\" የሚለውን ይንኩ።",
+  "That code doesn't match. Check the SMS and try again.": "ኮዱ አይዛመድም። ኤስኤምኤሱን አይተው እንደገና ይሞክሩ።",
+  "We've sent several codes already. Please wait 15 minutes and try again.": "ብዙ ኮዶች ተልከዋል። እባክዎ 15 ደቂቃ ቆይተው እንደገና ይሞክሩ።",
+  "We couldn't text the code. Please try again in a moment.": "ኮዱን መላክ አልቻልንም። እባክዎ ትንሽ ቆይተው እንደገና ይሞክሩ።",
+  "Open the link in your SMS to confirm the delivery location.": "የማድረሻ ቦታውን ለማረጋገጥ በኤስኤምኤስዎ ያለውን ሊንክ ይክፈቱ።",
 };
 
 /** Field names that validation messages insert into a template ("Enter the {label}."). */
@@ -912,6 +927,8 @@ export const amPatterns: Array<[RegExp, string]> = [
   [/^(.+) opened your gift message for order (\S+)\.$/, "{1} ለትዕዛዝ {2} የላኩትን የስጦታ መልዕክት ከፍተዋል።"],
   [/^(.+) confirmed the delivery location for order (\S+)\.$/, "{1} ለትዕዛዝ {2} የማድረሻ ቦታውን አረጋግጠዋል።"],
   [/^(.+) changed the delivery location for order (\S+)\.$/, "{1} ለትዕዛዝ {2} የማድረሻ ቦታውን ቀይረዋል።"],
+  [/^Order (\S+) is on its way: a delivery person accepted it\.$/, "ትዕዛዝ {1} በመንገድ ላይ ነው፤ አድራሽ ተቀብሎታል።"],
+  [/^Please wait (\d+) seconds before asking for a new code\.$/, "አዲስ ኮድ ከመጠየቅዎ በፊት እባክዎ {1} ሰከንድ ይጠብቁ።"],
   [/^(.+) opened your gift for order (\S+)\.$/, "{1} ለትዕዛዝ {2} የላኩትን ስጦታ ከፍተዋል።"],
   [/^Keep your message under (\d+) characters\.$/, "መልዕክትዎን ከ{1} ቁምፊዎች በታች ያድርጉ።"],
   [/^(.+) sent you a thank-you (video|voice|written) message for order (\S+)\.$/, "{1} ለትዕዛዝ {3} {2} የምስጋና መልዕክት ልከውልዎታል።"],

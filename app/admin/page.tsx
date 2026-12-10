@@ -1281,17 +1281,14 @@ export default function AdminPage() {
                         <GiftQrCard
                           giftId={order.giftId}
                           recipientName={order.delivery?.recipientName.split(" ")[0]}
-                          // The gift code opens the gift, so it is printed only when no SMS reached the recipient.
-                          messageCode={order.giftRecipientNotifiedAt ? undefined : order.giftMessageCode}
                           compact
                           onPrint={() => { setPrintingOrderId(order.id); window.setTimeout(() => window.print(), 100); }}
                         />
                         <small className={`gift-open-state${order.giftOpenedAt ? " opened" : ""}`}>{order.giftOpenedAt ? `♥ Opened ${new Date(order.giftOpenedAt).toLocaleDateString()}` : "Not opened yet"}</small>
                         {order.giftReplyCount ? <small className="gift-open-state opened">✉ Thank-you sent ({order.giftReplyCount})</small> : null}
-                        <small className={`gift-open-state${order.giftRecipientNotifiedAt ? " opened" : ""}`}>{order.giftRecipientNotifiedAt ? `✆ Recipient texted ${new Date(order.giftRecipientNotifiedAt).toLocaleDateString()}` : "Recipient not texted"}</small>
-                        <span className="admin-qr-note">{order.giftRecipientNotifiedAt
-                          ? "Print and attach to the parcel. The gift code is in the recipient's SMS, so it isn't printed."
-                          : "Print and attach to the parcel. No SMS was sent, so the gift code is printed on the card."}</span>
+                        <small className={`gift-open-state${order.giftRecipientNotifiedAt ? " opened" : ""}`}>{order.giftRecipientNotifiedAt ? `✆ Recipient texted ${new Date(order.giftRecipientNotifiedAt).toLocaleDateString()}` : "Recipient not texted yet (sent when the driver accepts)"}</small>
+                        <small className={`gift-open-state${order.deliveryAcceptedAt ? " opened" : ""}`}>{order.deliveryAcceptedAt ? `🚚 Driver accepted ${new Date(order.deliveryAcceptedAt).toLocaleDateString()}` : order.deliveryPersonId ? "Waiting for the driver to accept" : "No driver assigned yet"}</small>
+                        <span className="admin-qr-note">Print and attach to the parcel. When the recipient scans it after delivery, we text them a code to open the message.</span>
                       </>
                     ) : (
                       <>

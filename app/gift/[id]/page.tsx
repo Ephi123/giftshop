@@ -15,7 +15,12 @@ type Stage = "on-the-way" | "delivered" | "waiting" | "open";
 type GiftSummary = {
   id: string;
   stage: Stage;
-  hasCode: boolean;
+  /** Typed the code we texted after the QR scan. */
+  canOpen: boolean;
+  /** Came from the "on its way" SMS link, so may confirm the location. */
+  canConfirmLocation: boolean;
+  /** Masked phone the opening code goes to (after delivery). */
+  phoneHint?: string;
   recipient: string;
   senderName: string;
   unlockAt: string;
@@ -68,6 +73,11 @@ export default function GiftPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState<number | null>(null);
+  // The opening code texted after the QR scan.
+  const [codeSentTo, setCodeSentTo] = useState("");
+  const [resendAt, setResendAt] = useState(0);
+  const [demoCode, setDemoCode] = useState("");
+  const [sending, setSending] = useState(false);
   const mediaRef = useRef<HTMLVideoElement & HTMLAudioElement>(null);
 
   const load = useCallback(async () => {
@@ -84,10 +94,19 @@ export default function GiftPage() {
 
   useEffect(() => { void load(); }, [load]);
 
+  // Scanning the QR of a gift that was already opened plays the message straight away.
+  const replayed = useRef(false);
+  useEffect(() => {
+    if (summary?.stage !== "open" || !summary.opened || gift || replayed.current) return;
+    replayed.current = true;
+    void submit("", true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [summary, gift]);
+
   useEffect(() => {
     const tick = () => setNow(Date.now());
     tick();
-    const timer = window.setInterval(tick, 30_000);
+    const timer = window.setInterval(tick, 1_000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -102,7 +121,7 @@ export default function GiftPage() {
   }, [summary, now, load]);
 
   /** Sends the code (if typed) and opens the gift when it's ready. */
-  async function submit(withCode: string) {
+  async function submit(withCode: string, replay = false) {
     setError("");
     setBusy(true);
     try {
@@ -117,7 +136,9 @@ export default function GiftPage() {
       setCode("");
       if (result.stage === "open" && "mediaData" in result) {
         setGift(result as OpenedGift);
-        setRevealing(true);
+        // The mesob opens only the first time; later scans go straight to the message.
+        if (replay) revealDone();
+        else setRevealing(true);
       }
       setSummary(result);
     } catch (cause) {
@@ -127,13 +148,37 @@ export default function GiftPage() {
     }
   }
 
+  async function textMeTheCode() {
+    setError("");
+    setSending(true);
+    try {
+      const response = await fetch(`/api/gifts/${encodeURIComponent(params.id)}/open-code`, { method: "POST" });
+      const result: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        const wait = typeof result === "object" && result !== null && "wait" in result && typeof result.wait === "number" ? result.wait : 0;
+        if (wait) setResendAt(Date.now() + wait * 1000);
+        throw new Error(typeof result === "object" && result !== null && "error" in result && typeof result.error === "string"
+          ? result.error : "We couldn't text the code. Please try again in a moment.");
+      }
+      const sent = result as { phoneHint?: string; resendAfter?: number; demoCode?: string };
+      setCodeSentTo(sent.phoneHint || summary?.phoneHint || "");
+      setResendAt(Date.now() + (sent.resendAfter || 45) * 1000);
+      setDemoCode(sent.demoCode || "");
+      setCode("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "We couldn't text the code. Please try again in a moment.");
+    } finally {
+      setSending(false);
+    }
+  }
+
   function enterCode(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!code.trim()) {
-      setError("Type the gift code from your SMS.");
+    if (code.length !== 6) {
+      setError("Enter the 6-digit code we texted you.");
       return;
     }
-    void submit(code.trim());
+    void submit(code);
   }
 
   function revealDone() {
@@ -152,24 +197,29 @@ export default function GiftPage() {
   const recipient = summary?.recipient || "";
   const items = Array.isArray(gift?.items) ? gift!.items! : [];
 
-  const codeForm = (label: { am: string; en: string }) => (
+  const resendIn = now !== null ? Math.max(0, Math.ceil((resendAt - now) / 1000)) : 0;
+  const openCodeForm = (
     <form className="unlock-form gift-code-form" onSubmit={enterCode} noValidate>
+      <Bi am={`📩 ኮዱን ወደ ${codeSentTo} ልከናል።`} en={`📩 We texted a 6-digit code to ${codeSentTo}.`} />
+      {demoCode && <p className="demo-warning">{t("Test mode: your code is {code}. No SMS was sent.", { code: demoCode })}</p>}
       <label className="field-label">
-        <Bi as="span" am={label.am} en={label.en} />
+        <Bi as="span" am="ባለ 6 አሃዝ ኮድ 🔑" en="6-digit code" />
         <input
           className="gift-code-input"
           value={code}
-          onChange={(event) => setCode(event.target.value.toUpperCase().replace(/[^0-9A-Z-]/g, "").slice(0, 9))}
-          placeholder="ABCD-EFGH"
+          onChange={(event) => { setCode(event.target.value.replace(/\D/g, "").slice(0, 6)); setError(""); }}
+          placeholder="••••••"
           autoComplete="one-time-code"
-          autoCapitalize="characters"
-          spellCheck={false}
-          inputMode="text"
+          inputMode="numeric"
+          autoFocus
           aria-invalid={error ? true : undefined}
         />
       </label>
       {error && <p className="form-error" role="alert">{t(error)}</p>}
-      <SubmitButton busy={busy} busyLabel={t("Checking…")} arrow="→"><span lang="am">ቀጣይ</span> · Continue</SubmitButton>
+      <SubmitButton busy={busy} busyLabel={t("Checking…")} arrow="🎁"><span lang="am">ስጦታዬን ልክፈት</span> · Open my gift</SubmitButton>
+      <button type="button" className="text-button" disabled={sending || resendIn > 0} onClick={() => void textMeTheCode()}>
+        {resendIn > 0 ? `ኮዱ አልደረሰም? በ${resendIn} ሰከንድ እንደገና ይላኩ · Resend in ${resendIn}s` : "ኮዱን እንደገና ላኩልኝ · Text me a new code"}
+      </button>
     </form>
   );
 
@@ -211,7 +261,6 @@ export default function GiftPage() {
         <span className="recipient-emoji" aria-hidden="true">🔍</span>
         <Bi as="h1" am="ይህ የስጦታ ሊንክ አልተገኘም" en="We couldn't find this gift" />
         <Bi am="ሊንኩን ከኤስኤምኤስዎ እንደገና ይክፈቱ ወይም QR ኮዱን እንደገና ይቃኙ።" en="Open the link in your SMS again, or scan the QR code again." />
-        <a className="button button-outline recipient-account-button" href="/scan">{t("Type my gift code")}</a>
       </>
     );
   } else if (!summary) {
@@ -221,18 +270,22 @@ export default function GiftPage() {
       <>
         <span className="recipient-emoji recipient-emoji-bounce" aria-hidden="true">🎁</span>
         <Bi as="h1" am={recipient ? `ሰላም ${recipient}! ስጦታ እየመጣልዎ ነው` : "ስጦታ እየመጣልዎ ነው!"} en={recipient ? `Hello ${recipient}! A gift is on its way to you` : "A gift is on its way to you!"} />
-        {summary.hasCode ? (
+        {summary.canConfirmLocation ? (
           <>
             <Bi am={sender ? `💝 ከ${sender} በፍቅር የተላከ ስጦታ ነው።` : "💝 በፍቅር የተላከ ስጦታ ነው።"} en={sender ? `💝 ${sender} sent it with love.` : "💝 Someone sent it with love."} />
             <ol className="gift-journey" aria-label={t("What happens next")}>
               <li className="active"><span aria-hidden="true">📍</span><Bi as="span" am="የሚደርስበትን ቦታ ያረጋግጡ" en="Confirm where to bring it" /></li>
               <li><span aria-hidden="true">🚚</span><Bi as="span" am="አድራሻዎ ላይ እናደርሳለን" en="We bring it to you" /></li>
               <li><span aria-hidden="true">📱</span><Bi as="span" am="በእሽጉ ላይ ያለውን QR ኮድ ይቃኙ" en="Scan the QR code on the parcel" /></li>
+              <li><span aria-hidden="true">📩</span><Bi as="span" am="የምንልክልዎትን ኮድ ያስገቡ" en="Type the code we text you" /></li>
               <li><span aria-hidden="true">🧺</span><Bi as="span" am="ስጦታዎ ከመሶቡ ይወጣል!" en="Your gift rises out of the mesob!" /></li>
             </ol>
           </>
         ) : (
-          codeForm({ am: "ኤስኤምኤስ ደርሶዎታል? የስጦታ ኮዱን ያስገቡ 🔑", en: "Got our SMS? Type the gift code to confirm the location" })
+          <>
+            <Bi am="📍 የሚደርስበትን ቦታ ለማረጋገጥ በኤስኤምኤስ የላክንልዎትን ሊንክ ይክፈቱ።" en="📍 To confirm where we bring it, open the link we texted you." />
+            <Bi className="recipient-hint" am="📱 ሲደርስዎ በእሽጉ ላይ ያለውን QR ኮድ ይቃኙ፤ ለመክፈት ኮድ እንልክልዎታለን።" en="📱 When it arrives, scan the QR code on the parcel and we'll text you a code to open it." />
+          </>
         )}
       </>
     );
@@ -241,9 +294,16 @@ export default function GiftPage() {
       <>
         <span className="recipient-emoji recipient-emoji-bounce" aria-hidden="true">🎉</span>
         <Bi as="h1" am={recipient ? `${recipient}፣ ስጦታዎ ደርሷል!` : "ስጦታዎ ደርሷል!"} en={recipient ? `${recipient}, your gift has arrived!` : "Your gift has arrived!"} />
-        <Bi am="ለመክፈት በኤስኤምኤስ የደረሰዎትን የስጦታ ኮድ ያስገቡ።" en="Type the gift code from your SMS to open it." />
-        {codeForm({ am: "የስጦታ ኮድ 🔑", en: "Gift code" })}
-        <Bi className="recipient-hint" am="ኤስኤምኤስ አልደረሰዎትም? ኮዱ ከስጦታው ጋር ባለው ካርድ ላይ ነው።" en="No SMS? The code is on the card that came with your gift." />
+        {sender && <Bi am={`💝 ${sender} የቪዲዮ ወይም የድምፅ መልዕክት ትተውልዎታል።`} en={`💝 ${sender} left you a video or voice message.`} />}
+        {codeSentTo ? openCodeForm : (
+          <>
+            <Bi am={`🔒 መልዕክቱ የግል ነው። ለመክፈት ወደ ${summary.phoneHint || "ስልክዎ"} ኮድ እንልካለን።`} en={`🔒 The message is private. To open it, we'll text a code to ${summary.phoneHint || "your phone"}.`} />
+            {error && <p className="form-error" role="alert">{t(error)}</p>}
+            <button type="button" className="button button-dark gift-open-button" onClick={() => void textMeTheCode()} disabled={sending || resendIn > 0}>
+              {sending ? <span className="spinner" aria-hidden="true" /> : <span aria-hidden="true">📩</span>} <span lang="am">ኮዱን ላኩልኝ</span> · Text me the code
+            </button>
+          </>
+        )}
       </>
     );
   } else if (summary.stage === "waiting") {
@@ -289,11 +349,11 @@ export default function GiftPage() {
         <PreferenceToggles />
       </header>
       <section className="recipient-card" aria-live="polite">{body}</section>
-      {summary?.stage === "on-the-way" && summary.hasCode && !gift && <DeliveryLocationCard giftId={params.id} />}
+      {summary?.stage === "on-the-way" && summary.canConfirmLocation && !gift && <DeliveryLocationCard giftId={params.id} />}
       <footer className="recipient-footer">
         <a href="/">Mesbo · መስቦ</a>
         <span>{t("Made with a little extra love")} <b>♥</b></span>
-        <span>{t("Private · only for the person with the gift code")}</span>
+        <span>{t("Private · opens only with the code texted to the recipient")}</span>
       </footer>
     </main>
   );

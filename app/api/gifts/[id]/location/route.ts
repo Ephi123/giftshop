@@ -6,9 +6,9 @@ import { hasGiftAccess } from "../../../../lib/server/giftAccess";
 import { firstError, hasErrors, validateDelivery } from "../../../../lib/validation";
 
 // The gift recipient confirms (or corrects) where the parcel should go, from the
-// link in their "a gift is coming" SMS. The link carries the gift code, which is
-// remembered in a cookie (see giftAccess.ts); someone signed in with the verified
-// phone number the gift is addressed to may also see or change it.
+// link in their "your gift is on its way" SMS (remembered in a cookie, see
+// giftAccess.ts). Someone signed in with the verified phone number the gift is
+// addressed to may also see or change it.
 
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const addressFields = ["addressLine1", "addressLine2", "city", "region"] as const;
@@ -33,7 +33,7 @@ type DeliveryRow = {
 };
 
 async function findRecipientDelivery(request: Request, giftId: string) {
-  const codeHolder = hasGiftAccess(request, giftId);
+  const codeHolder = hasGiftAccess(request, "location", giftId) || hasGiftAccess(request, "open", giftId);
   let phone = "";
   if (!codeHolder) {
     const session = await auth();
@@ -41,7 +41,7 @@ async function findRecipientDelivery(request: Request, giftId: string) {
       if (session?.user?.id && session.user.phoneVerified && session.user.phone) phone = normalizePhone(session.user.phone);
     } catch { /* handled below */ }
     if (!phone) {
-      return { response: NextResponse.json({ error: "Open the link in your SMS, or type your gift code, to confirm the location." }, { status: 403 }) };
+      return { response: NextResponse.json({ error: "Open the link in your SMS to confirm the delivery location." }, { status: 403 }) };
     }
   }
   await ensureSchema();

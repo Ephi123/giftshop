@@ -1,20 +1,23 @@
 import { NextResponse } from "next/server";
 import { ensureSchema, getDb } from "../../../lib/server/db";
-import { checkGiftCode, giftAccessCookie, hasGiftAccess, isSecureRequest } from "../../../lib/server/giftAccess";
+import { checkGiftOpenCode, giftAccessCookie, hasGiftAccess, isSecureRequest, maskPhone } from "../../../lib/server/giftAccess";
 import { createGiftReplyToken, listGiftReplies } from "../../../lib/server/giftReplies";
 import { listGiftItems } from "../../../lib/server/giftItems";
 
-// The recipient's gift page. Anyone with the link (the QR on the parcel or the SMS)
-// sees which stage the gift is at. The gift itself opens only after the delivery
-// person marks it delivered, and only for someone who has the gift code from the
-// SMS (typed on the page, or remembered from the SMS link).
+// The recipient's gift page.
+// - Before delivery: the page says the gift is on its way. Someone who came from the
+//   SMS link may confirm or change the location (see ./location).
+// - After delivery: scanning the QR on the parcel opens this page, which texts a code
+//   to the recipient's phone (./open-code). Typing that code opens the gift.
+// - Once it has been opened, the QR is the key: scanning it plays the message on any
+//   phone, every time, without a code (the card is the recipient's keepsake).
 
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type GiftRow = {
   id: string;
   recipient_name: string;
-  message_code: string | null;
+  recipient_phone: string;
   unlock_at: Date;
   opened_at: Date | null;
   order_status: string;
@@ -24,7 +27,12 @@ type GiftRow = {
   sender_image: string | null;
 };
 
-export type GiftStage = "on-the-way" | "delivered" | "waiting" | "open";
+type Stage = "on-the-way" | "delivered" | "waiting" | "open";
+
+/** The code is needed only until the gift has been opened once. */
+function mayOpen(request: Request, gift: GiftRow): boolean {
+  return hasGiftAccess(request, "open", gift.id) || (gift.order_status === "delivered" && Boolean(gift.opened_at));
+}
 
 function firstName(name: string): string {
   return name.trim().split(/\s+/)[0] || "";
@@ -33,11 +41,13 @@ function firstName(name: string): string {
 async function loadGift(id: string): Promise<GiftRow | undefined> {
   await ensureSchema();
   const result = await getDb().query<GiftRow>(
-    `SELECT gifts.id::text, gifts.recipient_name, gifts.message_code, gifts.unlock_at, gifts.opened_at,
-            orders.status AS order_status, orders.order_number, orders.customer_id::text AS customer_id,
+    `SELECT gifts.id::text, gifts.recipient_name, deliveries.phone AS recipient_phone,
+            gifts.unlock_at, gifts.opened_at,
+            orders.status::text AS order_status, orders.order_number, orders.customer_id::text AS customer_id,
             senders.display_name AS sender_name, senders.profile_image AS sender_image
        FROM gifts
        JOIN orders ON orders.id = gifts.order_id
+       JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
        JOIN app_users senders ON senders.id = orders.customer_id
       WHERE gifts.id = $1 AND orders.payment_status IN ('paid', 'unpaid')`,
     [id],
@@ -45,21 +55,25 @@ async function loadGift(id: string): Promise<GiftRow | undefined> {
   return result.rows[0];
 }
 
-function stageOf(gift: GiftRow, access: boolean): GiftStage {
+function stageOf(gift: GiftRow, canOpen: boolean): Stage {
   if (gift.order_status !== "delivered") return "on-the-way";
-  if (!access) return "delivered";
+  if (!canOpen) return "delivered";
   return Date.now() < new Date(gift.unlock_at).getTime() ? "waiting" : "open";
 }
 
-function summary(gift: GiftRow, access: boolean) {
+function summary(request: Request, gift: GiftRow, canOpen: boolean) {
+  const stage = stageOf(gift, canOpen);
   return {
     id: gift.id,
-    stage: stageOf(gift, access),
-    hasCode: access,
+    stage,
+    canOpen,
+    canConfirmLocation: canOpen || hasGiftAccess(request, "location", gift.id),
     recipient: firstName(gift.recipient_name),
     senderName: firstName(gift.sender_name),
     unlockAt: new Date(gift.unlock_at).toISOString(),
     opened: Boolean(gift.opened_at),
+    // Where the opening code goes, shown only once the parcel has been delivered.
+    ...(stage === "delivered" ? { phoneHint: maskPhone(gift.recipient_phone) } : {}),
   };
 }
 
@@ -69,7 +83,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   try {
     const gift = await loadGift(id);
     if (!gift) return NextResponse.json({ error: "This gift link isn't valid." }, { status: 404 });
-    return NextResponse.json(summary(gift, hasGiftAccess(request, id)), { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json(summary(request, gift, mayOpen(request, gift)), { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("[mesbo] Gift load failed:", error instanceof Error ? error.message : error);
     return NextResponse.json({ error: "The gift could not be loaded." }, { status: 500 });
@@ -77,8 +91,9 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
 }
 
 /**
- * Body: { code?: string }. A correct code is remembered (cookie). Once the gift
- * is delivered and its opening time has come, the answer carries the gift.
+ * Body: { code?: string }, the code texted to the recipient. A correct code is
+ * remembered (cookie), and once the gift's opening time has come the answer
+ * carries the gift.
  */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
@@ -86,44 +101,48 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   let typed = "";
   try {
     const body: unknown = await request.json();
-    if (typeof body === "object" && body !== null && "code" in body && typeof body.code === "string") typed = body.code.slice(0, 40);
+    if (typeof body === "object" && body !== null && "code" in body && typeof body.code === "string") typed = body.code.slice(0, 20);
   } catch {
-    // An empty body just means "open with the code I already gave".
+    // An empty body means "open with the code I already gave".
   }
 
   try {
     const gift = await loadGift(id);
     if (!gift) return NextResponse.json({ error: "This gift link isn't valid." }, { status: 404 });
+    if (gift.order_status !== "delivered") {
+      return NextResponse.json({ error: "Your gift isn't delivered yet. You can open it once it arrives." }, { status: 409 });
+    }
 
-    let access = hasGiftAccess(request, id);
+    let canOpen = mayOpen(request, gift);
     let setCookie = false;
     const client = await getDb().connect();
     try {
       await client.query("BEGIN");
-      if (!access) {
+      if (!canOpen) {
         if (!typed.trim()) {
           await client.query("ROLLBACK");
-          return NextResponse.json({ error: "Type the gift code from your SMS." }, { status: 400 });
+          return NextResponse.json({ error: "Enter the 6-digit code we texted you." }, { status: 400 });
         }
-        const check = await checkGiftCode(client, id, gift.message_code, typed);
+        const check = await checkGiftOpenCode(client, id, typed);
         await client.query("COMMIT");
-        if (check === "locked") {
-          return NextResponse.json({ error: "Too many wrong codes. Please wait an hour and try again." }, { status: 429 });
-        }
-        if (check === "wrong") {
-          return NextResponse.json({ error: "That gift code doesn't match. Check the SMS and try again." }, { status: 403 });
-        }
-        access = true;
+        if (check === "none") return NextResponse.json({ error: "Tap \"Text me the code\" to get a code first." }, { status: 400 });
+        if (check === "expired") return NextResponse.json({ error: "That code has expired. Tap \"Text me a new code\"." }, { status: 400 });
+        if (check === "locked") return NextResponse.json({ error: "Too many wrong tries. Tap \"Text me a new code\"." }, { status: 429 });
+        if (check === "wrong") return NextResponse.json({ error: "That code doesn't match. Check the SMS and try again." }, { status: 403 });
+        canOpen = true;
         setCookie = true;
         await client.query("BEGIN");
       }
 
-      const stage = stageOf(gift, access);
-      if (stage !== "open") {
-        await client.query("ROLLBACK");
-        const response = NextResponse.json(summary(gift, access));
-        if (setCookie) response.headers.append("Set-Cookie", giftAccessCookie(id, isSecureRequest(request)));
+      const withCookie = (response: NextResponse) => {
+        if (setCookie) response.headers.append("Set-Cookie", giftAccessCookie("open", id, isSecureRequest(request)));
+        response.headers.set("Cache-Control", "no-store");
         return response;
+      };
+
+      if (stageOf(gift, canOpen) !== "open") {
+        await client.query("ROLLBACK");
+        return withCookie(NextResponse.json(summary(request, gift, canOpen)));
       }
 
       if (!gift.opened_at) {
@@ -159,9 +178,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         listGiftReplies(getDb(), id).catch(() => []),
         listGiftItems(getDb(), id).catch(() => []),
       ]);
-      const response = NextResponse.json({
-        ...summary({ ...gift, opened_at: gift.opened_at || new Date() }, true),
-        stage: "open",
+      return withCookie(NextResponse.json({
+        ...summary(request, { ...gift, opened_at: gift.opened_at || new Date() }, true),
         senderImage: gift.sender_image && /^data:image\/(jpeg|png|webp);base64,/.test(gift.sender_image) ? gift.sender_image : null,
         note: content.note,
         mediaType: content.media_type,
@@ -170,10 +188,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         items,
         replies,
         replyToken: createGiftReplyToken(id),
-      });
-      if (setCookie) response.headers.append("Set-Cookie", giftAccessCookie(id, isSecureRequest(request)));
-      response.headers.set("Cache-Control", "no-store");
-      return response;
+      }));
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
       throw error;
