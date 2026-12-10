@@ -1862,3 +1862,54 @@ html[data-theme="dark"] .viz-root { --viz-surface: #1b201c; --viz-ink: #efefef; 
 .sold-by-options { display: flex; flex-wrap: wrap; gap: 8px 18px; }
 .sold-by-options label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; cursor: pointer; }
 .sold-by-options small { color: #75796f; }
+
+/* Packages: admin mixes (Asbeza, Valentine…) and the customer's own. */
+.packages-section { padding: 70px 7.2% 76px; border-top: 1px solid var(--line); }
+.packages-aside { display: grid; justify-items: end; gap: 12px; max-width: 360px; text-align: right; }
+.packages-aside p { margin: 0; }
+.package-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 22px; }
+.package-card { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: #fffdf7; }
+.package-card-image { position: relative; aspect-ratio: 4 / 3; background: #efe9da; }
+.package-card-image img { width: 100%; height: 100%; object-fit: cover; }
+.package-card-image > span[aria-hidden] { display: grid; place-items: center; height: 100%; font-size: 52px; }
+.package-card-body { display: flex; flex: 1; flex-direction: column; gap: 10px; padding: 16px 18px 18px; }
+.package-card-body h3 { margin: 0; color: #213027; font: 22px/1.15 var(--serif); }
+.package-card-description { margin: 0; color: #5d665f; font-size: 13px; line-height: 1.5; }
+.package-contents { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; color: #3c463f; font-size: 13px; }
+.package-contents li::before { content: "· "; color: #2f7a4c; font-weight: 700; }
+.package-price-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-top: auto; }
+.package-price { color: #213027; font-size: 18px; font-weight: 600; }
+.package-separate { color: #8a8d84; font-size: 13px; }
+.package-saving { padding: 2px 8px; border-radius: 99px; background: #e5f1e8; color: #23613b; font-size: 12px; }
+.package-budget { display: grid; gap: 5px; font-size: 13px; }
+.package-budget input { padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.package-budget small { color: #6b7169; font-size: 12px; }
+.package-add { justify-content: center; }
+.cart-package .cart-package-icon { display: grid; place-items: center; width: 90px; height: 97px; background: #efe9da; font-size: 34px; }
+.order-package-contents { color: #6b7169; }
+
+.package-builder { width: min(620px, 100%); overflow-y: auto; }
+.package-builder .field-label input { width: 100%; }
+.package-builder-chosen { display: grid; gap: 8px; margin: 14px 0; }
+.package-item-row { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.package-item-row img { width: 44px; height: 44px; border-radius: 6px; object-fit: cover; }
+.package-item-name { display: grid; flex: 1; gap: 2px; min-width: 0; font-size: 14px; }
+.package-item-name small { color: #6b7169; font-size: 12px; }
+.package-item-row .quantity-control { margin-top: 0; }
+.package-item-row .quantity-control span { min-width: 52px; font-size: 13px; text-align: center; white-space: nowrap; }
+.package-builder-search { margin-bottom: 8px; }
+.package-builder-results { display: grid; gap: 6px; max-height: 260px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.package-builder-results li { display: flex; align-items: center; gap: 10px; padding: 6px 4px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.package-builder-results li img { width: 38px; height: 38px; border-radius: 6px; object-fit: cover; }
+.package-builder-results li > span { display: grid; flex: 1; gap: 2px; }
+.package-builder-results li small { color: #6b7169; font-size: 12px; }
+.package-builder-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; font-size: 15px; }
+
+.package-items-editor { display: grid; gap: 8px; margin: 4px 0 14px; }
+.package-items-total { margin: 2px 0 0; color: #3c463f; font-size: 14px; }
+.package-price-hint { display: block; margin-top: 6px; color: #5d665f; font-size: 12px; }
+.package-row img { width: 72px; height: 72px; border-radius: 8px; object-fit: cover; }
+@media (max-width: 720px) {
+  .packages-aside { justify-items: start; text-align: left; }
+  .packages-section .section-heading { flex-direction: column; align-items: start; gap: 14px; }
+}

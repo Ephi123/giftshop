@@ -77,6 +77,8 @@ export type OrderItem = {
   price: number;
   quantity: number;
   unit?: SaleUnit;
+  /** A package line: what one package holds. */
+  contents?: { productId: string; name: string; quantity: number; unit?: SaleUnit }[];
   image: string;
   options?: Record<string, string>;
 };

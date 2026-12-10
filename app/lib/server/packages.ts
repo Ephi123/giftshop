@@ -1,0 +1,127 @@
+import type { Pool, PoolClient } from "pg";
+import { packageLimits, type ShopPackage } from "../packages";
+import { isValidQuantity } from "../units";
+
+// Loads packages with their products' current names, prices, steps and stock.
+
+type Db = Pool | PoolClient;
+
+const packageSelect = `
+  SELECT p.id::text AS id, p.name, p.description, p.image_url, p.tag, p.price::float8 AS price,
+         p.allow_budget, p.is_active, p.sort_order,
+         (SELECT count(*) FROM order_items oi WHERE oi.package_id = p.id)::int AS order_count,
+         COALESCE(json_agg(json_build_object(
+           'productId', pr.id::text, 'name', pr.name, 'quantity', pi.quantity::float8,
+           'unit', pr.sale_unit, 'unitStep', pr.unit_step::float8, 'price', pr.price::float8,
+           'active', pr.is_active, 'stock', pr.stock_quantity::float8,
+           'image', (SELECT image_url FROM product_images img
+                      WHERE img.product_id = pr.id AND img.color_option_id IS NULL
+                      ORDER BY img.is_primary DESC, img.position LIMIT 1)
+         ) ORDER BY pi.position) FILTER (WHERE pr.id IS NOT NULL), '[]'::json) AS items
+    FROM packages p
+    LEFT JOIN package_items pi ON pi.package_id = p.id
+    LEFT JOIN products pr ON pr.id = pi.product_id`;
+
+type RawLine = { productId: string; name: string; quantity: number; unit: string; unitStep: number; price: number; active: boolean; stock: number; image: string | null };
+
+export function mapPackage(row: Record<string, unknown>): ShopPackage {
+  const lines = (Array.isArray(row.items) ? row.items : []) as RawLine[];
+  const items = lines.map((line) => ({
+    productId: line.productId,
+    name: line.name,
+    image: line.image || "",
+    quantity: Number(line.quantity),
+    ...(line.unit === "kg" ? { unit: "kg" as const } : {}),
+    unitStep: line.unit === "kg" ? Number(line.unitStep) : 1,
+    price: Number(line.price),
+    available: Boolean(line.active) && Number(line.stock) >= Number(line.quantity) - 1e-9,
+  }));
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    description: String(row.description || ""),
+    image: String(row.image_url || "") || items[0]?.image || "",
+    ...(typeof row.tag === "string" && row.tag ? { tag: row.tag } : {}),
+    price: Number(row.price),
+    allowBudget: Boolean(row.allow_budget),
+    active: Boolean(row.is_active),
+    items,
+    orderCount: Number(row.order_count) || 0,
+  };
+}
+
+export async function loadPackages(db: Db, options: { admin?: boolean; ids?: string[] } = {}): Promise<ShopPackage[]> {
+  const where: string[] = [];
+  const params: unknown[] = [];
+  if (!options.admin) where.push("p.is_active");
+  if (options.ids) {
+    params.push(options.ids);
+    where.push(`p.id = ANY($${params.length}::uuid[])`);
+  }
+  const result = await db.query(
+    `${packageSelect} ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+     GROUP BY p.id ORDER BY p.sort_order, p.created_at`,
+    params,
+  );
+  return result.rows.map((row) => mapPackage(row as Record<string, unknown>));
+}
+
+export type PackageInput = {
+  name: string; description: string; image: string; tag: string; price: number;
+  allowBudget: boolean; active: boolean; items: { productId: string; quantity: number }[];
+};
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Checks an admin's package; product steps are checked against the database. */
+export async function parsePackageInput(db: Db, value: unknown): Promise<{ input: PackageInput } | { error: string }> {
+  if (typeof value !== "object" || value === null) return { error: "Send the package as JSON." };
+  const body = value as Record<string, unknown>;
+  const text = (field: unknown) => (typeof field === "string" ? field.trim() : "");
+  const name = text(body.name);
+  const description = text(body.description);
+  const image = text(body.image);
+  const tag = text(body.tag);
+  const price = Number(body.price);
+  if (!name) return { error: "Give the package a name." };
+  if (name.length > packageLimits.name) return { error: `Keep the name under ${packageLimits.name} characters.` };
+  if (description.length > packageLimits.description) return { error: `Keep the description under ${packageLimits.description} characters.` };
+  if (tag.length > packageLimits.tag) return { error: `Keep the label under ${packageLimits.tag} characters.` };
+  if (image && !/^https?:\/\/\S+$/i.test(image)) return { error: "The picture must be a full link starting with https://, or left empty to use the first product's photo." };
+  if (!Number.isFinite(price) || price <= 0 || price > 10_000_000 || Math.abs(price * 100 - Math.round(price * 100)) > 1e-6) {
+    return { error: "Enter a package price above 0, to the cent." };
+  }
+  if (!Array.isArray(body.items) || body.items.length === 0) return { error: "Add at least one product to the package." };
+  if (body.items.length > packageLimits.items) return { error: `A package can have at most ${packageLimits.items} products.` };
+  const items: PackageInput["items"] = [];
+  for (const raw of body.items) {
+    const item = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+    if (typeof item.productId !== "string" || !uuid.test(item.productId)) return { error: "A product in the package isn't valid." };
+    if (items.some((existing) => existing.productId === item.productId)) return { error: "Each product can be in a package only once." };
+    items.push({ productId: item.productId, quantity: Number(item.quantity) });
+  }
+  const products = await db.query<{ id: string; name: string; sale_unit: string; unit_step: number }>(
+    "SELECT id::text, name, sale_unit, unit_step::float8 AS unit_step FROM products WHERE id = ANY($1::uuid[]) AND is_active",
+    [items.map((item) => item.productId)],
+  );
+  const byId = new Map(products.rows.map((row) => [row.id, row]));
+  for (const item of items) {
+    const product = byId.get(item.productId);
+    if (!product) return { error: "A product in the package is no longer on sale." };
+    const sold = { saleUnit: product.sale_unit === "kg" ? "kg" as const : "piece" as const, unitStep: product.unit_step };
+    if (!isValidQuantity(item.quantity, sold) || item.quantity > 10_000) {
+      return { error: sold.saleUnit === "kg" ? `Set ${product.name} in steps of ${product.unit_step} kg.` : `Set a whole number of ${product.name}.` };
+    }
+  }
+  return { input: { name, description, image, tag, price: Math.round(price * 100) / 100, allowBudget: body.allowBudget === true, active: body.active !== false, items } };
+}
+
+export async function savePackageItems(db: Db, packageId: string, items: PackageInput["items"]) {
+  await db.query("DELETE FROM package_items WHERE package_id = $1", [packageId]);
+  for (const [position, item] of items.entries()) {
+    await db.query(
+      "INSERT INTO package_items (package_id, product_id, quantity, position) VALUES ($1, $2, $3, $4)",
+      [packageId, item.productId, item.quantity, position],
+    );
+  }
+}

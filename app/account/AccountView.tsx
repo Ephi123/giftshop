@@ -909,7 +909,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                     {order.items.map((item, index) => (
                       <div className="customer-order-item" key={`${order.id}-${item.id}-${index}`}>
                         <img src={item.image} alt="" />
-                        <span>{t(item.name)} <small>× {formatQuantity(item.quantity, item.unit)}</small>{item.options && Object.entries(item.options).map(([name, value]) => <small className="order-option" key={name}>{t(name)}: {t(value)}</small>)}</span>
+                        <span>{t(item.name)} <small>× {formatQuantity(item.quantity, item.unit)}</small>{item.contents && <small className="order-option order-package-contents">🧺 {item.contents.map((content) => `${formatQuantity(content.quantity, content.unit)} ${t(content.name)}`).join(" · ")}</small>}{item.options && Object.entries(item.options).map(([name, value]) => <small className="order-option" key={name}>{t(name)}: {t(value)}</small>)}</span>
                         <b>{orderMoney(order, lineTotal(item.price, item.quantity))}</b>
                       </div>
                     ))}

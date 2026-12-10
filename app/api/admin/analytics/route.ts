@@ -69,7 +69,7 @@ export async function GET(request: Request) {
     }
 
     const categories = await db.query<{ name: string; items: string; revenue: string }>(
-      `SELECT COALESCE(categories.name, 'Removed products') AS name,
+      `SELECT CASE WHEN items.package_contents IS NOT NULL THEN 'Packages' ELSE COALESCE(categories.name, 'Removed products') END AS name,
               sum(CASE WHEN items.sale_unit = 'kg' THEN 1 ELSE items.quantity END)::text AS items, sum(items.quantity * items.unit_price)::text AS revenue
          FROM orders
          JOIN order_items items ON items.order_id = orders.id

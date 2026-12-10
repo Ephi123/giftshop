@@ -2,6 +2,39 @@ import { Pool } from "pg";
 import { DEFAULT_WORD_CARDS } from "../wordCards";
 
 // Songs admins add; each may sit under a word card as its category (migration 017).
+// Packages (migration 019).
+const PACKAGES_SQL = `
+CREATE TABLE IF NOT EXISTS packages (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 80),
+  description text NOT NULL DEFAULT '' CHECK (char_length(description) <= 400),
+  image_url text NOT NULL DEFAULT '',
+  tag text CHECK (tag IS NULL OR char_length(tag) <= 30),
+  -- The package price for the amounts below (usually a little under the items' total).
+  price numeric(12, 2) NOT NULL CHECK (price > 0),
+  -- Asbeza-style: the customer may enter a budget and the amounts scale to fit it.
+  allow_budget boolean NOT NULL DEFAULT false,
+  is_active boolean NOT NULL DEFAULT true,
+  sort_order integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS packages_order_idx ON packages(sort_order, created_at);
+CREATE TABLE IF NOT EXISTS package_items (
+  package_id uuid NOT NULL REFERENCES packages(id) ON DELETE CASCADE,
+  product_id uuid NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  -- Pieces, or kilograms for products sold by the kg.
+  quantity numeric(12, 3) NOT NULL CHECK (quantity > 0),
+  position integer NOT NULL DEFAULT 0,
+  PRIMARY KEY (package_id, product_id)
+);
+-- A package in an order is one line (product_id NULL) priced per package; its
+-- contents (per package) are kept so stock, deliveries and receipts can list them.
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS package_id uuid REFERENCES packages(id) ON DELETE SET NULL;
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS package_contents jsonb
+  CHECK (package_contents IS NULL OR jsonb_typeof(package_contents) = 'array');
+`;
+
 // Products sold by the kilogram (migration 018). Quantities become numeric only once.
 const SOLD_BY_KG_SQL = `
 ALTER TABLE products ADD COLUMN IF NOT EXISTS sale_unit text NOT NULL DEFAULT 'piece';
@@ -258,6 +291,8 @@ export function ensureSchema(): Promise<void> {
         await client.query(`ALTER TABLE gifts ADD CONSTRAINT gifts_content_check CHECK (${GIFT_CONTENT_CHECK})`);
       // Products sold by weight (tef, shiro, berbere): price per kg, stock and order quantities in kg.
       await client.query(SOLD_BY_KG_SQL);
+      // Admin packages and customers' own packages (migration 019).
+      await client.query(PACKAGES_SQL);
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK").catch(() => undefined);

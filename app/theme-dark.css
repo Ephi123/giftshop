@@ -2089,3 +2089,52 @@ html[data-theme="dark"] .sold-by-field legend {
 html[data-theme="dark"] .sold-by-options small {
     color: #777b71
 }
+html[data-theme="dark"] .package-card {
+    background: #100e0b
+}
+html[data-theme="dark"] .package-card-image {
+    background: #1f1b12
+}
+html[data-theme="dark"] .package-card-body h3 {
+    color: #bfd2c6
+}
+html[data-theme="dark"] .package-card-description {
+    color: #879089
+}
+html[data-theme="dark"] .package-contents {
+    color: #a8b4ac
+}
+html[data-theme="dark"] .package-contents li::before {
+    color: #509a6a
+}
+html[data-theme="dark"] .package-price {
+    color: #bfd2c6
+}
+html[data-theme="dark"] .package-separate {
+    color: #65685f
+}
+html[data-theme="dark"] .package-saving {
+    background: #141b16;
+    color: #72af85
+}
+html[data-theme="dark"] .package-budget small {
+    color: #7e847c
+}
+html[data-theme="dark"] .cart-package .cart-package-icon {
+    background: #1f1b12
+}
+html[data-theme="dark"] .order-package-contents {
+    color: #7e847c
+}
+html[data-theme="dark"] .package-item-name small {
+    color: #7e847c
+}
+html[data-theme="dark"] .package-builder-results li small {
+    color: #7e847c
+}
+html[data-theme="dark"] .package-items-total {
+    color: #a8b4ac
+}
+html[data-theme="dark"] .package-price-hint {
+    color: #879089
+}

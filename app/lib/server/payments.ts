@@ -51,6 +51,17 @@ export async function cancelPendingOrder(orderId: string) {
           WHERE products.id = items.product_id`,
         [orderId],
       );
+      // Packages hold their products in package_contents (per package).
+      await client.query(
+        `UPDATE products SET stock_quantity = products.stock_quantity + contents.quantity
+           FROM (SELECT (content->>'productId')::uuid AS product_id,
+                        SUM((content->>'quantity')::numeric * items.quantity) AS quantity
+                   FROM order_items items, jsonb_array_elements(items.package_contents) content
+                  WHERE items.order_id = $1 AND items.package_contents IS NOT NULL
+                  GROUP BY 1) contents
+          WHERE products.id = contents.product_id`,
+        [orderId],
+      );
       await client.query("UPDATE payment_attempts SET status = 'failed' WHERE order_id = $1 AND status = 'pending'", [orderId]);
     }
     await client.query("COMMIT");

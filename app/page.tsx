@@ -32,6 +32,8 @@ import {
 import type { CartState, CustomerAccount, DeliveryAddress, DeliveryTextField, Product } from "./lib/shop";
 import LocationPicker, { type FoundAddress, type MapPoint } from "./components/LocationPicker";
 import { formatQuantity, lineTotal, quantityStep, roundQuantity, soldByKg } from "./lib/units";
+import PackagesSection from "./components/PackagesSection";
+import { packageCartStorageKey, packageOrderRequest, readPackageCart, savePackageCart, type PackageCartEntry } from "./lib/packages";
 const emptyDelivery: DeliveryAddress = {
   recipientName: "",
   phone: "",
@@ -99,6 +101,8 @@ export default function Home() {
   const [sortOrder, setSortOrder] = useState<"newest" | "price-asc" | "price-desc">("newest");
   const [shownCount, setShownCount] = useState(PRODUCTS_PER_PAGE);
   const [cart, setCart] = useState<CartState>({});
+  // Packages in the bag (admin packages and the customer's own), kept beside the products.
+  const [packageCart, setPackageCart] = useState<PackageCartEntry[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
@@ -207,6 +211,7 @@ export default function Home() {
   useEffect(() => {
     try {
       setCart(readCart());
+      setPackageCart(readPackageCart());
     } catch {
       setNotice(t("Saved cart data couldn't be loaded in this browser."));
     }
@@ -227,6 +232,7 @@ export default function Home() {
     const onStorage = (event: StorageEvent) => {
       try {
         if (event.key === cartStorageKey) setCart(readCart());
+        if (event.key === packageCartStorageKey) setPackageCart(readPackageCart());
       } catch {
         setNotice(t("Cart data changed but couldn't be read."));
       }
@@ -318,11 +324,38 @@ export default function Home() {
     return product ? [{ key, line, product }] : [];
   });
   // A kg line (e.g. 2.5 kg of tef) counts as one item in the bag badge.
-  const cartCount = cartItems.reduce((sum, item) => sum + (soldByKg(item.product) ? 1 : item.line.quantity), 0);
-  const cartTotal = Math.round(cartItems.reduce(
+  const cartCount = cartItems.reduce((sum, item) => sum + (soldByKg(item.product) ? 1 : item.line.quantity), 0)
+    + packageCart.reduce((sum, entry) => sum + entry.quantity, 0);
+  const cartTotal = Math.round((cartItems.reduce(
     (sum, item) => sum + lineTotal(item.product.price, item.line.quantity),
     0,
-  ) * 100) / 100;
+  ) + packageCart.reduce((sum, entry) => sum + lineTotal(entry.price, entry.quantity), 0)) * 100) / 100;
+  const bagEmpty = cartItems.length === 0 && packageCart.length === 0;
+
+  function persistPackageCart(next: PackageCartEntry[]) {
+    setPackageCart(next);
+    try {
+      savePackageCart(next);
+    } catch {
+      setNotice(t("Your cart couldn't be saved in this browser."));
+    }
+  }
+
+  function addPackage(entry: PackageCartEntry) {
+    const same = packageCart.find((existing) => existing.key === entry.key);
+    persistPackageCart(same
+      ? packageCart.map((existing) => (existing.key === entry.key ? { ...existing, quantity: Math.min(20, existing.quantity + 1) } : existing))
+      : [...packageCart, entry]);
+    setNotice(t("{name} added to your bag", { name: t(entry.name) }));
+  }
+
+  function changePackage(key: string, change: number) {
+    persistPackageCart(packageCart.flatMap((entry) => {
+      if (entry.key !== key) return [entry];
+      const quantity = entry.quantity + change;
+      return quantity <= 0 ? [] : [{ ...entry, quantity: Math.min(20, quantity) }];
+    }));
+  }
 
   function persistCart(next: CartState): boolean {
     setCart(next);
@@ -376,7 +409,7 @@ export default function Home() {
       window.location.href = "/account?return=checkout";
       return;
     }
-    if (cartItems.length === 0) {
+    if (bagEmpty) {
       setNotice(t("Add a gift to your bag before checking out."));
       return;
     }
@@ -386,7 +419,7 @@ export default function Home() {
   }
 
   function beginGiftCheckout() {
-    if (cartItems.length === 0) {
+    if (bagEmpty) {
       setNotice(t("Add a gift to your bag before attaching a video or voice note."));
       document.querySelector("#shop")?.scrollIntoView({ behavior: "smooth" });
       return;
@@ -396,7 +429,7 @@ export default function Home() {
 
   function applyFeelingNote(words: string) {
     setNote(words);
-    if (cartItems.length === 0) {
+    if (bagEmpty) {
       setNotice(t("Your Amharic note is ready. Choose a gift for it, then add your message at checkout."));
       document.querySelector("#shop")?.scrollIntoView({ behavior: "smooth" });
       return;
@@ -412,7 +445,7 @@ export default function Home() {
 
   function applySong(song: MusicCard) {
     chooseSong(song);
-    if (cartItems.length === 0) {
+    if (bagEmpty) {
       setNotice(t("Your song is ready. Choose a gift for it, then add your message at checkout."));
       document.querySelector("#shop")?.scrollIntoView({ behavior: "smooth" });
       return;
@@ -425,7 +458,7 @@ export default function Home() {
   }
 
   function openGiftComposer() {
-    if (!checkoutOpen || cartItems.length === 0) {
+    if (!checkoutOpen || bagEmpty) {
       setNotice(t("Add a gift to your bag before attaching a video or voice note."));
       return;
     }
@@ -443,7 +476,7 @@ export default function Home() {
       setCheckoutError(t("Sign in to your account before placing an order."));
       return;
     }
-    if (!Object.keys(cart).length) {
+    if (!Object.keys(cart).length && !packageCart.length) {
       setCheckoutError(t("Your bag is empty. Add a gift before checking out."));
       return;
     }
@@ -471,6 +504,7 @@ export default function Home() {
             quantity: line.quantity,
             options: line.options,
           })),
+          packages: packageCart.map(packageOrderRequest),
           delivery: Object.fromEntries(
             Object.entries(delivery).map(([key, value]) => [key, typeof value === "string" ? value.trim() : value]),
           ),
@@ -482,10 +516,12 @@ export default function Home() {
       let cartCleared = true;
       try {
         window.localStorage.removeItem(cartStorageKey);
+        window.localStorage.removeItem(packageCartStorageKey);
       } catch {
         cartCleared = false;
       }
       setCart({});
+      setPackageCart([]);
       if (order.paymentRequired && order.checkoutUrl) {
         // Off to Chapa's checkout page; it returns to /checkout/complete.
         window.location.assign(order.checkoutUrl);
@@ -536,7 +572,7 @@ export default function Home() {
   }
 
   function attachGiftToOrder() {
-    if (!gift || !checkoutOpen || cartItems.length === 0) {
+    if (!gift || !checkoutOpen || bagEmpty) {
       setFormError(t("Add a gift to your order before attaching this message."));
       return;
     }
@@ -579,7 +615,7 @@ export default function Home() {
   function createGift(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFormError("");
-    if (!checkoutOpen || cartItems.length === 0) {
+    if (!checkoutOpen || bagEmpty) {
       setFormError(t("Add a gift to your order before uploading a message."));
       return;
     }
@@ -798,6 +834,8 @@ export default function Home() {
         </div>
       </section>
 
+      <PackagesSection products={products} onAdd={addPackage} />
+
       {wordCards.length > 0 && <section className="feelings-section" id="feelings" aria-labelledby="feelings-title">
         <div className="section-heading">
           <div>
@@ -937,7 +975,7 @@ export default function Home() {
               <div><p className="eyebrow">{t("A good choice")}</p><h2>{t("Your bag")} <span>({cartCount})</span></h2></div>
               <button type="button" className="close-button" onClick={() => setCartOpen(false)} aria-label={t("Close bag")}>×</button>
             </div>
-            {cartItems.length === 0 ? (
+            {bagEmpty ? (
               <div className="empty-cart"><span>♡</span><h3>{t("A little room for something lovely.")}</h3><p>{t("Your bag is taking a well-deserved breather.")}</p><button className="button button-dark" onClick={() => { setCartOpen(false); document.querySelector("#shop")?.scrollIntoView({ behavior: "smooth" }); }}>{t("Find a gift")} <span>→</span></button></div>
             ) : (
               <>
@@ -946,6 +984,18 @@ export default function Home() {
                     <div className="cart-item" key={key}>
                       <img src={productImageForOptions(product, line.options)} alt="" />
                       <div className="cart-item-info"><h3>{t(product.name)}</h3>{Object.entries(line.options).map(([name, value]) => <small className="cart-option" key={name}>{t(name)}: {t(value)}</small>)}<span>{price(product.price)}{soldByKg(product) && <> {t("per kg")} · <b>{price(lineTotal(product.price, line.quantity))}</b></>}</span><div className="quantity-control"><button aria-label={soldByKg(product) ? t("Less {name}", { name: t(product.name) }) : t("Remove one {name}", { name: t(product.name) })} onClick={() => updateQuantity(key, -1)}>−</button><span>{formatQuantity(line.quantity, product.saleUnit)}</span><button aria-label={soldByKg(product) ? t("More {name}", { name: t(product.name) }) : t("Add one {name}", { name: t(product.name) })} onClick={() => updateQuantity(key, 1)}>+</button></div></div>
+                    </div>
+                  ))}
+                  {packageCart.map((entry) => (
+                    <div className="cart-item cart-package" key={entry.key}>
+                      {entry.image ? <img src={entry.image} alt="" /> : <span className="cart-package-icon" aria-hidden="true">🧺</span>}
+                      <div className="cart-item-info">
+                        <h3>🧺 {t(entry.name)}</h3>
+                        <small className="cart-option">{entry.items.map((item) => `${formatQuantity(item.quantity, item.unit)} ${t(item.name)}`).join(" · ")}</small>
+                        {entry.budget ? <small className="cart-option">{t("Fitted to a budget of {amount}", { amount: price(entry.budget) })}</small> : null}
+                        <span>{price(entry.price)}</span>
+                        <div className="quantity-control"><button aria-label={t("Remove one {name}", { name: t(entry.name) })} onClick={() => changePackage(entry.key, -1)}>−</button><span>{entry.quantity}</span><button aria-label={t("Add one {name}", { name: t(entry.name) })} onClick={() => changePackage(entry.key, 1)}>+</button></div>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1058,7 +1108,7 @@ export default function Home() {
         </div>
       )}
 
-      {composerOpen && checkoutOpen && cartItems.length > 0 && (
+      {composerOpen && checkoutOpen && !bagEmpty && (
         <div className="modal-backdrop" onMouseDown={(event) => {
           if (event.target === event.currentTarget) closeComposer();
         }}>

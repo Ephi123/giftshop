@@ -20,14 +20,112 @@ import { normalizePhone } from "../../lib/server/accounts";
 import { firstError, hasErrors, limits, validateDelivery, validateGiftMessage } from "../../lib/validation";
 import type { GiftReply, ShopOrder } from "../../lib/shop";
 import { formatQuantity, isStoredQuantity, isValidQuantity, lineTotal, quantityStep, roundQuantity, soldByKg } from "../../lib/units";
+import { itemsTotal, packageLimits, scaleToBudget, type PackageContent, type ShopPackage } from "../../lib/packages";
+import { loadPackages } from "../../lib/server/packages";
+import { formatMoney } from "../../lib/money";
 
 const scrypt = promisify(scryptCallback);
 
 type OrderRequest = {
   items?: unknown;
+  packages?: unknown;
   delivery?: unknown;
   gift?: unknown;
 };
+
+// A package in the bag: an admin package (optionally scaled to a budget in birr), or
+// the customer's own named mix. The server prices both from current product prices.
+type RequestedPackage =
+  | { kind: "package"; packageId: string; budget?: number; quantity: number }
+  | { kind: "custom"; name: string; items: { productId: string; quantity: number }[]; quantity: number };
+
+type ResolvedPackage = { packageId: string | null; name: string; image: string; price: number; contents: PackageContent[]; quantity: number };
+
+type LockedProduct = { id: string; name: string; price: number; stock_quantity: number; is_active: boolean; sale_unit: "piece" | "kg"; unit_step: number; image: string | null };
+
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function parsePackages(value: unknown): RequestedPackage[] | null {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > packageLimits.perOrder) return null;
+  const packages: RequestedPackage[] = [];
+  for (const raw of value) {
+    if (typeof raw !== "object" || raw === null) return null;
+    const entry = raw as Record<string, unknown>;
+    const quantity = entry.quantity;
+    if (typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1 || quantity > 20) return null;
+    if (entry.kind === "package") {
+      if (typeof entry.packageId !== "string" || !uuidPattern.test(entry.packageId)) return null;
+      const budget = entry.budget;
+      if (budget !== undefined && (typeof budget !== "number" || !Number.isFinite(budget) || budget <= 0 || budget > 1_000_000)) return null;
+      packages.push({ kind: "package", packageId: entry.packageId, ...(typeof budget === "number" ? { budget } : {}), quantity });
+    } else if (entry.kind === "custom") {
+      const name = typeof entry.name === "string" ? entry.name.replace(/\s+/g, " ").trim() : "";
+      if (!name || name.length > packageLimits.customName) return null;
+      if (!Array.isArray(entry.items) || entry.items.length === 0 || entry.items.length > packageLimits.items) return null;
+      const items: { productId: string; quantity: number }[] = [];
+      for (const rawItem of entry.items) {
+        const item = (typeof rawItem === "object" && rawItem !== null ? rawItem : {}) as Record<string, unknown>;
+        if (typeof item.productId !== "string" || !uuidPattern.test(item.productId) || !isStoredQuantity(item.quantity)) return null;
+        if (items.some((existing) => existing.productId === item.productId)) return null;
+        items.push({ productId: item.productId, quantity: item.quantity });
+      }
+      packages.push({ kind: "custom", name, items, quantity });
+    } else {
+      return null;
+    }
+  }
+  return packages;
+}
+
+/** Prices a requested package from the locked products, or says why it can't be ordered. */
+function resolvePackage(request: RequestedPackage, packageById: Map<string, ShopPackage>, products: Map<string, LockedProduct>): ResolvedPackage | { error: string; status: number } {
+  const contentOf = (product: LockedProduct, quantity: number): PackageContent => ({
+    productId: product.id, name: product.name, quantity, ...(product.sale_unit === "kg" ? { unit: "kg" as const } : {}),
+  });
+  if (request.kind === "package") {
+    const pkg = packageById.get(request.packageId);
+    if (!pkg || !pkg.items.length) return { error: "A package in your bag is no longer available.", status: 409 };
+    const lines: { product: LockedProduct; quantity: number }[] = [];
+    for (const line of pkg.items) {
+      const product = products.get(line.productId);
+      if (!product || !product.is_active) return { error: `${pkg.name} is no longer available: ${line.name} isn't on sale.`, status: 409 };
+      lines.push({ product, quantity: line.quantity });
+    }
+    let quantities = lines.map((line) => line.quantity);
+    let price = pkg.price;
+    if (request.budget !== undefined) {
+      if (!pkg.allowBudget) return { error: `${pkg.name} can't be scaled to a budget.`, status: 400 };
+      const scaled = scaleToBudget(
+        lines.map(({ product, quantity }) => ({ price: product.price, quantity, unit: product.sale_unit === "kg" ? "kg" as const : undefined, unitStep: product.unit_step })),
+        pkg.price,
+        request.budget,
+      );
+      if (!scaled.ok) return { error: `The smallest ${pkg.name} costs ${formatMoney(scaled.minimum, "ETB")}.`, status: 400 };
+      quantities = scaled.quantities;
+      price = scaled.price;
+    }
+    return {
+      packageId: pkg.id, name: pkg.name, image: pkg.image || lines[0].product.image || "", price,
+      contents: lines.map(({ product }, index) => contentOf(product, quantities[index])), quantity: request.quantity,
+    };
+  }
+  const lines: { product: LockedProduct; quantity: number }[] = [];
+  for (const item of request.items) {
+    const product = products.get(item.productId);
+    if (!product || !product.is_active) return { error: `A product in "${request.name}" is no longer available.`, status: 409 };
+    const sold = { saleUnit: product.sale_unit === "kg" ? "kg" as const : "piece" as const, unitStep: product.unit_step };
+    if (!isValidQuantity(item.quantity, sold)) {
+      return { error: soldByKg(sold) ? `Choose ${product.name} in steps of ${formatQuantity(quantityStep(sold), "kg")}.` : `Choose a whole number of ${product.name}.`, status: 400 };
+    }
+    lines.push({ product, quantity: item.quantity });
+  }
+  return {
+    packageId: null, name: request.name, image: lines[0].product.image || "",
+    price: itemsTotal(lines.map(({ product, quantity }) => ({ price: product.price, quantity }))),
+    contents: lines.map(({ product, quantity }) => contentOf(product, quantity)), quantity: request.quantity,
+  };
+}
 
 type RequestedItem = {
   productId: string;
@@ -56,8 +154,8 @@ function isStringRecord(value: unknown): value is Record<string, string> {
     Object.values(value).every((item) => typeof item === "string");
 }
 
-function parseItems(value: unknown): RequestedItem[] | null {
-  if (!Array.isArray(value) || value.length === 0 || value.length > 50) return null;
+function parseItems(value: unknown, allowEmpty = false): RequestedItem[] | null {
+  if (!Array.isArray(value) || value.length > 50 || (value.length === 0 && !allowEmpty)) return null;
   const items: RequestedItem[] = [];
   for (const item of value) {
     if (typeof item !== "object" || item === null) return null;
@@ -181,7 +279,7 @@ export async function GET(request: Request) {
     const orderIds = orderResult.rows.map((row) => row.id);
     const itemResult = await getDb().query(
       `SELECT order_id::text, product_id::text AS id, product_name AS name,
-              unit_price::float8 AS price, quantity::float8 AS quantity, sale_unit, image_reference AS image,
+              unit_price::float8 AS price, quantity::float8 AS quantity, sale_unit, image_reference AS image, package_contents,
               selected_options AS options
          FROM order_items WHERE order_id = ANY($1::uuid[]) ORDER BY created_at`,
       [orderIds],
@@ -195,6 +293,7 @@ export async function GET(request: Request) {
         price: Number(item.price),
         quantity: Number(item.quantity),
         ...(item.sale_unit === "kg" ? { unit: "kg" as const } : {}),
+        ...(Array.isArray(item.package_contents) ? { contents: item.package_contents as PackageContent[] } : {}),
         image: item.image,
         options: item.options,
       });
@@ -314,8 +413,9 @@ export async function POST(request: Request) {
   } catch {
     return NextResponse.json({ error: "Order details must be valid JSON." }, { status: 400 });
   }
-  const items = parseItems(body.items);
-  if (!items) {
+  const packageRequests = parsePackages(body.packages);
+  const items = parseItems(body.items ?? [], Boolean(packageRequests?.length));
+  if (!items || !packageRequests || (!items.length && !packageRequests.length)) {
     return NextResponse.json({ error: "Your bag is empty or contains an invalid item." }, { status: 400 });
   }
   const parsedDelivery = parseDelivery(body.delivery);
@@ -373,6 +473,14 @@ export async function POST(request: Request) {
   let subtotalEtb = 0;
   try {
     await client.query("BEGIN");
+    // Admin packages in the bag, and every product they or the customer's own packages hold.
+    const wantedPackages = [...new Set(packageRequests.flatMap((request) => (request.kind === "package" ? [request.packageId] : [])))];
+    const packageById = new Map((wantedPackages.length ? await loadPackages(client, { ids: wantedPackages }) : []).map((pkg) => [pkg.id, pkg]));
+    const lockIds = new Set(quantities.keys());
+    for (const request of packageRequests) {
+      const ids = request.kind === "package" ? (packageById.get(request.packageId)?.items || []).map((item) => item.productId) : request.items.map((item) => item.productId);
+      ids.forEach((id) => lockIds.add(id));
+    }
     const productResult = await client.query(
       `SELECT products.id::text, products.name, products.price::float8 AS price,
               products.stock_quantity::float8 AS stock_quantity, products.is_active,
@@ -383,9 +491,22 @@ export async function POST(request: Request) {
          FROM products
         WHERE products.id = ANY($1::uuid[])
         FOR UPDATE`,
-      [[...quantities.keys()]],
+      [[...lockIds]],
     );
-    const products = new Map(productResult.rows.map((product) => [product.id, product]));
+    const products = new Map(productResult.rows.map((product) => [product.id, product as LockedProduct]));
+    // Price each package; its contents count against stock like any other item.
+    const packages: ResolvedPackage[] = [];
+    for (const request of packageRequests) {
+      const resolved = resolvePackage(request, packageById, products);
+      if ("error" in resolved) {
+        await client.query("ROLLBACK");
+        return NextResponse.json({ error: resolved.error }, { status: resolved.status });
+      }
+      packages.push(resolved);
+      for (const content of resolved.contents) {
+        quantities.set(content.productId, roundQuantity((quantities.get(content.productId) || 0) + content.quantity * resolved.quantity));
+      }
+    }
     for (const [productId, quantity] of quantities) {
       const product = products.get(productId);
       if (!product || !product.is_active) {
@@ -443,7 +564,8 @@ export async function POST(request: Request) {
       const product = products.get(item.productId);
       return sum + (product ? lineTotal(Number(product.price), item.quantity) : 0);
     }, 0);
-    const subtotal = Math.round(subtotalSum * 100) / 100;
+    const packagesSum = packages.reduce((sum, pkg) => sum + lineTotal(pkg.price, pkg.quantity), 0);
+    const subtotal = Math.round((subtotalSum + packagesSum) * 100) / 100;
     subtotalEtb = subtotal;
     orderId = randomUUID();
     giftId = gift ? randomUUID() : undefined;
@@ -484,6 +606,15 @@ export async function POST(request: Request) {
           orderId, item.productId, product.name, product.price, item.quantity,
           product.image || "", JSON.stringify(item.options), product.sale_unit === "kg" ? "kg" : "piece",
         ],
+      );
+    }
+    // A package is one line priced per package, with its contents listed.
+    for (const pkg of packages) {
+      await client.query(
+        `INSERT INTO order_items
+           (order_id, product_id, product_name, unit_price, quantity, image_reference, selected_options, sale_unit, package_id, package_contents)
+         VALUES ($1, NULL, $2, $3, $4, $5, '{}', 'piece', $6, $7)`,
+        [orderId, pkg.name, pkg.price, pkg.quantity, pkg.image, pkg.packageId, JSON.stringify(pkg.contents)],
       );
     }
     for (const [productId, quantity] of quantities) {

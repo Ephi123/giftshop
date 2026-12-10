@@ -427,6 +427,14 @@ and an older code-only account setting a password (18 checks passed).
 
 # Changes — video recording and thank-you replies
 
+## Packages: Asbeza, Valentine and the customer's own
+
+- **Admin → Packages:** mix products into a package with one price (e.g. Asbeza: 5 kg tef, 2 kg shiro, 500 g berbere; Valentine: roses, candle, chocolate). The editor shows what the items cost separately and offers 5% off. Reorder, hide, show and delete; orders keep their own list of contents.
+- **Budget (Asbeza-style):** when the admin allows it, a customer types a budget (e.g. 3,000 birr) and the amounts scale to fit it, in each product's steps and at the package's discount; any budget left is spent a step at a time. Too small a budget shows the minimum. The shop and the server use the same calculation.
+- **Make your own package:** customers mix products, set amounts with − / +, name it ("For Mom") and add it to the bag. It costs what its items cost.
+- **Orders:** a package is one line priced per package, with its contents listed in My orders, Admin orders and the delivery screen. Its products' stock is checked and taken (and given back if an online payment is never completed). The server prices every package again.
+- **Sales:** packages appear as their own "Packages" row in sales by category.
+- **Database:** migration 019 (`packages`, `package_items`, and `package_id` / `package_contents` on order items) runs automatically.
 ## Products sold by the kilogram (tef, shiro, berbere…)
 
 - **Admin → Products:** a new "Sold by" choice, the piece or the kilogram. For kg products the price is per kg, stock is in kg (to the gram, e.g. 12.5), and the admin picks the step customers buy in: 250 g, 500 g or 1 kg.
