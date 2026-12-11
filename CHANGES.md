@@ -1,6 +1,10 @@
 # Changes — Music cards: songs with lyrics to send with a gift
 
 - **✨ Songs that fit the note:** as soon as the customer finishes the gift note (or picks a word card), a pop-up asks "Send {name} a song that fits your note?" and shows up to 3 songs, with "See all songs" and "No, thanks". A "Suggest songs for my note" button under the note asks again after changes. Up to 3 songs that fit it, each with a short reason in English and Amharic. With GEMINI_API_KEY set, Google Gemini picks them (the pop-up says the note is sent to Google); without a key, or if Gemini fails, a built-in matcher that knows feeling words in both languages answers instead.
+- **Easier to read on phones:** small text is larger on every page (nothing under 11px,
+  and typing boxes are 16px so iPhones do not zoom in). Gifts show one per row with a
+  bigger photo and + button, and "More to make them smile" does too. Delivery updates,
+  Admin tabs and the Sales page now fit narrow phones. Computers look the same; narrow windows use the menu button.
 - **Full screen map for deliveries:** "⛶ Full screen map" on each delivery (and
   "⛶ Full screen" on the map) covers the whole phone with the route, the distance and
   time, and big Navigate, Call and Follow me buttons. Follow me keeps the driver in the

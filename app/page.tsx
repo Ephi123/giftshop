@@ -726,7 +726,7 @@ export default function Home() {
             <p className="eyebrow">{t("A good place to start")}</p>
             <h2>{t("Small things.")}<br /><em>{t("Big feelings.")}</em></h2>
           </div>
-          <p className="section-aside">{t("For birthdays, just-because days,")}<br />{t("and all the days in between.")}</p>
+          <p className="section-aside">{t("For birthdays, just-because days,")}{" "}<br />{t("and all the days in between.")}</p>
         </div>
         <div className="shop-filters" role="search">
           <label className="shop-search">
@@ -842,7 +842,7 @@ export default function Home() {
             <p className="eyebrow">{t("Say it the Ethiopian way")}</p>
             <h2 id="feelings-title">{t("Words that carry")}<br /><em>{t("the whole heart.")}</em></h2>
           </div>
-          <p className="section-aside">{t("Pick a feeling and we'll put the Amharic words")}<br />{t("on your gift note. You can change them anytime.")}</p>
+          <p className="section-aside">{t("Pick a feeling and we'll put the Amharic words")}{" "}<br />{t("on your gift note. You can change them anytime.")}</p>
         </div>
         <div className="feelings-grid">
           {wordCards.map((card) => {
@@ -875,7 +875,7 @@ export default function Home() {
             <p className="eyebrow">{t("Send a song with your gift")}</p>
             <h2 id="songs-title">{t("When words aren't enough,")}<br /><em>{t("let a song say it.")}</em></h2>
           </div>
-          <p className="section-aside">{t("Play a song, read its lyrics, and send it with your gift.")}<br />{t("They hear it when they open your message.")}</p>
+          <p className="section-aside">{t("Play a song, read its lyrics, and send it with your gift.")}{" "}<br />{t("They hear it when they open your message.")}</p>
         </div>
         {songCategories.length > 0 && (
           <div className="music-categories" role="group" aria-label={t("Song categories")}>
