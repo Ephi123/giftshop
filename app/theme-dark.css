@@ -247,9 +247,6 @@ html[data-theme="dark"] .demo-caption {
 html[data-theme="dark"] .site-footer > span {
     color: #6a6d65
 }
-html[data-theme="dark"] .modal-backdrop {
-    background: rgba(212, 225, 217, 0.69)
-}
 html[data-theme="dark"] .side-panel,
 html[data-theme="dark"] .modal-card {
     box-shadow: -10px 0 50px rgba(0, 0, 0, 0.339)
@@ -284,20 +281,20 @@ html[data-theme="dark"] .checkout-modal {
     box-shadow: 0 24px 80px rgba(0, 0, 0, 0.395)
 }
 html[data-theme="dark"] .checkout-intro h2 em {
-    color: #6b7969
+    color: #7f8d7c
 }
 html[data-theme="dark"] .checkout-intro > p:last-child {
-    color: #6f736b
+    color: #8a8e85
 }
 html[data-theme="dark"] .delivery-section-heading {
     color: #9ba99b
 }
 html[data-theme="dark"] .delivery-section-heading > span {
     background: #191c17;
-    color: #758e75
+    color: #859d85
 }
 html[data-theme="dark"] .delivery-section-heading > em {
-    color: #595c54
+    color: #8a8e85
 }
 html[data-theme="dark"] .attach-gift-button {
     border: 1px dashed #2c3026;
@@ -317,10 +314,10 @@ html[data-theme="dark"] .attached-gift b {
 }
 html[data-theme="dark"] .attach-gift-button small,
 html[data-theme="dark"] .attached-gift small {
-    color: #62655d
+    color: #8a8e85
 }
 html[data-theme="dark"] .attach-gift-arrow {
-    color: #748571
+    color: #859682
 }
 html[data-theme="dark"] .attached-gift {
     border: 1px solid #1e211a;
@@ -346,7 +343,7 @@ html[data-theme="dark"] .field-label {
     color: #9fa89d
 }
 html[data-theme="dark"] .field-label > span {
-    color: #585a52
+    color: #8a8e85
 }
 html[data-theme="dark"] .field-label input,
 html[data-theme="dark"] .field-label textarea {
@@ -383,7 +380,7 @@ html[data-theme="dark"] .form-error {
     color: #cc6457
 }
 html[data-theme="dark"] .privacy-note {
-    color: #686c63
+    color: #8a8e85
 }
 html[data-theme="dark"] .created-description {
     color: #6e726a
@@ -1134,7 +1131,7 @@ html[data-theme="dark"] .field-label [aria-invalid="true"]:focus {
     box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.24) !important
 }
 html[data-theme="dark"] .field-hint {
-    color: #6d7168
+    color: #8a8e85
 }
 html[data-theme="dark"] .form-error-banner {
     border: 1px solid #3e2420
@@ -1276,7 +1273,7 @@ html[data-theme="dark"] .recipient-time-card small {
     color: #577654
 }
 html[data-theme="dark"] .field-label > span.field-hint {
-    color: #6d7168
+    color: #8a8e85
 }
 html[data-theme="dark"] .customer-gift-message {
     border: 1px solid #29201b;
@@ -1611,7 +1608,7 @@ html[data-theme="dark"] .location-clear {
     color: #c27d70
 }
 html[data-theme="dark"] .location-status {
-    color: #6d7168
+    color: #8a8e85
 }
 html[data-theme="dark"] .location-found {
     color: #9fa89d

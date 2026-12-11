@@ -27,6 +27,7 @@ const KEEP = [
   "reveal-photo",
   "hero-slide",         // product photos with their own background colours
   "viz",                // sales charts: dark colours chosen and validated by hand
+  "modal-backdrop",    // the dim layer behind pop-ups stays dark
   "song-play-button",   // white play icon on the woven band's green, which stays
 ];
 
