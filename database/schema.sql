@@ -569,3 +569,17 @@ CREATE TABLE IF NOT EXISTS shipping_settings (
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_fee numeric(12, 2) NOT NULL DEFAULT 0 CHECK (shipping_fee >= 0);
 -- Straight-line distance charged for; empty when the distance didn't matter.
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_km numeric(8, 1);
+
+-- GIFs and short videos of products (migration 021).
+CREATE TABLE IF NOT EXISTS product_media (
+  -- The address the shop uses: /api/product-media/<uuid>.<gif|mp4|webm>
+  path text PRIMARY KEY,
+  content_type text NOT NULL CHECK (content_type IN ('image/gif', 'video/mp4', 'video/webm')),
+  data bytea NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+-- Already-compressed files: kept as they are, so pieces of a video can be read quickly.
+ALTER TABLE product_media ALTER COLUMN data SET STORAGE EXTERNAL;
+
+-- The GIF made from a product's photos (migration 022).
+ALTER TABLE products ADD COLUMN IF NOT EXISTS animation text;

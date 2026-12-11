@@ -11,6 +11,11 @@ import MusicCardsAdmin from "./MusicCardsAdmin";
 import PackagesAdmin from "./PackagesAdmin";
 import AdminSales from "./AdminSales";
 import ShippingAdmin from "./ShippingAdmin";
+import ProductMedia from "../components/ProductMedia";
+import ProductPictures, { MAX_VIEWS, pictureFileTypes } from "./ProductPictures";
+import { uploadPicture } from "./uploadPicture";
+import { useTurnGif } from "./useTurnGif";
+import { isUploadedFile, isUploadedMedia, isVideoSource } from "../lib/productMedia";
 import OrderTracking from "../components/OrderTracking";
 import { CharacterCount, FieldError, FieldHint, PasswordInput, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
 import {
@@ -45,8 +50,8 @@ type ProductDraft = {
   image: string;
   color: string;
   tag: string;
-  gallery: string;
-  galleryUploads: string[];
+  /** Pictures from other sides. */
+  views: string[];
   colors: ProductColor[];
   sizes: string;
 };
@@ -86,15 +91,12 @@ const emptyDraft: ProductDraft = {
   image: "",
   color: "#e8e9df",
   tag: "",
-  gallery: "",
-  galleryUploads: [],
+  views: [],
   colors: [],
   sizes: "",
 };
 const emptyDeliveryAccount: DeliveryAccountDraft = { name: "", email: "", phone: "", password: "" };
 
-const maxSourceImageBytes = 15 * 1024 * 1024;
-const maxUploadedImageCharacters = 500_000;
 const maxProductImageCharacters = 2_000_000;
 const productsPerPage = 8;
 const usersPerPage = 10;
@@ -112,8 +114,7 @@ function draftFromProduct(product: Product): ProductDraft {
     image: product.image,
     color: product.color,
     tag: product.tag || "",
-    gallery: product.gallery?.filter((image) => !image.startsWith("data:image/")).join("\n") || "",
-    galleryUploads: product.gallery?.filter((image) => image.startsWith("data:image/")) || [],
+    views: product.gallery || [],
     colors: product.colors?.map((option) => ({
       ...option,
       ...(option.images ? { images: [...option.images] } : {}),
@@ -132,41 +133,7 @@ function isHttpUrl(value: string) {
 }
 
 function isImageSource(value: string) {
-  return isHttpUrl(value) || /^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(value);
-}
-
-async function compressImage(file: File): Promise<string> {
-  if (!file.type.startsWith("image/")) {
-    throw new Error(`${file.name} is not an image.`);
-  }
-  if (file.size > maxSourceImageBytes) {
-    throw new Error(`${file.name} is larger than 15 MB.`);
-  }
-  if (typeof createImageBitmap !== "function") {
-    throw new Error("This browser doesn't support local image uploads.");
-  }
-  const bitmap = await createImageBitmap(file);
-  try {
-    const scale = Math.min(1, 1400 / Math.max(bitmap.width, bitmap.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Your browser couldn't prepare the selected image.");
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    let image = canvas.toDataURL("image/jpeg", 0.78);
-    if (image.length > maxUploadedImageCharacters) {
-      image = canvas.toDataURL("image/jpeg", 0.58);
-    }
-    if (image.length > maxUploadedImageCharacters) {
-      throw new Error(`${file.name} is too detailed to store in this browser. Choose a smaller image.`);
-    }
-    return image;
-  } finally {
-    bitmap.close();
-  }
+  return isHttpUrl(value) || isUploadedFile(value) || /^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(value);
 }
 
 export default function AdminPage() {
@@ -192,6 +159,11 @@ export default function AdminPage() {
   const [trackingOpen, setTrackingOpen] = useState<Record<string, boolean>>({});
   const [editingId, setEditingId] = useState("");
   const [draft, setDraft] = useState<ProductDraft>(emptyDraft);
+  const editedProduct = products.find((product) => product.id === editingId);
+  const turnGif = useTurnGif(
+    [draft.image, ...draft.views],
+    editedProduct ? { pictures: [editedProduct.image, ...(editedProduct.gallery || [])], animation: editedProduct.animation } : null,
+  );
   const [uploadingImages, setUploadingImages] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -213,7 +185,7 @@ export default function AdminPage() {
       saleUnit: draft.saleUnit,
       description: draft.description,
       image: draft.image,
-      galleryUrls: draft.gallery.split(/\r?\n/).map((image) => image.trim()).filter(Boolean),
+      galleryUrls: draft.views.filter((image) => !isUploadedMedia(image)),
       colors: draft.colors.map((option) => ({ name: option.name, hex: option.hex, images: (option.images || []).map((image) => image.startsWith("data:") ? "data:image/jpeg;base64,x" : image) })),
       sizes: productSizes,
       tag: draft.tag,
@@ -440,31 +412,35 @@ export default function AdminPage() {
 
   function handleImageUpload(
     event: ChangeEvent<HTMLInputElement>,
-    target: { type: "gallery" } | { type: "color"; index: number },
+    index: number,
   ) {
     const files = Array.from(event.currentTarget.files || []);
     event.currentTarget.value = "";
     if (files.length === 0) return;
     if (files.length > 8) {
-      setError("Upload up to 8 images at a time.");
+      setError("Upload up to 8 files at a time.");
       return;
     }
-    void addImageFiles(files, target);
+    void addImageFiles(files, { type: "color", index });
   }
 
   async function addImageFiles(
     files: File[],
-    target: { type: "gallery" } | { type: "color"; index: number },
+    target: { type: "main" } | { type: "view" } | { type: "color"; index: number },
   ) {
+    if (target.type === "view" && draft.views.length + files.length > MAX_VIEWS) {
+      const left = MAX_VIEWS - draft.views.length;
+      setError(`You can add ${left} more picture${left === 1 ? "" : "s"} from other sides.`);
+      return;
+    }
     setUploadingImages(true);
     setError("");
     try {
       const images: string[] = [];
-      for (const file of files) images.push(await compressImage(file));
+      for (const file of files) images.push(await uploadPicture(file));
       setDraft((current) => {
-        if (target.type === "gallery") {
-          return { ...current, galleryUploads: [...current.galleryUploads, ...images] };
-        }
+        if (target.type === "main") return { ...current, image: images[0] };
+        if (target.type === "view") return { ...current, views: Array.from(new Set([...current.views, ...images])) };
         return {
           ...current,
           colors: current.colors.map((option, index) =>
@@ -478,7 +454,7 @@ export default function AdminPage() {
       setError(
         uploadError instanceof Error
           ? uploadError.message
-          : "The selected images couldn't be prepared.",
+          : "The selected files couldn't be prepared.",
       );
     } finally {
       setUploadingImages(false);
@@ -526,19 +502,19 @@ export default function AdminPage() {
       colorNames.add(normalizedName);
       const images = (option.images || []).map((image) => image.trim()).filter(Boolean);
       if (images.some((image) => !isImageSource(image))) {
-        setError(`Each ${name} image must be an http or https URL or an uploaded photo.`);
+        setError(`Each ${name} image must be an http or https URL or an uploaded photo, GIF or video.`);
         return;
       }
       colorsWithImages.push(images.length ? { name, hex: option.hex, images } : { name, hex: option.hex });
     }
-    const galleryUrls = draft.gallery.split(/\r?\n/).map((image) => image.trim()).filter(Boolean);
-    if (galleryUrls.some((image) => !isHttpUrl(image))) {
-      setError("Each gallery URL must be a complete http or https URL.");
+    if (!draft.image) {
+      setError("Add a main picture for the product.");
       return;
     }
-    const gallery = [...galleryUrls, ...draft.galleryUploads];
+    const gallery = draft.views.filter((image) => image !== draft.image);
     const inlineImages = [
-      ...draft.galleryUploads,
+      draft.image,
+      ...gallery,
       ...colorsWithImages.flatMap((option) => option.images || []),
     ].filter((image) => image.startsWith("data:image/"));
     if (inlineImages.reduce((total, image) => total + image.length, 0) > maxProductImageCharacters) {
@@ -557,9 +533,7 @@ export default function AdminPage() {
       stockQuantity,
       ...(draft.saleUnit === "kg" ? { saleUnit: "kg" as const, unitStep: Number(draft.unitStep) } : {}),
       description: draft.description.trim(),
-      image:
-        draft.image.trim() ||
-        "https://images.unsplash.com/photo-1513201099705-a9746e1e201f?auto=format&fit=crop&w=800&q=85",
+      image: draft.image,
       color: draft.color,
       ...(draft.tag.trim() ? { tag: draft.tag.trim() } : {}),
       ...(gallery.length ? { gallery } : {}),
@@ -568,6 +542,8 @@ export default function AdminPage() {
     };
     setSavingProduct(true);
     try {
+      const animation = await turnGif.save();
+      if (animation) product.animation = animation;
       const response = await fetch("/api/products", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -937,7 +913,7 @@ export default function AdminPage() {
               {products.length > 0 && sortedProducts.length === 0 && <p className="word-card-empty">No products match. Try another word or filter.</p>}
               {visibleProducts.map((product) => (
                 <article className="admin-product-row" key={product.id}>
-                  <img src={product.image} alt="" />
+                  <ProductMedia src={product.image} alt="" />
                   <div className="admin-product-info">
                     <span>{product.category}</span>
                     <h3>{product.name}</h3>
@@ -1037,30 +1013,15 @@ export default function AdminPage() {
                 <CharacterCount value={draft.description} max={limits.productDescription.max} />
                 <FieldError idPrefix="product" name="description" message={productForm.errors.description} />
               </label>
-              <label className="field-label">Image URL <span>OPTIONAL</span>
-                <input type="url" value={draft.image} onChange={(event) => setDraft({ ...draft, image: event.target.value })} placeholder="https://…" {...productForm.field("image", "product")} />
-                {productForm.errors.image ? <FieldError idPrefix="product" name="image" message={productForm.errors.image} /> : <FieldHint>Leave empty to use the first gallery photo.</FieldHint>}
-              </label>
-              <label className="field-label">Gallery image URLs <span>ONE PER LINE</span>
-                <textarea value={draft.gallery} onChange={(event) => setDraft({ ...draft, gallery: event.target.value })} rows={2} placeholder="https://example.com/photo-2.jpg" {...productForm.field("gallery", "product")} />
-                <FieldError idPrefix="product" name="gallery" message={productForm.errors.gallery} />
-              </label>
-              <label className="field-label">Upload gallery photos from your device
-                <input type="file" accept="image/*" multiple disabled={uploadingImages} onChange={(event) => handleImageUpload(event, { type: "gallery" })} />
-              </label>
-              {draft.galleryUploads.length > 0 && (
-                <div className="admin-image-previews">
-                  {draft.galleryUploads.map((image, index) => (
-                    <div className="admin-image-preview" key={`${index}-${image.length}`}>
-                      <img src={image} alt={`Uploaded product photo ${index + 1}`} />
-                      <button type="button" disabled={uploadingImages} onClick={() => setDraft({
-                        ...draft,
-                        galleryUploads: draft.galleryUploads.filter((_, imageIndex) => imageIndex !== index),
-                      })}>Remove</button>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <ProductPictures
+                main={draft.image}
+                views={draft.views}
+                busy={uploadingImages || savingProduct}
+                turnGif={turnGif}
+                onChange={({ main, views }) => setDraft((current) => ({ ...current, image: main, views }))}
+                onFiles={(files, slot) => void addImageFiles(files, slot === "main" ? { type: "main" } : { type: "view" })}
+              />
+              <FieldError idPrefix="product" name="image" message={productForm.errors.image || productForm.errors.gallery} />
               <div className="admin-color-options">
                 <div className="admin-color-options-heading">
                   <div><b>Color options</b><span>Choose a swatch and add photos for each color.</span></div>
@@ -1085,31 +1046,31 @@ export default function AdminPage() {
                     </div>
                     <label className="field-label">{option.name || `Color ${index + 1}`} gallery URLs <span>ONE PER LINE</span>
                       <textarea
-                        value={(option.images || []).filter((image) => !image.startsWith("data:image/")).join("\n")}
+                        value={(option.images || []).filter((image) => !isUploadedMedia(image)).join("\n")}
                         onChange={(event) => {
                           const urls = event.target.value.split(/\r?\n/).map((image) => image.trim()).filter(Boolean);
-                          const uploads = (option.images || []).filter((image) => image.startsWith("data:image/"));
+                          const uploads = (option.images || []).filter(isUploadedMedia);
                           updateColor(index, { images: [...urls, ...uploads] });
                         }}
                         rows={2}
                         placeholder="https://example.com/forest-color.jpg"
                       />
                     </label>
-                    <label className="field-label">Upload {option.name || "color"} photos from your device
+                    <label className="field-label">Upload {option.name || "color"} photos, GIFs or short videos
                       <input
                         type="file"
-                        accept="image/*"
+                        accept={pictureFileTypes}
                         multiple
                         disabled={uploadingImages || !option.name.trim()}
-                        onChange={(event) => handleImageUpload(event, { type: "color", index })}
+                        onChange={(event) => handleImageUpload(event, index)}
                       />
                     </label>
-                    {(option.images || []).some((image) => image.startsWith("data:image/")) && (
+                    {(option.images || []).some(isUploadedMedia) && (
                       <div className="admin-image-previews">
                         {(option.images || []).map((image, imageIndex) =>
-                          image.startsWith("data:image/") ? (
+                          isUploadedMedia(image) ? (
                             <div className="admin-image-preview" key={`${imageIndex}-${image.length}`}>
-                              <img src={image} alt={`${option.name} variant photo`} />
+                              <ProductMedia src={image} alt={`${option.name} variant ${isVideoSource(image) ? "video" : "photo"}`} video="loop" />
                               <button type="button" disabled={uploadingImages} onClick={() => removeColorImage(index, imageIndex)}>Remove</button>
                             </div>
                           ) : null,
@@ -1134,7 +1095,7 @@ export default function AdminPage() {
                 </label>
               </div>
               {error && <p className="form-error" role="alert">{error}</p>}
-              <SubmitButton busy={uploadingImages || savingProduct} busyLabel={uploadingImages ? "Preparing images…" : "Saving…"} arrow="↗">{editingId ? "Save changes" : "Add to catalog"}</SubmitButton>
+              <SubmitButton busy={uploadingImages || savingProduct} busyLabel={uploadingImages ? "Uploading…" : "Saving…"} arrow="↗">{editingId ? "Save changes" : "Add to catalog"}</SubmitButton>
               {editingId && <button type="button" className="text-button cancel-edit" disabled={uploadingImages} onClick={() => { setEditingId(""); setDraft(emptyDraft); productForm.reset(); setError(""); }}>Cancel editing</button>}
             </form>
           </div>

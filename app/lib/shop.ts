@@ -17,6 +17,8 @@ export type Product = {
   /** For kg products: the step customers buy in (0.25, 0.5 or 1 kg). */
   unitStep?: number;
   gallery?: string[];
+  /** A GIF made from the photos above, going round the product. */
+  animation?: string;
   colors?: ProductColor[];
   sizes?: string[];
 };
@@ -283,6 +285,7 @@ export function isProduct(value: unknown): value is Product {
       (typeof record.stockQuantity === "number" &&
         (record.saleUnit === "kg" ? record.stockQuantity === 0 || isStoredQuantity(record.stockQuantity) : Number.isInteger(record.stockQuantity)) &&
         record.stockQuantity >= 0)) &&
+    (record.animation === undefined || typeof record.animation === "string") &&
     (record.gallery === undefined ||
       (Array.isArray(record.gallery) && record.gallery.every((image) => typeof image === "string"))) &&
     (record.colors === undefined ||

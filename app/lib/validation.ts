@@ -3,6 +3,8 @@
 // server (the API never trusts the browser). Keep both sides using these helpers
 // so the limits always match.
 
+import { isUploadedFile } from "./productMedia";
+
 export type FieldErrors<K extends string = string> = Partial<Record<K, string>>;
 
 export function hasErrors(errors: FieldErrors): boolean {
@@ -286,6 +288,10 @@ export function isHttpUrl(value: string): boolean {
   }
 }
 
+/** A web link, or a photo, GIF or video uploaded in the admin. */
+export const isProductPicture = (value: string) =>
+  isHttpUrl(value) || value.startsWith("data:image/jpeg;base64,") || isUploadedFile(value);
+
 export function validateProduct(values: {
   name: string; category: string; price: string | number; stockQuantity: string | number;
   /** "kg": price is per kg and stock is in kg (up to 3 decimals). */
@@ -321,7 +327,7 @@ export function validateProduct(values: {
     if (name.length > limits.productColorName.max) { colorError = `Keep colour names under ${limits.productColorName.max} characters.`; break; }
     if (colorNames.has(name.toLowerCase())) { colorError = `"${name}" is listed twice. Colour names must be unique.`; break; }
     if (!/^#[0-9a-f]{6}$/i.test(option.hex)) { colorError = `Pick a swatch for ${name}.`; break; }
-    const badImage = (option.images || []).find((image) => !isHttpUrl(image) && !image.startsWith("data:image/jpeg;base64,"));
+    const badImage = (option.images || []).find((image) => !isProductPicture(image));
     if (badImage) { colorError = `Each ${name} image must be a full https:// link or an uploaded photo.`; break; }
     colorNames.add(name.toLowerCase());
   }
@@ -338,7 +344,7 @@ export function validateProduct(values: {
     price: priceError,
     stockQuantity: stockError,
     description: lengthRule(values.description, "description", limits.productDescription, true),
-    image: image && !isHttpUrl(image) && !image.startsWith("data:image/jpeg;base64,")
+    image: image && !isProductPicture(image)
       ? "Enter a full image link starting with https://"
       : "",
     gallery: values.galleryUrls.some((url) => !isHttpUrl(url))

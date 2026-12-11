@@ -137,7 +137,7 @@ const COLOR_PROPS = /^(color|background|background-color|background-image|border
 // ---------- build ----------
 const dark = postcss.parse("");
 const scope = (selector) =>
-  selector.split(",").map((part) => {
+  postcss.list.comma(selector).map((part) => {
     const s = part.trim();
     if (s === ":root" || s === "html") return 'html[data-theme="dark"]';
     if (s.startsWith("html")) return `html[data-theme="dark"]${s.slice(4)}`;

@@ -75,7 +75,8 @@ Open `http://localhost:3000`.
   gift. No payment processor is connected; configure one before accepting
   payments or treating an order as paid.
 - Product and gift image/audio/video data is currently stored inline in
-  PostgreSQL. Gift messages are limited to roughly 2 MB and protected by a
+  PostgreSQL. GIFs and videos of products are rows in `product_media`, served by
+  `/api/product-media/…`. Gift messages are limited to roughly 2 MB and protected by a
   password hash, scheduled unlock time, recipient phone match, account
   verification, and password-attempt limits. Use private object storage
   instead of database blobs before production scale.

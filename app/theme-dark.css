@@ -588,7 +588,7 @@ html[data-theme="dark"] .admin-product-row {
     border: 1px solid #22221d;
     background: #1b201c
 }
-html[data-theme="dark"] .admin-product-row > img {
+html[data-theme="dark"] .admin-product-row > :is(img, video) {
     background: #1c1d17
 }
 html[data-theme="dark"] .admin-product-info > span {
@@ -991,7 +991,7 @@ html[data-theme="dark"] .detail-footer > a:last-child {
 html[data-theme="dark"] .image-zoom-backdrop {
     background: rgba(229, 238, 229, 0.929)
 }
-html[data-theme="dark"] .image-zoom-viewer img {
+html[data-theme="dark"] .image-zoom-viewer :is(img, video) {
     background: #151410
 }
 html[data-theme="dark"] .image-zoom-close {
@@ -1470,7 +1470,7 @@ html[data-theme="dark"] .gift-photo-card {
     background: #1e231f;
     box-shadow: 0 18px 36px rgba(0, 0, 0, 0.289), 0 2px 6px rgba(0, 0, 0, 0.127)
 }
-html[data-theme="dark"] .gift-photo-card img {
+html[data-theme="dark"] .gift-photo-card :is(img, video) {
     background: #191713
 }
 html[data-theme="dark"] .gift-photo-card.front:hover {
@@ -2152,4 +2152,22 @@ html[data-theme="dark"] .route-map-full .route-map-top b {
 }
 html[data-theme="dark"] .route-map-full .route-map-top span {
     color: #879089
+}
+html[data-theme="dark"] .detail-thumbnails button.is-video::after {
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6)
+}
+html[data-theme="dark"] .product-picture {
+    background: #1c1d17
+}
+html[data-theme="dark"] .product-picture-add {
+    border: 1.5px dashed #424a3d
+}
+html[data-theme="dark"] .product-picture-actions > * {
+    background: rgba(14, 14, 12, 0.929);
+    color: #a8b8ab
+}
+html[data-theme="dark"] .product-picture-link input {
+    border: 1px solid #262822;
+    background: #11100e;
+    color: #bdc5bc
 }

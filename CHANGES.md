@@ -1,6 +1,20 @@
 # Changes — Music cards: songs with lyrics to send with a gift
 
 - **✨ Songs that fit the note:** as soon as the customer finishes the gift note (or picks a word card), a pop-up asks "Send {name} a song that fits your note?" and shows up to 3 songs, with "See all songs" and "No, thanks". A "Suggest songs for my note" button under the note asks again after changes. Up to 3 songs that fit it, each with a short reason in English and Amharic. With GEMINI_API_KEY set, Google Gemini picks them (the pop-up says the note is sent to Google); without a key, or if Gemini fails, a built-in matcher that knows feeling words in both languages answers instead.
+- **One main picture and up to three other sides:** the product form has a big box for the
+  main picture and boxes for side, back and close-up, each with "Main" (make it the main picture) and ×.
+  A main picture is now required (before, a stock photo was used). Customers tap the
+  small pictures on the product page to look at each side.
+- **A GIF from the photos, made by itself:** with two or more photos, the product form joins
+  them (main, side, back, close-up) into a GIF and shows a preview. Customers can choose
+  it on the product page: the small picture marked "GIF". It is remade when the photos
+  change. Products saved earlier get theirs the next time they are saved. Migration
+  `022-product-turn-gif.sql` (applied by the app itself).
+- **GIFs and short videos of products:** Admin → Products uploads them next to photos
+  (videos up to 30 seconds and 15 MB in MP4, MOV or WebM; GIFs up to 8 MB). Videos play silently while on screen, and with
+  sound when opened on the product page. They are stored as files of their own, so the
+  product list stays small. Migration `021-product-gifs-and-videos.sql`
+  (applied by the app itself).
 - **Shipping fee, set by the admin:** Admin → Shipping has an initial price, a price per
   kilometre and a map pin for the shop. Each order pays initial price + price per km ×
   the straight-line distance to the customer's pin. The checkout shows gifts, shipping

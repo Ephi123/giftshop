@@ -21,6 +21,19 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_fee numeric(12, 2) NOT NULL
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_km numeric(8, 1);
 `;
 
+// GIFs and short videos of products (migration 021).
+const PRODUCT_MEDIA_SQL = `
+CREATE TABLE IF NOT EXISTS product_media (
+  -- The address the shop uses: /api/product-media/<uuid>.<gif|mp4|webm>
+  path text PRIMARY KEY,
+  content_type text NOT NULL CHECK (content_type IN ('image/gif', 'video/mp4', 'video/webm')),
+  data bytea NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+-- Already-compressed files: kept as they are, so pieces of a video can be read quickly.
+ALTER TABLE product_media ALTER COLUMN data SET STORAGE EXTERNAL;
+`;
+
 // Songs admins add; each may sit under a word card as its category (migration 017).
 // Packages (migration 019).
 const PACKAGES_SQL = `
@@ -103,7 +116,7 @@ const GIFT_CONTENT_CHECK = `(media_type IS NOT NULL AND media_content_type IS NO
      AND media_data_base64 IS NULL AND media_size_bytes IS NULL AND music_card_id IS NOT NULL)`;
 
 // Raise this with every schema change, so a dev server that is already running applies it too.
-const SCHEMA_VERSION = 20;
+const SCHEMA_VERSION = 22;
 
 const globalForPool = globalThis as typeof globalThis & {
   mesboPool?: Pool;
@@ -320,6 +333,9 @@ export function ensureSchema(): Promise<void> {
       await client.query(PACKAGES_SQL);
       // Shipping prices and the fee each order paid (migration 020).
       await client.query(SHIPPING_SQL);
+      await client.query(PRODUCT_MEDIA_SQL);
+      // The GIF made from a product's photos (migration 022).
+      await client.query("ALTER TABLE products ADD COLUMN IF NOT EXISTS animation text;");
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK").catch(() => undefined);

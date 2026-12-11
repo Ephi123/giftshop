@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
+import ProductMedia from "../../components/ProductMedia";
 import SiteHeader from "../../components/SiteHeader";
+import { isGifSource, isVideoSource } from "../../lib/productMedia";
 import {
   addProductToCart,
   cartStorageKey,
@@ -94,7 +96,8 @@ export default function ProductDetailPage() {
   const images = useMemo(() => {
     if (!product) return [];
     const colorImages = product.colors?.find((color) => color.name === selectedOptions.Color)?.images;
-    const productImages = colorImages?.length ? colorImages : [product.image, ...(product.gallery || [])];
+    // The GIF goes round the main photos, so it isn't offered for a colour with its own.
+    const productImages = colorImages?.length ? colorImages : [product.image, ...(product.gallery || []), product.animation || ""];
     return Array.from(new Set(productImages)).filter(Boolean);
   }, [product, selectedOptions.Color]);
   const relatedProducts = useMemo(() => {
@@ -148,6 +151,8 @@ export default function ProductDetailPage() {
     return <main className="detail-loading"><span className="ethiopian-color-band" /><p>{t("Finding your little something…")}</p></main>;
   }
 
+  const shownImage = images[activeImage] || product.image;
+  const showsVideo = isVideoSource(shownImage);
   const stockQuantity = getProductStock(product);
   const byKg = soldByKg(product);
   const step = quantityStep(product);
@@ -165,23 +170,23 @@ export default function ProductDetailPage() {
       <section className="detail-hero">
         <div className="detail-gallery">
           <div className="detail-main-image" style={{ backgroundColor: product.color }}>
-            <img key={images[activeImage] || product.image} src={images[activeImage] || product.image} alt={t("{name}, view {number}", { name: t(product.name), number: activeImage + 1 })} />
+            <ProductMedia key={shownImage} src={shownImage} alt={t("{name}, view {number}", { name: t(product.name), number: activeImage + 1 })} video="loop" />
             {product.tag && <span className="detail-tag">{t(product.tag)}</span>}
             <span className="detail-image-count">{String(activeImage + 1).padStart(2, "0")} <i>/</i> {String(images.length).padStart(2, "0")}</span>
-            <button type="button" className="detail-zoom-button" onClick={() => setZoomOpen(true)} aria-label={t("Zoom product image")}>⌕ <span>{t("Zoom")}</span></button>
+            <button type="button" className="detail-zoom-button" onClick={() => setZoomOpen(true)} aria-label={showsVideo ? t("Play the video with sound") : t("Zoom product image")}>{showsVideo ? "▶" : "⌕"} <span>{showsVideo ? t("Play with sound") : t("Zoom")}</span></button>
           </div>
           {images.length > 1 && (
             <div className="detail-thumbnails" aria-label={t("Product images")}>
               {images.map((image, index) => (
                 <button
                   type="button"
-                  className={index === activeImage ? "active" : ""}
+                  className={`${index === activeImage ? "active" : ""}${isVideoSource(image) ? " is-video" : isGifSource(image) ? " is-gif" : ""}`}
                   key={image}
                   onClick={() => { setActiveImage(index); setZoomOpen(false); }}
-                  aria-label={t("View image {number}", { number: index + 1 })}
+                  aria-label={image === product.animation ? t("See every side (moving picture)") : isVideoSource(image) ? t("View video {number}", { number: index + 1 }) : t("View image {number}", { number: index + 1 })}
                   aria-pressed={index === activeImage}
                 >
-                  <img src={image} alt="" />
+                  <ProductMedia src={image} alt="" />
                 </button>
               ))}
             </div>
@@ -284,7 +289,7 @@ export default function ProductDetailPage() {
         <div className="related-grid">
           {relatedProducts.map((related) => (
             <a className="related-card" href={`/product/${related.id}`} key={related.id}>
-              <div style={{ backgroundColor: related.color }}><img src={related.image} alt={t(related.name)} loading="lazy" /></div>
+              <div style={{ backgroundColor: related.color }}><ProductMedia src={related.image} alt={t(related.name)} loading="lazy" video="loop" /></div>
               <span>{t(related.category)}</span>
               <h3>{t(related.name)}</h3>
               <b>{price(related.price)}{soldByKg(related) && <small className="price-unit"> {t("per kg")}</small>}</b>
@@ -307,7 +312,7 @@ export default function ProductDetailPage() {
         }}>
           <section className="image-zoom-viewer" role="dialog" aria-modal="true" aria-label={t("{name} enlarged image", { name: t(product.name) })}>
             <button type="button" className="image-zoom-close" onClick={() => setZoomOpen(false)} aria-label={t("Close image zoom")}>×</button>
-            <img src={images[activeImage] || product.image} alt={t("{name}, enlarged view", { name: t(product.name) })} />
+            <ProductMedia src={shownImage} alt={t("{name}, enlarged view", { name: t(product.name) })} video="controls" />
             <p>{t(product.name)}{selectedOptions.Color ? ` · ${t(selectedOptions.Color)}` : ""}</p>
           </section>
         </div>

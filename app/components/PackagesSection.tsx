@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import ProductMedia from "./ProductMedia";
 import { usePreferences } from "./Preferences";
 import PackageBuilder from "./PackageBuilder";
 import { usePricing } from "../lib/usePricing";
@@ -76,7 +77,7 @@ export default function PackagesSection({ products, onAdd }: Props) {
             return (
               <article className="package-card" key={pkg.id}>
                 <div className="package-card-image">
-                  {pkg.image ? <img src={pkg.image} alt="" loading="lazy" /> : <span aria-hidden="true">🧺</span>}
+                  {pkg.image ? <ProductMedia src={pkg.image} alt="" loading="lazy" video="loop" /> : <span aria-hidden="true">🧺</span>}
                   {pkg.tag && <span className="product-tag">{t(pkg.tag)}</span>}
                 </div>
                 <div className="package-card-body">

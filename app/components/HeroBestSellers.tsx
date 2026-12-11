@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import ProductMedia from "./ProductMedia";
 import { usePreferences } from "./Preferences";
 import type { Product } from "../lib/shop";
 
@@ -74,7 +75,7 @@ export default function HeroBestSellers({ price }: { price: (amount: number) => 
           tabIndex={index === current ? 0 : -1}
           aria-label={t("{name}, {price}", { name: t(product.name), price: price(product.price) })}
         >
-          <img src={product.image} alt={t(product.name)} loading={index === 0 ? "eager" : "lazy"} />
+          <ProductMedia src={product.image} alt={t(product.name)} loading={index === 0 ? "eager" : "lazy"} video="loop" />
           <span className="hero-slide-caption">
             <small>{product.bestSeller ? <>★ {label}</> : <>✦ {t("New in")}</>}</small>
             <b>{t(product.name)}</b>

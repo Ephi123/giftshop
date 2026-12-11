@@ -4,6 +4,7 @@ import { requireRoles } from "../../lib/server/access";
 import { ensureSchema, getDb } from "../../lib/server/db";
 import { mapProductRecord, productSelectQuery } from "../../lib/server/products";
 import { isProduct } from "../../lib/shop";
+import { isGifSource, isUploadedFile, isUploadedMedia } from "../../lib/productMedia";
 import { firstError, hasErrors, validateProduct } from "../../lib/validation";
 import type { Product } from "../../lib/shop";
 import { quantityStep } from "../../lib/units";
@@ -54,14 +55,17 @@ export async function POST(request: Request) {
     saleUnit: product.saleUnit === "kg" ? "kg" : "piece",
     description: product.description,
     image: product.image,
-    galleryUrls: (product.gallery || []).filter((image) => !image.startsWith("data:image/")),
+    galleryUrls: (product.gallery || []).filter((image) => !isUploadedMedia(image)),
     colors: product.colors || [],
     sizes: product.sizes || [],
     tag: product.tag || "",
   });
   if (!/^#[0-9a-f]{6}$/i.test(product.color)) productErrors.tag ||= "Choose a valid image background colour.";
-  if ((product.gallery || []).some((image) => !image.startsWith("data:image/") && !/^https?:\/\//i.test(image))) {
-    productErrors.gallery ||= "Each gallery image must be a full https:// link or an uploaded photo.";
+  if ((product.gallery || []).some((image) => !isUploadedMedia(image) && !/^https?:\/\//i.test(image))) {
+    productErrors.gallery ||= "Each gallery image must be a full https:// link or an uploaded photo, GIF or video.";
+  }
+  if (product.animation && !(isUploadedFile(product.animation) && isGifSource(product.animation))) {
+    productErrors.gallery ||= "The product's GIF isn't valid. Please save the product again.";
   }
   if (hasErrors(productErrors)) {
     return NextResponse.json({ error: firstError(productErrors) }, { status: 400 });
@@ -95,8 +99,8 @@ export async function POST(request: Request) {
     const productId = product.id && /^[0-9a-f-]{36}$/i.test(product.id) ? product.id : randomUUID();
     await client.query(
       `INSERT INTO products
-         (id, category_id, name, description, price, stock_quantity, background_color, tag, sale_unit, unit_step)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         (id, category_id, name, description, price, stock_quantity, background_color, tag, sale_unit, unit_step, animation)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
        ON CONFLICT (id) DO UPDATE SET
          category_id = EXCLUDED.category_id,
          name = EXCLUDED.name,
@@ -106,7 +110,8 @@ export async function POST(request: Request) {
          background_color = EXCLUDED.background_color,
          tag = EXCLUDED.tag,
          sale_unit = EXCLUDED.sale_unit,
-         unit_step = EXCLUDED.unit_step`,
+         unit_step = EXCLUDED.unit_step,
+         animation = EXCLUDED.animation`,
       [
         productId,
         categoryId,
@@ -118,6 +123,7 @@ export async function POST(request: Request) {
         product.tag || null,
         product.saleUnit === "kg" ? "kg" : "piece",
         product.saleUnit === "kg" ? quantityStep(product) : 1,
+        product.animation || null,
       ],
     );
 

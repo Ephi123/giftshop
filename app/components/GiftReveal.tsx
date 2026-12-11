@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { celebrate, prefersReducedMotion } from "./celebrate";
+import ProductMedia from "./ProductMedia";
 import { useT } from "./Preferences";
 import { formatQuantity } from "../lib/units";
 
@@ -68,7 +69,7 @@ export function MesobReveal({
       <div className="mesob-stage" ref={stageRef} aria-hidden="true">
         {item?.image && (
           <figure className="mesob-photo">
-            <img src={item.image} alt="" />
+            <ProductMedia src={item.image} alt="" video="loop" />
           </figure>
         )}
         {/* Basket: foot and bowl. The photo sits behind it, so it seems to rise from inside. */}
@@ -141,7 +142,7 @@ export function GiftPhotos({ items }: { items: RevealItem[] }) {
       <div className="gift-photo-stack">
         {others.map((item, position) => (
           <figure className={`gift-photo-card behind behind-${position + 1}`} key={`${item.name}-${position}`} aria-hidden="true">
-            <img src={item.image} alt="" />
+            <ProductMedia src={item.image} alt="" />
           </figure>
         ))}
         <button
@@ -155,7 +156,7 @@ export function GiftPhotos({ items }: { items: RevealItem[] }) {
           }}
           aria-label={photos.length > 1 ? t("Your gift: {name}. Show the next item", { name: current.name }) : t("Your gift: {name}", { name: current.name })}
         >
-          <img src={current.image} alt={t(current.name)} key={current.image} />
+          <ProductMedia src={current.image} alt={t(current.name)} key={current.image} video="loop" />
           <span className="gift-photo-caption">
             <small>{t("YOUR GIFT")}</small>
             <b>{t(current.name)}{current.unit === "kg" ? ` · ${formatQuantity(current.quantity, "kg")}` : current.quantity > 1 ? ` × ${current.quantity}` : ""}</b>

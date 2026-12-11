@@ -12,6 +12,7 @@ import { usePreferences } from "./components/Preferences";
 import { usePricing } from "./lib/usePricing";
 import { DEFAULT_WORD_CARDS, isWordCard, type WordCard } from "./lib/wordCards";
 import { isMusicCard, musicAudioUrl, plainLyrics, type MusicCard, type MusicCategory } from "./lib/musicCards";
+import ProductMedia from "./components/ProductMedia";
 import SongPlayer from "./components/SongPlayer";
 import SongChooser from "./components/SongChooser";
 import SongSuggestions, { noteReadyForSongs } from "./components/SongSuggestions";
@@ -832,7 +833,7 @@ export default function Home() {
             <article className="product-card" key={product.id}>
               <div className="product-image" style={{ backgroundColor: product.color }}>
                 <a className="product-image-link" href={`/product/${product.id}`} aria-label={t("View {name}", { name: t(product.name) })}>
-                  <img src={product.image} alt={t(product.name)} loading="lazy" />
+                  <ProductMedia src={product.image} alt={t(product.name)} loading="lazy" video="loop" />
                 </a>
                 {product.tag && <span className="product-tag">{t(product.tag)}</span>}
                 <button
@@ -1014,13 +1015,13 @@ export default function Home() {
                 <div className="cart-list">
                   {cartItems.map(({ key, line, product }) => (
                     <div className="cart-item" key={key}>
-                      <img src={productImageForOptions(product, line.options)} alt="" />
+                      <ProductMedia src={productImageForOptions(product, line.options)} alt="" />
                       <div className="cart-item-info"><h3>{t(product.name)}</h3>{Object.entries(line.options).map(([name, value]) => <small className="cart-option" key={name}>{t(name)}: {t(value)}</small>)}<span>{price(product.price)}{soldByKg(product) && <> {t("per kg")} · <b>{price(lineTotal(product.price, line.quantity))}</b></>}</span><div className="quantity-control"><button aria-label={soldByKg(product) ? t("Less {name}", { name: t(product.name) }) : t("Remove one {name}", { name: t(product.name) })} onClick={() => updateQuantity(key, -1)}>−</button><span>{formatQuantity(line.quantity, product.saleUnit)}</span><button aria-label={soldByKg(product) ? t("More {name}", { name: t(product.name) }) : t("Add one {name}", { name: t(product.name) })} onClick={() => updateQuantity(key, 1)}>+</button></div></div>
                     </div>
                   ))}
                   {packageCart.map((entry) => (
                     <div className="cart-item cart-package" key={entry.key}>
-                      {entry.image ? <img src={entry.image} alt="" /> : <span className="cart-package-icon" aria-hidden="true">🧺</span>}
+                      {entry.image ? <ProductMedia src={entry.image} alt="" /> : <span className="cart-package-icon" aria-hidden="true">🧺</span>}
                       <div className="cart-item-info">
                         <h3>🧺 {t(entry.name)}</h3>
                         <small className="cart-option">{entry.items.map((item) => `${formatQuantity(item.quantity, item.unit)} ${t(item.name)}`).join(" · ")}</small>

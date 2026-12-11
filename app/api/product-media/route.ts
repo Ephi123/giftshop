@@ -1,0 +1,43 @@
+import { randomUUID } from "node:crypto";
+import { NextResponse } from "next/server";
+import { productMediaLimits } from "../../lib/productMedia";
+import { requireRoles } from "../../lib/server/access";
+import { ensureSchema, getDb } from "../../lib/server/db";
+import { checkProductMedia, productMediaTypes } from "../../lib/server/productMedia";
+
+// POST: upload a GIF or short video for a product (admins). The body is the file
+// itself; the answer is the address to put in the product's pictures.
+
+export async function POST(request: Request) {
+  const access = await requireRoles("admin");
+  if (!access.ok) return access.response;
+  if (Number(request.headers.get("content-length") || 0) > productMediaLimits.videoBytes) {
+    return NextResponse.json({ error: "Videos can be up to 15 MB. Choose a shorter one." }, { status: 413 });
+  }
+  try {
+    const data = Buffer.from(await request.arrayBuffer());
+    const checked = checkProductMedia(data);
+    if ("error" in checked) return NextResponse.json({ error: checked.error }, { status: 400 });
+    await ensureSchema();
+    const db = getDb();
+    // Uploads nobody kept (a product form that was never saved, a replaced video).
+    // Ordered items keep showing theirs.
+    await db.query(
+      `DELETE FROM product_media media
+        WHERE media.created_at < now() - interval '1 day'
+          AND NOT EXISTS (SELECT 1 FROM product_images WHERE image_url = media.path)
+          AND NOT EXISTS (SELECT 1 FROM products WHERE animation = media.path)
+          AND NOT EXISTS (SELECT 1 FROM order_items WHERE image_reference = media.path)
+          AND NOT EXISTS (SELECT 1 FROM packages WHERE image_url = media.path)`,
+    );
+    const path = `/api/product-media/${randomUUID()}.${checked.extension}`;
+    await db.query(
+      "INSERT INTO product_media (path, content_type, data) VALUES ($1, $2, $3)",
+      [path, productMediaTypes[checked.extension], data],
+    );
+    return NextResponse.json({ url: path }, { status: 201 });
+  } catch (error) {
+    console.error("[mesbo] Product media could not be saved:", error instanceof Error ? error.message : error);
+    return NextResponse.json({ error: "The file could not be uploaded. Please try again." }, { status: 500 });
+  }
+}

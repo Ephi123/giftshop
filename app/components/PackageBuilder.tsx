@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import ProductMedia from "./ProductMedia";
 import { usePreferences } from "./Preferences";
 import { usePricing } from "../lib/usePricing";
 import { itemsTotal, packageLimits, type PackageCartEntry } from "../lib/packages";
@@ -105,7 +106,7 @@ export default function PackageBuilder({ products, onAdd, onClose }: Props) {
             <p className="word-card-empty">{t("Nothing in it yet. Add products below.")}</p>
           ) : lines.map(({ product, quantity }) => (
             <div className="package-item-row" key={product.id}>
-              <img src={product.image} alt="" />
+              <ProductMedia src={product.image} alt="" />
               <span className="package-item-name"><b>{t(product.name)}</b><small>{price(product.price)}{soldByKg(product) ? ` ${t("per kg")}` : ""}</small></span>
               <div className="quantity-control">
                 <button type="button" onClick={() => change(product.id, -1)} aria-label={t("Less {name}", { name: t(product.name) })}>−</button>
@@ -124,7 +125,7 @@ export default function PackageBuilder({ products, onAdd, onClose }: Props) {
         <ul className="package-builder-results">
           {found.map((product) => (
             <li key={product.id}>
-              <img src={product.image} alt="" loading="lazy" />
+              <ProductMedia src={product.image} alt="" loading="lazy" />
               <span><b>{t(product.name)}</b><small>{price(product.price)}{soldByKg(product) ? ` ${t("per kg")}` : ""}</small></span>
               <button type="button" className="text-button" onClick={() => add(product)}>+ {t("Add")}</button>
             </li>

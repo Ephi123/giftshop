@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import ProductMedia from "../components/ProductMedia";
 import { readApiError } from "../components/form";
 import { formatPrice, type Product } from "../lib/shop";
 import { itemsTotal, packageLimits, type ShopPackage } from "../lib/packages";
@@ -154,7 +155,7 @@ export default function PackagesAdmin({ products }: { products: Product[] }) {
             const unavailable = pkg.items.filter((item) => !item.available);
             return (
               <article className={`admin-product-row package-row${pkg.active ? "" : " hidden-card"}`} key={pkg.id}>
-                {pkg.image ? <img src={pkg.image} alt="" /> : <span className="word-card-swatch" aria-hidden="true">🧺</span>}
+                {pkg.image ? <ProductMedia src={pkg.image} alt="" /> : <span className="word-card-swatch" aria-hidden="true">🧺</span>}
                 <div className="admin-product-info">
                   <span>
                     {formatPrice(pkg.price)}
