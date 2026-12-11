@@ -10,6 +10,11 @@
   and the owner and the recipient are texted; the recipient's SMS has their service code and a
   link (`/s/<code>`). The owner types that code after the service, and from then on the QR card
   on the flower opens the gift message. Migration `026-services.sql` (applied by the app itself).
+- **Approve all, and service owners' passwords:** when several services wait, the admin can
+  approve them all at once with the same amount added to each (one the owner changed meanwhile
+  stays waiting). Each service owner in Admin → Services has "Change password": the admin types
+  a temporary password or lets the shop make one, sees it once to give the owner privately, and
+  the owner must choose their own at the next sign-in; the old password stops working.
 - **Services are approved by the admin, who adds Mesbo's amount:** owners set their own
   price. A new service, or a change other than showing or hiding it, waits in Admin → Services
   (with photos, text, place and hours) until the admin approves it with what Mesbo adds, or

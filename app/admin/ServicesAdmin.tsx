@@ -6,7 +6,7 @@ import { checkAdminFee, clockLabel, customerPrice, mapsLink, serviceLimits, serv
 import { Stars } from "../components/ServiceRating";
 import { saleIsOn, todayInEthiopia } from "../lib/holidaySale";
 import { formatPrice } from "../lib/shop";
-import { limits, validateDeliveryAccount } from "../lib/validation";
+import { limits, validateDeliveryAccount, validateNewPassword } from "../lib/validation";
 
 // Admin → Services: create accounts for service owners, and see and control what they offer.
 
@@ -94,6 +94,103 @@ function ReviewCard({ service, onDone }: { service: ServiceForReview; onDone: (m
         {error && <p className="form-error" role="alert">{error}</p>}
       </div>
     </article>
+  );
+}
+
+/** Approves every waiting service at once, with the same amount added to each. */
+function ApproveAll({ services, onDone }: { services: ServiceForReview[]; onDone: (message: string) => void }) {
+  const [fee, setFee] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const amount = fee.trim() === "" ? null : checkAdminFee(Number(fee));
+
+  async function approveAll() {
+    setError("");
+    if (amount === null) return setError("Enter what Mesbo adds in birr: 0 or more.");
+    if (!window.confirm(`Publish all ${services.length} services, with Mesbo adding ${formatPrice(amount)} to each? Look at the photos and text first.`)) return;
+    setBusy(true);
+    const left: string[] = [];
+    // One by one, each in the version shown here; one the owner just changed stays waiting.
+    for (const service of services) {
+      const response = await fetch(`/api/admin/services/${service.id}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ approve: true, adminFee: amount, version: service.updatedAt }),
+      }).catch(() => null);
+      if (!response?.ok) left.push(service.name);
+    }
+    setBusy(false);
+    const approved = services.length - left.length;
+    onDone(left.length
+      ? `${approved} approved. Still waiting (changed by the owner just now, or not saved): ${left.join(", ")}.`
+      : `All ${approved} services are approved and published.`);
+  }
+
+  return (
+    <div className="service-approve-all">
+      <label>Approve all {services.length}, with Mesbo adding (birr) to each
+        <input type="number" inputMode="decimal" min="0" step="any" value={fee} onChange={(event) => setFee(event.target.value)} placeholder="0" />
+      </label>
+      <button type="button" className="button button-dark" disabled={busy} onClick={() => void approveAll()}>{busy ? "Approving…" : `Approve all ${services.length} ✓`}</button>
+      <small>You can still change the amount on each service afterwards.</small>
+      {error && <p className="form-error" role="alert">{error}</p>}
+    </div>
+  );
+}
+
+/** A new temporary password for a service owner; shown once, for the admin to give them privately. */
+function OwnerPassword({ owner }: { owner: Owner }) {
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState("");
+  const [given, setGiven] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function change(chosen: string) {
+    setError("");
+    if (chosen && validateNewPassword(chosen, "temporary password")) return setError(validateNewPassword(chosen, "temporary password"));
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/admin/service-owners/${owner.id}/password`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: chosen }),
+      });
+      if (!response.ok) throw new Error(await readApiError(response, "The password could not be changed."));
+      const result = await response.json() as { temporaryPassword: string };
+      setGiven(result.temporaryPassword);
+      setPassword("");
+      setOpen(false);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The password could not be changed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      {!open && !given && <button type="button" className="text-button" onClick={() => setOpen(true)}>Change password</button>}
+      {open && (
+        <form className="service-owner-password" onSubmit={(event) => { event.preventDefault(); void change(password); }} noValidate>
+          <label className="field-label">New temporary password for {owner.businessName}
+            <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" />
+            <PasswordStrengthMeter value={password} />
+          </label>
+          <div>
+            <button type="submit" className="button button-dark" disabled={busy || !password}>Save password</button>
+            <button type="button" className="button button-outline" disabled={busy} onClick={() => void change("")}>Make one for me</button>
+            <button type="button" className="text-button" onClick={() => { setOpen(false); setError(""); }}>Cancel</button>
+          </div>
+          <small>Their old password stops working. They must choose their own the next time they sign in.</small>
+        </form>
+      )}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {given && (
+        <div className="admin-temporary-password" role="status">
+          <b>New temporary password for {owner.businessName}</b>
+          <code>{given}</code>
+          <span>Give it to {owner.name} privately ({owner.email || owner.phone}). It isn&apos;t shown again after you leave this page. <button type="button" className="text-button" onClick={() => setGiven("")}>Done</button></span>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -203,6 +300,7 @@ export default function ServicesAdmin() {
           <h2>Check and publish</h2>
           <p className="service-hint">Customers see a service only after you approve it. They pay the owner&apos;s price plus what Mesbo adds; the owner&apos;s own sale only lowers their part.</p>
           {notice && <p className="admin-notice" role="status">{notice}</p>}
+          {waiting.length > 1 && <ApproveAll key={waiting.map((service) => service.updatedAt).join()} services={waiting} onDone={(message) => { setNotice(message); void refresh().catch(() => undefined); }} />}
           {waiting.map((service) => <ReviewCard key={`${service.id}-${service.updatedAt}`} service={service} onDone={(message) => { setNotice(message); void refresh().catch(() => undefined); }} />)}
         </section>
       )}
@@ -281,6 +379,7 @@ export default function ServicesAdmin() {
                   </div>
                 </div>
               )}
+              <div className="service-owner-account"><OwnerPassword owner={owner} /></div>
               {owner.services.length === 0 ? <small>No services added yet.</small> : (
                 <ul>
                   {owner.services.map((service) => (

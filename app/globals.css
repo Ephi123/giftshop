@@ -2498,3 +2498,11 @@ html[data-theme="dark"] .nav-services.active > :is(a, button) { color: #141815; 
 .service-fee-editor input { width: 90px; min-height: 32px; padding: 4px 8px; border: 1px solid #d8dad1; border-radius: 6px; background: #fff; color: #30362f; font: inherit; }
 .service-fee-editor button:disabled { opacity: .4; cursor: default; }
 @media (max-width: 760px) { .service-review-card { grid-template-columns: minmax(0, 1fr); } .service-reviews-waiting { padding: 14px; } }
+.service-approve-all { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; margin-top: 14px; padding: 14px 16px; border: 1px dashed #c9b98a; border-radius: 10px; font-size: var(--fs-13); }
+.service-approve-all label { display: grid; gap: 6px; }
+.service-approve-all input { width: 140px; min-height: 42px; padding: 6px 10px; border: 1px solid #d8dad1; border-radius: var(--radius); background: #fff; color: #30362f; font: inherit; font-size: 15px; }
+.service-approve-all small, .service-approve-all .form-error { flex-basis: 100%; margin: 0; }
+.service-owner-account { margin-top: 10px; }
+.service-owner-password { display: grid; gap: 8px; max-width: 520px; }
+.service-owner-password > div { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.service-owner-account .admin-temporary-password { margin-top: 8px; }

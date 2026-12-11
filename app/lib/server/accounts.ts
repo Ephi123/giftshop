@@ -692,8 +692,12 @@ export async function findGoogleAccount(
   }
 }
 
-export async function resetAccountPasswordByAdmin(userId: string): Promise<string> {
-  const temporaryPassword = randomBytes(24).toString("base64url");
+/** Gives an account a temporary password (the admin's, or a random one); they choose their own at the next sign-in. */
+export async function resetAccountPasswordByAdmin(userId: string, chosen?: string): Promise<string> {
+  if (chosen !== undefined && (chosen.length < 12 || chosen.length > 128)) {
+    throw new Error("Choose a temporary password between 12 and 128 characters.");
+  }
+  const temporaryPassword = chosen ?? randomBytes(24).toString("base64url");
   const passwordHash = await hashPassword(temporaryPassword);
   const client = await getDb().connect();
   try {
