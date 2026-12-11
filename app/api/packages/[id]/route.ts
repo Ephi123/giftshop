@@ -54,9 +54,9 @@ export async function PATCH(request: Request, context: Context) {
     await client.query("BEGIN");
     const result = await client.query(
       `UPDATE packages SET name = $2, description = $3, image_url = $4, tag = $5, price = $6,
-              allow_budget = $7, is_active = $8, updated_at = now()
+              allow_budget = $7, is_active = $8, gift_fit = COALESCE($9, gift_fit), updated_at = now()
         WHERE id = $1`,
-      [id, input.name, input.description, input.image, input.tag || null, input.price, input.allowBudget, input.active],
+      [id, input.name, input.description, input.image, input.tag || null, input.price, input.allowBudget, input.active, input.fit],
     );
     if (!result.rowCount) {
       await client.query("ROLLBACK");

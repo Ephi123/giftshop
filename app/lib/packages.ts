@@ -1,3 +1,4 @@
+import type { GiftFit } from "./giftFinder";
 import { lineTotal, quantityStep, roundQuantity, type SaleUnit } from "./units";
 
 // Packages: admin-made (e.g. Asbeza: tef, shiro, berbere; Valentine: roses, candle,
@@ -27,10 +28,14 @@ export type ShopPackage = {
   tag?: string;
   /** Package price in birr for the amounts in items. */
   price: number;
+  /** During a holiday sale: the usual price. */
+  regularPrice?: number;
   /** Asbeza-style: the customer may enter a budget and the amounts scale to it. */
   allowBudget: boolean;
   active: boolean;
   items: PackageLine[];
+  /** Who it is a good gift for, set by the admin; absent: not set yet, so everyone. */
+  fit?: GiftFit;
   /** Admin view: how many times it has been ordered. */
   orderCount?: number;
 };
@@ -144,6 +149,36 @@ export function isPackageCartEntry(value: unknown): value is PackageCartEntry {
       typeof (item as PackageContent).quantity === "number" && (item as PackageContent).quantity > 0) &&
     typeof entry.quantity === "number" && Number.isInteger(entry.quantity) && entry.quantity > 0;
 }
+
+/**
+ * The bag's packages at today's prices: they were priced when they were added, and a
+ * holiday sale may have started or ended since. Ones no longer sold stay as they are;
+ * the order says so.
+ */
+export function repricePackageCart(
+  entries: PackageCartEntry[],
+  products: { id: string; price: number }[],
+  packages: ShopPackage[],
+): PackageCartEntry[] {
+  return entries.map((entry) => {
+    if (entry.kind === "custom") {
+      const lines = entry.items.flatMap((item) => {
+        const product = products.find((candidate) => candidate.id === item.productId);
+        return product ? [{ price: product.price, quantity: item.quantity }] : [];
+      });
+      return lines.length === entry.items.length ? { ...entry, price: itemsTotal(lines) } : entry;
+    }
+    const pkg = packages.find((candidate) => candidate.id === entry.packageId);
+    if (!pkg) return entry;
+    if (!entry.budget) return { ...entry, price: pkg.price };
+    const scaled = scaleToBudget(pkg.items, pkg.price, entry.budget);
+    return scaled.ok ? { ...entry, price: scaled.price, items: packageContents(pkg, scaled.quantities) } : entry;
+  });
+}
+
+/** What a package holds, at its own amounts or ones fitted to a budget. */
+export const packageContents = (pkg: ShopPackage, quantities?: number[]): PackageContent[] =>
+  pkg.items.map((item, index) => ({ productId: item.productId, name: item.name, quantity: quantities ? quantities[index] : item.quantity, ...(item.unit === "kg" ? { unit: "kg" as const } : {}) }));
 
 export function readPackageCart(): PackageCartEntry[] {
   const stored = window.localStorage.getItem(packageCartStorageKey);

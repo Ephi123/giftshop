@@ -1,6 +1,37 @@
 # Changes — Music cards: songs with lyrics to send with a gift
 
 - **✨ Songs that fit the note:** as soon as the customer finishes the gift note (or picks a word card), a pop-up asks "Send {name} a song that fits your note?" and shows up to 3 songs, with "See all songs" and "No, thanks". A "Suggest songs for my note" button under the note asks again after changes. Up to 3 songs that fit it, each with a short reason in English and Amharic. With GEMINI_API_KEY set, Google Gemini picks them (the pop-up says the note is sent to Google); without a key, or if Gemini fails, a built-in matcher that knows feeling words in both languages answers instead.
+- **"Help me choose" a gift:** the customer says who the gift is for (who they are, sex, age),
+  the occasion, what they love and the budget, and gets up to 4 gifts and packages with the
+  reason, in English or Amharic. Admin → Products and Admin → Packages have "Who is it a good
+  gift for?" (sex, all ages or from an age to an age, relation, occasions, interests). Gifts
+  that don't suit the person are left out by rule; Google Gemini picks among the rest when
+  `GEMINI_API_KEY` is set, otherwise the built-in matching does. Migration `025-gift-fit.sql`
+  (applied by the app itself).
+- **Holiday sale, set by the admin:** Admin → Holiday sale takes a holiday (one tap for the
+  coming ones), a percent off, the first and last day, and the categories on sale. Products
+  can be left out, and ready-made packages can be on sale too; all are picked from lists with a search. The shop then shows the usual price crossed out, "20% off" and a line
+  at the top. Prices go back by themselves. If prices change while a bag is open, the order
+  asks the customer to check the new total first. Orders remember the sale. Migration
+  `023-holiday-sale.sql` (applied by the app itself).
+- **Holiday sale slides on the main page:** at the top of the shop while a sale is on. With
+  one category on sale each slide is a product; with several, each slide is a category with
+  pictures of up to 4 of its products. They move by themselves and can be swiped.
+- **The sale in tilet, with a holiday wish:** the slides, the card in the account and the
+  products on sale have a woven Ethiopian border (green, gold and red). The admin can add a
+  wish such as "Merry Christmas! / መልካም የገና በዓል!" (filled in for each holiday); customers see
+  it with the slides, in their account, in the notification and in the email.
+- **Sale templates:** the admin chooses the look of the sale from template cards (Tilet,
+  Genna night, Adey Abeba, Timket blue, Moon and stars, Valentine), each with its own woven
+  border and colours. Picking a holiday suggests one. "My own" lets the admin
+  make a theme for any other holiday: one of six borders and three colours. The slides, the account card, the
+  products on sale and the email all follow it.
+- **"On sale" filter for customers:** a button next to price and sort shows only what is on
+  sale. It works together with the categories, the price and the search.
+- **Telling customers about the sale:** it shows at the top of the customer's account, and
+  "Tell customers" sends a notification and an email in Amharic and English, once per sale.
+  Emails have a "Stop sale emails" link. They need `SMTP_USER` and `SMTP_PASSWORD`. Migration
+  `024-sale-announcements.sql` (applied by the app itself).
 - **One main picture and up to three other sides:** the product form has a big box for the
   main picture and boxes for side, back and close-up, each with "Main" (make it the main picture) and ×.
   A main picture is now required (before, a stock photo was used). Customers tap the

@@ -8,9 +8,12 @@ import SiteHeader from "../components/SiteHeader";
 import GiftQrCard from "../components/GiftQrCard";
 import WordCardsAdmin from "./WordCardsAdmin";
 import MusicCardsAdmin from "./MusicCardsAdmin";
+import GiftFitFields from "./GiftFitFields";
+import { checkGiftFit, describeGiftFit, everyone, type GiftFit } from "../lib/giftFinder";
 import PackagesAdmin from "./PackagesAdmin";
 import AdminSales from "./AdminSales";
 import ShippingAdmin from "./ShippingAdmin";
+import HolidaySaleAdmin from "./HolidaySaleAdmin";
 import ProductMedia from "../components/ProductMedia";
 import ProductPictures, { MAX_VIEWS, pictureFileTypes } from "./ProductPictures";
 import { uploadPicture } from "./uploadPicture";
@@ -50,6 +53,8 @@ type ProductDraft = {
   image: string;
   color: string;
   tag: string;
+  /** Who it is a good gift for. */
+  fit: GiftFit;
   /** Pictures from other sides. */
   views: string[];
   colors: ProductColor[];
@@ -91,6 +96,7 @@ const emptyDraft: ProductDraft = {
   image: "",
   color: "#e8e9df",
   tag: "",
+  fit: everyone,
   views: [],
   colors: [],
   sizes: "",
@@ -114,6 +120,7 @@ function draftFromProduct(product: Product): ProductDraft {
     image: product.image,
     color: product.color,
     tag: product.tag || "",
+    fit: product.fit ?? everyone,
     views: product.gallery || [],
     colors: product.colors?.map((option) => ({
       ...option,
@@ -152,7 +159,7 @@ export default function AdminPage() {
   const [temporaryPassword, setTemporaryPassword] = useState<{ userId: string; value: string } | null>(null);
   const [siteOrigin, setSiteOrigin] = useState("");
   const [orderDrafts, setOrderDrafts] = useState<Record<string, OrderDraft>>({});
-  const [activeTab, setActiveTab] = useState<"products" | "packages" | "orders" | "delivery" | "users" | "cards" | "music" | "sales" | "shipping">("orders");
+  const [activeTab, setActiveTab] = useState<"products" | "packages" | "orders" | "delivery" | "users" | "cards" | "music" | "sales" | "shipping" | "holiday-sale">("orders");
   const [productPage, setProductPage] = useState(1);
   const [printingOrderId, setPrintingOrderId] = useState("");
   // Orders whose live tracking panel is open.
@@ -536,10 +543,16 @@ export default function AdminPage() {
       image: draft.image,
       color: draft.color,
       ...(draft.tag.trim() ? { tag: draft.tag.trim() } : {}),
+      fit: draft.fit,
       ...(gallery.length ? { gallery } : {}),
       ...(colorsWithImages.length ? { colors: colorsWithImages } : {}),
       ...(sizes.length ? { sizes } : {}),
     };
+    const checkedFit = checkGiftFit(draft.fit);
+    if ("error" in checkedFit) {
+      setError(checkedFit.error);
+      return;
+    }
     setSavingProduct(true);
     try {
       const animation = await turnGif.save();
@@ -880,6 +893,7 @@ export default function AdminPage() {
             <button type="button" className={activeTab === "users" ? "selected" : ""} onClick={() => { setUserPage(1); setActiveTab("users"); }} role="tab" aria-selected={activeTab === "users"}>Users <span>{usersTotal}</span></button>
             <button type="button" className={activeTab === "sales" ? "selected" : ""} onClick={() => setActiveTab("sales")} role="tab" aria-selected={activeTab === "sales"}>Sales</button>
             <button type="button" className={activeTab === "shipping" ? "selected" : ""} onClick={() => setActiveTab("shipping")} role="tab" aria-selected={activeTab === "shipping"}>Shipping</button>
+            <button type="button" className={activeTab === "holiday-sale" ? "selected" : ""} onClick={() => setActiveTab("holiday-sale")} role="tab" aria-selected={activeTab === "holiday-sale"}>Holiday sale</button>
             <button type="button" className={activeTab === "cards" ? "selected" : ""} onClick={() => setActiveTab("cards")} role="tab" aria-selected={activeTab === "cards"}>Word cards</button>
             <button type="button" className={activeTab === "music" ? "selected" : ""} onClick={() => setActiveTab("music")} role="tab" aria-selected={activeTab === "music"}>Music cards</button>
           </div>
@@ -922,6 +936,7 @@ export default function AdminPage() {
                       {getProductStock(product) <= 0 ? "Sold out" : `${formatQuantity(getProductStock(product), product.saleUnit)} in stock`}
                       {soldByKg(product) && <> · {formatPrice(product.price)} per kg · sold in steps of {formatQuantity(quantityStep(product), "kg")}</>}
                     </small>
+                    <small className="gift-fit-line">{product.fit ? `Good for: ${describeGiftFit(product.fit)}` : "Good for: not set yet"}</small>
                   </div>
                   <b>{formatPrice(product.price)}</b>
                   <div className="admin-row-actions">
@@ -1094,6 +1109,7 @@ export default function AdminPage() {
                   <FieldError idPrefix="product" name="tag" message={productForm.errors.tag} />
                 </label>
               </div>
+              <GiftFitFields fit={draft.fit} onChange={(fit) => setDraft((current) => ({ ...current, fit }))} />
               {error && <p className="form-error" role="alert">{error}</p>}
               <SubmitButton busy={uploadingImages || savingProduct} busyLabel={uploadingImages ? "Uploading…" : "Saving…"} arrow="↗">{editingId ? "Save changes" : "Add to catalog"}</SubmitButton>
               {editingId && <button type="button" className="text-button cancel-edit" disabled={uploadingImages} onClick={() => { setEditingId(""); setDraft(emptyDraft); productForm.reset(); setError(""); }}>Cancel editing</button>}
@@ -1109,6 +1125,8 @@ export default function AdminPage() {
           <AdminSales />
         ) : activeTab === "shipping" ? (
           <ShippingAdmin />
+        ) : activeTab === "holiday-sale" ? (
+          <HolidaySaleAdmin />
         ) : activeTab === "users" ? (
           <section className="admin-users" aria-label="User accounts">
             <div className="admin-users-heading">
@@ -1408,6 +1426,7 @@ export default function AdminPage() {
                     )}
                     <div className="admin-order-lines">
                       {order.items.map((item, index) => <div key={`${order.id}-${item.id}-${index}`}><span>{item.contents ? "🧺 " : ""}{item.name} × {formatQuantity(item.quantity, item.unit)}{item.contents && <small className="order-option order-package-contents">{item.contents.map((content) => `${formatQuantity(content.quantity, content.unit)} ${content.name}`).join(" · ")}</small>}{item.options && Object.entries(item.options).map(([name, value]) => <small className="order-option" key={name}>{name}: {value}</small>)}</span><b>{formatPrice(lineTotal(item.price, item.quantity))}</b></div>)}
+                      {order.sale && <div><span>{order.sale.name} sale</span><b>{order.sale.percent}% off, included</b></div>}
                       {order.shippingFee !== undefined && <div><span>Shipping{order.shippingKm !== undefined ? ` · ${order.shippingKm} km` : ""}</span><b>{formatPrice(order.shippingFee)}</b></div>}
                       <div className="admin-order-total"><span>Total</span><b>{formatPrice(total)}</b></div>
                     </div>

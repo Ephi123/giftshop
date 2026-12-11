@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { ensureSchema, getDb } from "../../../lib/server/db";
-import { mapProductRecord, productSelectQuery } from "../../../lib/server/products";
+import { loadActiveSale } from "../../../lib/server/holidaySale";
+import { mapProductForShop, productSelectQuery } from "../../../lib/server/products";
 
 export async function GET(
   _request: Request,
@@ -19,7 +20,7 @@ export async function GET(
     if (!result.rows[0]) {
       return NextResponse.json({ error: "Product not found." }, { status: 404 });
     }
-    return NextResponse.json(mapProductRecord(result.rows[0] as Record<string, unknown>));
+    return NextResponse.json(mapProductForShop(result.rows[0] as Record<string, unknown>, await loadActiveSale()));
   } catch {
     return NextResponse.json({ error: "The product could not be loaded." }, { status: 500 });
   }

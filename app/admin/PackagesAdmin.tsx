@@ -3,6 +3,8 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import ProductMedia from "../components/ProductMedia";
 import { readApiError } from "../components/form";
+import { checkGiftFit, describeGiftFit, everyone, type GiftFit } from "../lib/giftFinder";
+import GiftFitFields from "./GiftFitFields";
 import { formatPrice, type Product } from "../lib/shop";
 import { itemsTotal, packageLimits, type ShopPackage } from "../lib/packages";
 import { formatQuantity, quantityStep, roundQuantity, soldByKg } from "../lib/units";
@@ -12,9 +14,9 @@ import { formatQuantity, quantityStep, roundQuantity, soldByKg } from "../lib/un
 // style package can let customers enter a budget; the amounts then scale to fit it.
 
 type DraftItem = { productId: string; quantity: string };
-type Draft = { name: string; description: string; image: string; tag: string; price: string; allowBudget: boolean; active: boolean; items: DraftItem[] };
+type Draft = { name: string; description: string; image: string; tag: string; price: string; allowBudget: boolean; active: boolean; items: DraftItem[]; fit: GiftFit };
 
-const emptyDraft: Draft = { name: "", description: "", image: "", tag: "", price: "", allowBudget: false, active: true, items: [] };
+const emptyDraft: Draft = { name: "", description: "", image: "", tag: "", price: "", allowBudget: false, active: true, items: [], fit: everyone };
 
 export default function PackagesAdmin({ products }: { products: Product[] }) {
   const [packages, setPackages] = useState<ShopPackage[]>([]);
@@ -65,6 +67,7 @@ export default function PackagesAdmin({ products }: { products: Product[] }) {
       name: pkg.name, description: pkg.description, image: pkg.image === pkg.items[0]?.image ? "" : pkg.image, tag: pkg.tag || "",
       price: String(pkg.price), allowBudget: pkg.allowBudget, active: pkg.active,
       items: pkg.items.map((item) => ({ productId: item.productId, quantity: String(item.quantity) })),
+      fit: pkg.fit ?? everyone,
     });
     setError("");
     setNotice("");
@@ -97,6 +100,8 @@ export default function PackagesAdmin({ products }: { products: Product[] }) {
     if (!draft.name.trim()) return setError("Give the package a name.");
     if (!draft.items.length) return setError("Add at least one product to the package.");
     if (!(price > 0)) return setError("Enter the package price.");
+    const checkedFit = checkGiftFit(draft.fit);
+    if ("error" in checkedFit) return setError(checkedFit.error);
     setSaving(true);
     try {
       const response = await fetch(editing ? `/api/packages/${editing.id}` : "/api/packages", {
@@ -164,6 +169,7 @@ export default function PackagesAdmin({ products }: { products: Product[] }) {
                   </span>
                   <h3>{pkg.name}</h3>
                   <p>{pkg.items.map((item) => `${formatQuantity(item.quantity, item.unit)} ${item.name}`).join(" · ") || "No products (removed)"}</p>
+                  <small className="gift-fit-line">{pkg.fit ? `Good for: ${describeGiftFit(pkg.fit)}` : "Good for: not set yet"}</small>
                   {unavailable.length > 0 && <small className="admin-stock-count sold-out">Not enough stock or not on sale: {unavailable.map((item) => item.name).join(", ")}</small>}
                 </div>
                 <div className="admin-row-actions">
@@ -236,6 +242,8 @@ export default function PackagesAdmin({ products }: { products: Product[] }) {
           <label className="field-label">Picture link <span>OPTIONAL</span>
             <input type="url" value={draft.image} onChange={(event) => setDraft({ ...draft, image: event.target.value })} placeholder="https://… (empty: the first product's photo)" />
           </label>
+
+          <GiftFitFields fit={draft.fit} onChange={(fit) => setDraft((current) => ({ ...current, fit }))} />
 
           <label className="word-card-active">
             <input type="checkbox" checked={draft.allowBudget} onChange={(event) => setDraft({ ...draft, allowBudget: event.target.checked })} />

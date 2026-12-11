@@ -27,6 +27,12 @@ Open `http://localhost:3000`.
   and the new notification types.
 - **Shipping fee.** Set the initial price, the price per kilometre and the shop's
   location in Admin → Shipping. Until then shipping is free.
+- **Holiday sale.** In Admin → Holiday sale choose the categories, the products to leave
+  out, the percent off, the dates, the wish and the template (the look). "Tell customers" sends a notification to every
+  customer, and an email if email is set up.
+- **Email.** Sale emails need `SMTP_USER`, `SMTP_PASSWORD` and `NEXT_PUBLIC_SITE_URL`
+  (the public address, for the links). With Gmail, use an app password from
+  https://myaccount.google.com/apppasswords. See `.env.example` for other mailboxes.
 - **Prices are in Ethiopian Birr.** Enter product prices in ETB in the admin.
   Buyers in Ethiopia see and pay ETB; buyers abroad see and pay the US dollar
   equivalent (see Payments below).
@@ -232,6 +238,20 @@ international `+251…` and are stored in E.164 form.
   Unpaid orders are held for 2 hours ("Pay now" in My orders), then cancelled
   and their stock returned.
 - Apply `database/migrations/010-chapa-payments-and-nbe-rates.sql`.
+
+## Help me choose a gift
+
+In **Admin → Products** and **Admin → Packages**, "Who is it a good gift for?" says which
+people each gift suits: sex, ages, who they are to the customer, occasions and what they
+love. Anything left alone means everyone; a package that isn't
+filled in is judged by the products in it. A package that matches the answers is always among
+the suggestions. **✨ Help me choose** on the shop asks the customer
+about the person and suggests up to 4 gifts. Wrong sex, age or relation, sold-out gifts and
+gifts over the budget are always left out. With `GEMINI_API_KEY` set, Google Gemini picks
+among up to 30 of the best matches and writes the reasons; the window tells the customer
+their answers are sent to Google. Each person can ask Gemini 8 times in 10 minutes (120 for
+all visitors together); after that, without a key or when Gemini fails, the built-in
+matching answers. Answers are not saved.
 
 ## Music cards and song suggestions
 

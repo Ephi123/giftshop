@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from "react";
 import ProductMedia from "./ProductMedia";
+import { RegularPrice, SaleBadge } from "./SalePrice";
 import { usePreferences } from "./Preferences";
 import PackageBuilder from "./PackageBuilder";
 import { usePricing } from "../lib/usePricing";
-import { itemsTotal, scaleToBudget, type PackageCartEntry, type PackageContent, type ShopPackage } from "../lib/packages";
+import { itemsTotal, packageContents, scaleToBudget, type PackageCartEntry, type ShopPackage } from "../lib/packages";
 import { formatQuantity } from "../lib/units";
 import type { Product } from "../lib/shop";
 
@@ -17,9 +18,6 @@ type Props = {
   products: Product[];
   onAdd: (entry: PackageCartEntry) => void;
 };
-
-const contentsOf = (pkg: ShopPackage, quantities?: number[]): PackageContent[] =>
-  pkg.items.map((item, index) => ({ productId: item.productId, name: item.name, quantity: quantities ? quantities[index] : item.quantity, ...(item.unit === "kg" ? { unit: "kg" as const } : {}) }));
 
 export default function PackagesSection({ products, onAdd }: Props) {
   const { t } = usePreferences();
@@ -66,7 +64,7 @@ export default function PackagesSection({ products, onAdd }: Props) {
             const budgetEtb = typed > 0 ? Math.round(toEtb(typed) * 100) / 100 : 0;
             const scaled = pkg.allowBudget && budgetEtb > 0 ? scaleToBudget(pkg.items, pkg.price, budgetEtb) : null;
             const fitted = scaled && scaled.ok ? scaled : null;
-            const shown = fitted ? contentsOf(pkg, fitted.quantities) : contentsOf(pkg);
+            const shown = fitted ? packageContents(pkg, fitted.quantities) : packageContents(pkg);
             const shownPrice = fitted ? fitted.price : pkg.price;
             // Stock for a budget package is checked again when the order is placed.
             const add = () => onAdd({
@@ -88,8 +86,10 @@ export default function PackagesSection({ products, onAdd }: Props) {
                   </ul>
                   <div className="package-price-row">
                     <span className="package-price">{price(shownPrice)}</span>
-                    {!fitted && separate > pkg.price && <s className="package-separate">{price(separate)}</s>}
-                    {!fitted && separate > pkg.price && <span className="package-saving">{t("Save {amount}", { amount: price(separate - pkg.price) })}</span>}
+                    {!fitted && <RegularPrice item={pkg} price={price} />}
+                    <SaleBadge item={pkg} />
+                    {!fitted && !pkg.regularPrice && separate > pkg.price && <s className="package-separate">{price(separate)}</s>}
+                    {!fitted && !pkg.regularPrice && separate > pkg.price && <span className="package-saving">{t("Save {amount}", { amount: price(separate - pkg.price) })}</span>}
                   </div>
                   {pkg.allowBudget && available && (
                     <label className="package-budget">

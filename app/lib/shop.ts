@@ -1,6 +1,9 @@
+import { checkGiftFit, type GiftFit } from "./giftFinder";
 import { formatMoney } from "./money";
 import { formatQuantity, isStoredQuantity, isValidQuantity, roundQuantity, kgSteps, type SaleUnit } from "./units";
 export type Product = {
+  /** During a holiday sale: the usual price (price is then the sale price). */
+  regularPrice?: number;
   id: string;
   createdAt?: string;
   name: string;
@@ -21,6 +24,8 @@ export type Product = {
   animation?: string;
   colors?: ProductColor[];
   sizes?: string[];
+  /** Who it is a good gift for, set by the admin; absent: not set yet, so everyone. */
+  fit?: GiftFit;
 };
 
 export type ProductColor = {
@@ -130,6 +135,8 @@ export type ShopOrder = {
   amountDue?: number;
   /** Shipping in birr, included in amountDue, and the km it was charged for. */
   shippingFee?: number;
+  /** The holiday sale it was placed in; item prices already have it taken off. */
+  sale?: { name: string; percent: number };
   shippingKm?: number;
   exchangeRate?: number;
   exchangeRateDate?: string;
@@ -285,6 +292,7 @@ export function isProduct(value: unknown): value is Product {
       (typeof record.stockQuantity === "number" &&
         (record.saleUnit === "kg" ? record.stockQuantity === 0 || isStoredQuantity(record.stockQuantity) : Number.isInteger(record.stockQuantity)) &&
         record.stockQuantity >= 0)) &&
+    (record.fit === undefined || "fit" in checkGiftFit(record.fit)) &&
     (record.animation === undefined || typeof record.animation === "string") &&
     (record.gallery === undefined ||
       (Array.isArray(record.gallery) && record.gallery.every((image) => typeof image === "string"))) &&

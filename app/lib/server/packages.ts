@@ -1,4 +1,6 @@
 import type { Pool, PoolClient } from "pg";
+import { checkGiftFit, readGiftFit, type GiftFit } from "../giftFinder";
+import { percentOff, putOnSale, type HolidaySale } from "../holidaySale";
 import { packageLimits, type ShopPackage } from "../packages";
 import { isValidQuantity } from "../units";
 
@@ -8,10 +10,10 @@ type Db = Pool | PoolClient;
 
 const packageSelect = `
   SELECT p.id::text AS id, p.name, p.description, p.image_url, p.tag, p.price::float8 AS price,
-         p.allow_budget, p.is_active, p.sort_order,
+         p.allow_budget, p.is_active, p.sort_order, p.gift_fit,
          (SELECT count(*) FROM order_items oi WHERE oi.package_id = p.id)::int AS order_count,
          COALESCE(json_agg(json_build_object(
-           'productId', pr.id::text, 'name', pr.name, 'quantity', pi.quantity::float8,
+           'productId', pr.id::text, 'categoryId', pr.category_id::text, 'name', pr.name, 'quantity', pi.quantity::float8,
            'unit', pr.sale_unit, 'unitStep', pr.unit_step::float8, 'price', pr.price::float8,
            'active', pr.is_active, 'stock', pr.stock_quantity::float8,
            'image', (SELECT image_url FROM product_images img
@@ -22,11 +24,11 @@ const packageSelect = `
     LEFT JOIN package_items pi ON pi.package_id = p.id
     LEFT JOIN products pr ON pr.id = pi.product_id`;
 
-type RawLine = { productId: string; name: string; quantity: number; unit: string; unitStep: number; price: number; active: boolean; stock: number; image: string | null };
+type RawLine = { productId: string; categoryId: string; name: string; quantity: number; unit: string; unitStep: number; price: number; active: boolean; stock: number; image: string | null };
 
-export function mapPackage(row: Record<string, unknown>): ShopPackage {
+export function mapPackage(row: Record<string, unknown>, sale: HolidaySale | null): ShopPackage {
   const lines = (Array.isArray(row.items) ? row.items : []) as RawLine[];
-  const items = lines.map((line) => ({
+  const items = lines.map((line) => putOnSale({
     productId: line.productId,
     name: line.name,
     image: line.image || "",
@@ -35,8 +37,8 @@ export function mapPackage(row: Record<string, unknown>): ShopPackage {
     unitStep: line.unit === "kg" ? Number(line.unitStep) : 1,
     price: Number(line.price),
     available: Boolean(line.active) && Number(line.stock) >= Number(line.quantity) - 1e-9,
-  }));
-  return {
+  }, percentOff(sale, line.productId, line.categoryId)));
+  return putOnSale({
     id: String(row.id),
     name: String(row.name),
     description: String(row.description || ""),
@@ -46,11 +48,12 @@ export function mapPackage(row: Record<string, unknown>): ShopPackage {
     allowBudget: Boolean(row.allow_budget),
     active: Boolean(row.is_active),
     items,
+    ...(row.gift_fit ? { fit: readGiftFit(row.gift_fit) } : {}),
     orderCount: Number(row.order_count) || 0,
-  };
+  }, sale?.packages ? sale.percent : null);
 }
 
-export async function loadPackages(db: Db, options: { admin?: boolean; ids?: string[] } = {}): Promise<ShopPackage[]> {
+export async function loadPackages(db: Db, options: { admin?: boolean; ids?: string[]; sale?: HolidaySale | null } = {}): Promise<ShopPackage[]> {
   const where: string[] = [];
   const params: unknown[] = [];
   if (!options.admin) where.push("p.is_active");
@@ -63,12 +66,14 @@ export async function loadPackages(db: Db, options: { admin?: boolean; ids?: str
      GROUP BY p.id ORDER BY p.sort_order, p.created_at`,
     params,
   );
-  return result.rows.map((row) => mapPackage(row as Record<string, unknown>));
+  return result.rows.map((row) => mapPackage(row as Record<string, unknown>, options.sale ?? null));
 }
 
 export type PackageInput = {
   name: string; description: string; image: string; tag: string; price: number;
   allowBudget: boolean; active: boolean; items: { productId: string; quantity: number }[];
+  /** null: not sent, so the saved one stays. */
+  fit: GiftFit | null;
 };
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -91,6 +96,8 @@ export async function parsePackageInput(db: Db, value: unknown): Promise<{ input
   if (!Number.isFinite(price) || price <= 0 || price > 10_000_000 || Math.abs(price * 100 - Math.round(price * 100)) > 1e-6) {
     return { error: "Enter a package price above 0, to the cent." };
   }
+  const fit = body.fit === undefined || body.fit === null ? null : checkGiftFit(body.fit);
+  if (fit && "error" in fit) return { error: fit.error };
   if (!Array.isArray(body.items) || body.items.length === 0) return { error: "Add at least one product to the package." };
   if (body.items.length > packageLimits.items) return { error: `A package can have at most ${packageLimits.items} products.` };
   const items: PackageInput["items"] = [];
@@ -113,7 +120,7 @@ export async function parsePackageInput(db: Db, value: unknown): Promise<{ input
       return { error: sold.saleUnit === "kg" ? `Set ${product.name} in steps of ${product.unit_step} kg.` : `Set a whole number of ${product.name}.` };
     }
   }
-  return { input: { name, description, image, tag, price: Math.round(price * 100) / 100, allowBudget: body.allowBudget === true, active: body.active !== false, items } };
+  return { input: { name, description, image, tag, price: Math.round(price * 100) / 100, allowBudget: body.allowBudget === true, active: body.active !== false, items, fit: fit?.fit ?? null } };
 }
 
 export async function savePackageItems(db: Db, packageId: string, items: PackageInput["items"]) {

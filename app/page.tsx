@@ -1,11 +1,12 @@
 "use client";
 
-import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { QRCodeSVG } from "qrcode.react";
 import { translator } from "./lib/i18n";
 import HeroBestSellers from "./components/HeroBestSellers";
 import type { GiftRecord } from "./lib/gifts";
+import SaleSlides from "./components/SaleSlides";
 import SiteHeader from "./components/SiteHeader";
 import MessageRecorder from "./components/MessageRecorder";
 import { usePreferences } from "./components/Preferences";
@@ -13,6 +14,7 @@ import { usePricing } from "./lib/usePricing";
 import { DEFAULT_WORD_CARDS, isWordCard, type WordCard } from "./lib/wordCards";
 import { isMusicCard, musicAudioUrl, plainLyrics, type MusicCard, type MusicCategory } from "./lib/musicCards";
 import ProductMedia from "./components/ProductMedia";
+import { RegularPrice, SaleBadge } from "./components/SalePrice";
 import SongPlayer from "./components/SongPlayer";
 import SongChooser from "./components/SongChooser";
 import SongSuggestions, { noteReadyForSongs } from "./components/SongSuggestions";
@@ -33,9 +35,12 @@ import {
 import type { CartState, CustomerAccount, DeliveryAddress, DeliveryTextField, Product } from "./lib/shop";
 import LocationPicker, { type FoundAddress, type MapPoint } from "./components/LocationPicker";
 import { formatQuantity, lineTotal, quantityStep, roundQuantity, soldByKg } from "./lib/units";
+import { describeSale, isPublicSale, type PublicSale } from "./lib/holidaySale";
+import { saleLook } from "./lib/saleTemplates";
 import { isShippingRates, quoteShipping, shippingNeedsPin, type ShippingRates } from "./lib/shipping";
+import GiftFinder from "./components/GiftFinder";
 import PackagesSection from "./components/PackagesSection";
-import { packageCartStorageKey, packageOrderRequest, readPackageCart, savePackageCart, type PackageCartEntry } from "./lib/packages";
+import { packageCartStorageKey, packageOrderRequest, readPackageCart, repricePackageCart, savePackageCart, type PackageCartEntry, type ShopPackage } from "./lib/packages";
 const emptyDelivery: DeliveryAddress = {
   recipientName: "",
   phone: "",
@@ -98,14 +103,20 @@ export default function Home() {
   const dateLocale = lang === "am" ? "am-ET" : [];
   const [products, setProducts] = useState<Product[]>([]);
   const [activeCategory, setActiveCategory] = useState("Everything");
+  const [onlySale, setOnlySale] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [priceBand, setPriceBand] = useState<PriceBandKey>("any");
   const [sortOrder, setSortOrder] = useState<"newest" | "price-asc" | "price-desc">("newest");
   const [shownCount, setShownCount] = useState(PRODUCTS_PER_PAGE);
   const [cart, setCart] = useState<CartState>({});
+  // The newest bag, for two gifts added quickly one after the other.
+  const latestCart = useRef(cart);
+  useEffect(() => { latestCart.current = cart; }, [cart]);
   // Packages in the bag (admin packages and the customer's own), kept beside the products.
   const [packageCart, setPackageCart] = useState<PackageCartEntry[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
+  const [finderOpen, setFinderOpen] = useState(false);
+  const closeFinder = useCallback(() => setFinderOpen(false), []);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   const [recipient, setRecipient] = useState("");
@@ -127,6 +138,8 @@ export default function Home() {
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [mediaPreview, setMediaPreview] = useState("");
   const [notifyRecipient, setNotifyRecipient] = useState(true);
+  // The holiday sale running today, or announced for later.
+  const [sale, setSale] = useState<PublicSale | null>(null);
   // The admin's shipping prices; null until loaded.
   const [shippingRates, setShippingRates] = useState<ShippingRates | null>(null);
   const deliveryForm = useFormValidation(delivery, validateDelivery);
@@ -230,7 +243,13 @@ export default function Home() {
       .catch(() => setNotice(t("The gift catalog couldn't be loaded. Please try again later.")))
       .finally(() => setCatalogLoading(false));
 
+    void fetch("/api/holiday-sale", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((value: unknown) => { if (isPublicSale(value)) setSale(value); })
+      .catch(() => undefined);
+
     const url = new URL(window.location.href);
+    if (url.searchParams.get("sale") === "1") setOnlySale(true);
     if (url.searchParams.get("checkout") === "1") setCartOpen(true);
     if (url.searchParams.get("bag") === "1") setCartOpen(true);
     const onStorage = (event: StorageEvent) => {
@@ -284,14 +303,21 @@ export default function Home() {
     product.name, product.description, product.category, product.tag || "",
     amharic(product.name), amharic(product.description), amharic(product.category), product.tag ? amharic(product.tag) : "",
   ].join(" ").toLowerCase()])), [products, amharic]);
+  const saleProducts = products.filter((product) => product.regularPrice && getProductStock(product) > 0);
+  const anyOnSale = saleProducts.length > 0;
+  // The wish and the slides replace the line at the top while the sale is on.
+  const showSaleSlides = Boolean(sale?.running);
+  // After the sale ends the filter goes away, and everything shows again.
+  const saleOnly = onlySale && anyOnSale;
   const searchWords = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const filtering = searchWords.length > 0 || priceBand !== "any" || activeCategory !== "Everything";
+  const filtering = searchWords.length > 0 || priceBand !== "any" || saleOnly || activeCategory !== "Everything";
   const visibleProducts = useMemo(
     () => {
       const band = PRICE_BANDS.find((option) => option.key === priceBand) ?? PRICE_BANDS[0];
       const matching = sortProductsByNewest(products.filter((product) =>
         getProductStock(product) > 0 &&
         (activeCategory === "Everything" || product.category === activeCategory) &&
+        (!saleOnly || product.regularPrice !== undefined) &&
         product.price >= band.min && product.price < band.max &&
         searchWords.every((word) => searchText.get(product.id)?.includes(word)),
       ));
@@ -301,12 +327,12 @@ export default function Home() {
     },
     // searchWords is derived from searchQuery.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activeCategory, products, searchQuery, priceBand, sortOrder, searchText],
+    [activeCategory, saleOnly, products, searchQuery, priceBand, sortOrder, searchText],
   );
   const categories = [
     "Everything",
     ...Array.from(new Set(
-      products.filter((product) => getProductStock(product) > 0).map((product) => product.category),
+      (saleOnly ? saleProducts : products.filter((product) => getProductStock(product) > 0)).map((product) => product.category),
     )).sort((a, b) => categoryRank(a) - categoryRank(b) || a.localeCompare(b)),
   ];
   const shownProducts = visibleProducts.slice(0, shownCount);
@@ -316,7 +342,16 @@ export default function Home() {
     setShownCount(PRODUCTS_PER_PAGE);
   }
 
+  /** Only what is on sale, or everything again. Works together with the other filters. */
+  function showOnlySale(only: boolean) {
+    setOnlySale(only);
+    setShownCount(PRODUCTS_PER_PAGE);
+    // A category with nothing on sale has no button then.
+    if (only && !saleProducts.some((product) => product.category === activeCategory)) setActiveCategory("Everything");
+  }
+
   function clearFilters() {
+    setOnlySale(false);
     setSearchQuery("");
     setPriceBand("any");
     setSortOrder("newest");
@@ -349,9 +384,29 @@ export default function Home() {
       .then((rates: unknown) => { if (isShippingRates(rates)) setShippingRates(rates); })
       .catch(() => undefined);
   }
+  // A holiday sale may have started or ended since the page was opened or a package added.
+  async function refreshPrices() {
+    try {
+      const [catalog, packages, currentSale] = await Promise.all(["/api/products", "/api/packages", "/api/holiday-sale"].map(async (address) => {
+        const response = await fetch(address, { cache: "no-store" });
+        if (!response.ok) throw new Error("unavailable");
+        return await response.json() as unknown;
+      }));
+      setSale(isPublicSale(currentSale) ? currentSale : null);
+      if (!Array.isArray(catalog) || !Array.isArray(packages)) return;
+      setProducts(catalog as Product[]);
+      const saved = readPackageCart();
+      if (saved.length) persistPackageCart(repricePackageCart(saved, catalog as Product[], packages as ShopPackage[]));
+    } catch {
+      // The order checks the prices again.
+    }
+  }
   // Fresh prices each time the bag or the checkout opens.
   useEffect(() => {
-    if (cartOpen || checkoutOpen) loadShippingRates();
+    if (!cartOpen && !checkoutOpen) return;
+    loadShippingRates();
+    void refreshPrices();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cartOpen, checkoutOpen]);
 
   function persistPackageCart(next: PackageCartEntry[]) {
@@ -380,6 +435,7 @@ export default function Home() {
   }
 
   function persistCart(next: CartState): boolean {
+    latestCart.current = next;
     setCart(next);
     try {
       window.localStorage.setItem(cartStorageKey, JSON.stringify(next));
@@ -390,15 +446,19 @@ export default function Home() {
     }
   }
 
-  async function addToCart(product: Product, options = defaultProductOptions(product)) {
+  /** True when it is in the bag; otherwise a message says why not. */
+  async function addToCart(product: Product, options = defaultProductOptions(product)): Promise<boolean> {
     try {
       const response = await fetch(`/api/products/${encodeURIComponent(product.id)}`);
       const latestProduct = response.ok ? (await response.json() as Product) : null;
       if (!latestProduct) throw new Error("This product is no longer available.");
-      const next = addProductToCart(cart, latestProduct, options);
-      if (persistCart(next)) setNotice(t("{name} added to your bag", { name: t(product.name) }));
+      const next = addProductToCart(latestCart.current, latestProduct, options);
+      if (!persistCart(next)) return false;
+      setNotice(t("{name} added to your bag", { name: t(product.name) }));
+      return true;
     } catch (error) {
       setNotice(error instanceof ProductStockLimitError ? error.translated(t) : t("The product couldn't be added to your bag."));
+      return false;
     }
   }
 
@@ -542,11 +602,13 @@ export default function Home() {
           ),
           ...(checkoutGift ? { gift: checkoutGift } : {}),
           shippingFee: shipping?.fee ?? 0,
+          subtotal: cartTotal,
         }),
       });
       if (!response.ok) {
         // The prices may have changed while the checkout was open.
         loadShippingRates();
+        void refreshPrices();
         throw new Error(t(await readApiError(response, "Your order couldn't be placed.")));
       }
       const order = await response.json() as { id: string; orderNumber: string; giftId?: string; recipientNotified?: boolean; paymentRequired?: boolean; checkoutUrl?: string };
@@ -708,15 +770,25 @@ export default function Home() {
   });
 
   return (
-    <main>
+    <main {...(sale ? saleLook(sale) : {})}>
       <div className="ethiopian-color-band home-ethiopian-band" aria-hidden="true" />
-      <div className="announcement">
-        <span>{t("A little extra love, with every order")}</span>
-        <span className="announcement-divider">✳</span>
-        <span>{t("Thoughtful gifts, delivered with care")}</span>
-      </div>
+      {sale && !showSaleSlides ? (
+        <a className="announcement sale-announcement" href="#shop" onClick={() => { clearFilters(); setOnlySale(sale.running); }}>
+          <span>🎉 <b>{describeSale(sale, lang, t).title}</b> {describeSale(sale, lang, t).dates}</span>
+        </a>
+      ) : (
+        <div className="announcement">
+          <span>{t("A little extra love, with every order")}</span>
+          <span className="announcement-divider">✳</span>
+          <span>{t("Thoughtful gifts, delivered with care")}</span>
+        </div>
+      )}
 
       <SiteHeader active="shop" bagCount={cartCount} onOpenBag={() => setCartOpen(true)} onAddMessage={beginGiftCheckout} />
+
+      {sale && showSaleSlides && (catalogLoading && sale.categories.length > 0
+        ? <div className="sale-slides sale-slides-loading tilet-cloth" aria-hidden="true" />
+        : <SaleSlides sale={sale} products={saleProducts} price={price} onShow={(category) => { clearFilters(); chooseCategory(category ?? "Everything"); setOnlySale(true); }} />)}
 
       <section className="hero">
         <div className="hero-copy">
@@ -727,6 +799,7 @@ export default function Home() {
           </p>
           <div className="hero-actions">
             <a className="button button-dark" href="#shop">{t("Find their something")} <span>↗</span></a>
+            <button type="button" className="button button-outline" onClick={() => setFinderOpen(true)}>✨ {t("Help me choose")}</button>
             <button type="button" className="text-button" onClick={beginGiftCheckout}>
               {t("Add a message with a gift")} <span>→</span>
             </button>
@@ -761,6 +834,11 @@ export default function Home() {
           </div>
           <p className="section-aside">{t("For birthdays, just-because days,")}{" "}<br />{t("and all the days in between.")}</p>
         </div>
+        <button type="button" className="gift-finder-banner" onClick={() => setFinderOpen(true)}>
+          <span aria-hidden="true">🎁</span>
+          <span><b>{t("Not sure what to give?")}</b> {t("Tell us who it is for, and we will help you choose a gift or a package.")}</span>
+          <span className="gift-finder-banner-go">{t("Help me choose")} →</span>
+        </button>
         <div className="shop-filters" role="search">
           <label className="shop-search">
             <span className="visually-hidden">{t("Search gifts")}</span>
@@ -793,6 +871,13 @@ export default function Home() {
               <option value="price-desc">{t("Price: high to low")}</option>
             </select>
           </label>
+          {anyOnSale && (
+            <button type="button" className="sale-filter" aria-pressed={saleOnly} onClick={() => showOnlySale(!saleOnly)}>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10.6 2.5H17v6.4l-8 8.1L2.5 10.6z" /><circle cx="13.6" cy="5.9" r="1.1" /></svg>
+              {t("On sale")} <small>{saleProducts.length}</small>
+              {saleOnly && <span aria-hidden="true">×</span>}
+            </button>
+          )}
         </div>
         <div className="category-row" aria-label={t("Filter products by category")}>
           {categories.map((category) => (
@@ -836,6 +921,7 @@ export default function Home() {
                   <ProductMedia src={product.image} alt={t(product.name)} loading="lazy" video="loop" />
                 </a>
                 {product.tag && <span className="product-tag">{t(product.tag)}</span>}
+                <SaleBadge item={product} />
                 <button
                   type="button"
                   className="quick-add"
@@ -845,7 +931,7 @@ export default function Home() {
                 <span className="image-index">{String(index + 1).padStart(2, "0")}</span>
               </div>
               <div className="product-details">
-                <div><a className="product-title-link" href={`/product/${product.id}`}><h3>{t(product.name)}</h3></a><span className="product-price">{price(product.price)}{soldByKg(product) && <small className="price-unit"> {t("per kg")}</small>}</span></div>
+                <div><a className="product-title-link" href={`/product/${product.id}`}><h3>{t(product.name)}</h3></a><span className="product-price">{price(product.price)}{soldByKg(product) && <small className="price-unit"> {t("per kg")}</small>} <RegularPrice item={product} price={price} /></span></div>
                 <p>{t(product.description)}</p>
               </div>
             </article>
@@ -861,7 +947,7 @@ export default function Home() {
         )}
         <div className="shop-footer">
           <span>{t("Something for every kind of someone.")}</span>
-          <button className="text-button" type="button" onClick={() => { chooseCategory("Everything"); document.querySelector("#shop")?.scrollIntoView({ behavior: "smooth" }); }}>
+          <button className="text-button" type="button" onClick={() => { clearFilters(); document.querySelector("#shop")?.scrollIntoView({ behavior: "smooth" }); }}>
             {t("See all the lovely things")} <span>→</span>
           </button>
         </div>
@@ -999,6 +1085,7 @@ export default function Home() {
 
       {notice && <div className="toast" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice("")} aria-label={t("Dismiss")}>×</button></div>}
 
+      {finderOpen && <GiftFinder onAddProduct={addToCart} onAddPackage={addPackage} onOpenBag={() => { setFinderOpen(false); setCartOpen(true); }} onClose={closeFinder} />}
       {cartOpen && (
         <div className="modal-backdrop" onMouseDown={(event) => {
           if (event.target === event.currentTarget) setCartOpen(false);
@@ -1016,7 +1103,7 @@ export default function Home() {
                   {cartItems.map(({ key, line, product }) => (
                     <div className="cart-item" key={key}>
                       <ProductMedia src={productImageForOptions(product, line.options)} alt="" />
-                      <div className="cart-item-info"><h3>{t(product.name)}</h3>{Object.entries(line.options).map(([name, value]) => <small className="cart-option" key={name}>{t(name)}: {t(value)}</small>)}<span>{price(product.price)}{soldByKg(product) && <> {t("per kg")} · <b>{price(lineTotal(product.price, line.quantity))}</b></>}</span><div className="quantity-control"><button aria-label={soldByKg(product) ? t("Less {name}", { name: t(product.name) }) : t("Remove one {name}", { name: t(product.name) })} onClick={() => updateQuantity(key, -1)}>−</button><span>{formatQuantity(line.quantity, product.saleUnit)}</span><button aria-label={soldByKg(product) ? t("More {name}", { name: t(product.name) }) : t("Add one {name}", { name: t(product.name) })} onClick={() => updateQuantity(key, 1)}>+</button></div></div>
+                      <div className="cart-item-info"><h3>{t(product.name)}</h3>{Object.entries(line.options).map(([name, value]) => <small className="cart-option" key={name}>{t(name)}: {t(value)}</small>)}<span>{price(product.price)} <RegularPrice item={product} price={price} />{soldByKg(product) && <> {t("per kg")} · <b>{price(lineTotal(product.price, line.quantity))}</b></>}</span><div className="quantity-control"><button aria-label={soldByKg(product) ? t("Less {name}", { name: t(product.name) }) : t("Remove one {name}", { name: t(product.name) })} onClick={() => updateQuantity(key, -1)}>−</button><span>{formatQuantity(line.quantity, product.saleUnit)}</span><button aria-label={soldByKg(product) ? t("More {name}", { name: t(product.name) }) : t("Add one {name}", { name: t(product.name) })} onClick={() => updateQuantity(key, 1)}>+</button></div></div>
                     </div>
                   ))}
                   {packageCart.map((entry) => (

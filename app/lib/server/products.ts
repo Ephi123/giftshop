@@ -1,8 +1,10 @@
+import { percentOff, putOnSale, type HolidaySale } from "../holidaySale";
+import { readGiftFit } from "../giftFinder";
 import type { Product } from "../shop";
 
 export const productSelectQuery = `
-  SELECT p.id::text AS id, p.name, categories.name AS category, p.price::float8 AS price,
-         p.description, p.background_color AS color, p.tag, p.animation,
+  SELECT p.id::text AS id, p.name, p.category_id::text AS category_id, categories.name AS category, p.price::float8 AS price,
+         p.description, p.background_color AS color, p.tag, p.animation, p.gift_fit,
          p.stock_quantity::float8 AS "stockQuantity", p.created_at AS "createdAt",
          p.sale_unit, p.unit_step::float8 AS unit_step,
          COALESCE((
@@ -49,8 +51,15 @@ export function mapProductRecord(row: Record<string, unknown>): Product {
     stockQuantity: Number(row.stockQuantity),
     ...(row.sale_unit === "kg" ? { saleUnit: "kg" as const, unitStep: Number(row.unit_step) } : {}),
     ...(typeof row.animation === "string" ? { animation: row.animation } : {}),
+    ...(row.gift_fit ? { fit: readGiftFit(row.gift_fit) } : {}),
     ...(images.length > 1 ? { gallery: images.slice(1) } : {}),
     ...(Array.isArray(row.colors) && row.colors.length ? { colors: row.colors } : {}),
     ...(Array.isArray(row.sizes) && row.sizes.length ? { sizes: row.sizes } : {}),
   };
+}
+
+/** A product as customers see it: at the sale price while its category is on sale. */
+export function mapProductForShop(row: Record<string, unknown>, sale: HolidaySale | null): Product {
+  const product = mapProductRecord(row);
+  return putOnSale(product, percentOff(sale, product.id, String(row.category_id)));
 }

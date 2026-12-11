@@ -2,11 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { signOut, useSession } from "next-auth/react";
-import { useT } from "./Preferences";
+import { usePreferences } from "./Preferences";
 
 export default function ProfileMenu() {
   const { data: session, status } = useSession();
-  const t = useT();
+  const { t, lang } = usePreferences();
   const user = session?.user;
   const [unreadCount, setUnreadCount] = useState(0);
   const [notificationError, setNotificationError] = useState(false);
@@ -34,12 +34,13 @@ export default function ProfileMenu() {
       const response = await fetch("/api/notifications", { cache: "no-store" });
       const list: unknown = await response.json();
       if (!response.ok || !Array.isArray(list)) return;
-      const newest = (list as { id: string; message: string; readAt: string | null }[]).find((item) => !item.readAt);
+      const newest = (list as { id: string; message: string; messageAm: string | null; readAt: string | null }[]).find((item) => !item.readAt);
       if (!newest || !active) return;
-      setToast({ id: newest.id, message: newest.message });
+      const message = (lang === "am" && newest.messageAm) || newest.message;
+      setToast({ id: newest.id, message });
       if ("Notification" in window && Notification.permission === "granted" && document.visibilityState !== "visible") {
         try {
-          const alert = new Notification("Mesbo", { body: newest.message, tag: newest.id, icon: "/favicon.ico" });
+          const alert = new Notification("Mesbo", { body: message, tag: newest.id, icon: "/favicon.ico" });
           alert.onclick = () => { window.focus(); window.location.assign(bellLink); };
         } catch {
           // Some phones only allow alerts from an installed app; the pop-up still shows.
@@ -85,7 +86,7 @@ export default function ProfileMenu() {
       window.removeEventListener("focus", loadNotifications);
       window.removeEventListener("mesbo:notifications-changed", loadNotifications);
     };
-  }, [user?.id, hasBell, bellLink]);
+  }, [user?.id, hasBell, bellLink, lang]);
 
   useEffect(() => {
     if (!toast) return;

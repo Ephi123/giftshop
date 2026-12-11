@@ -23,6 +23,8 @@ import { formatQuantity, isStoredQuantity, isValidQuantity, lineTotal, quantityS
 import { itemsTotal, packageLimits, scaleToBudget, type PackageContent, type ShopPackage } from "../../lib/packages";
 import { loadPackages } from "../../lib/server/packages";
 import { formatMoney } from "../../lib/money";
+import { percentOff, putOnSale } from "../../lib/holidaySale";
+import { loadActiveSale } from "../../lib/server/holidaySale";
 import { quoteShipping } from "../../lib/shipping";
 import { loadShippingRates } from "../../lib/server/shipping";
 
@@ -35,6 +37,8 @@ type OrderRequest = {
   gift?: unknown;
   /** The shipping fee (birr) the customer saw; the order is refused if it changed. */
   shippingFee?: unknown;
+  /** What the customer saw the gifts cost (birr); the order is refused if prices changed. */
+  subtotal?: unknown;
 };
 
 // A package in the bag: an admin package (optionally scaled to a budget in birr), or
@@ -45,7 +49,7 @@ type RequestedPackage =
 
 type ResolvedPackage = { packageId: string | null; name: string; image: string; price: number; contents: PackageContent[]; quantity: number };
 
-type LockedProduct = { id: string; name: string; price: number; stock_quantity: number; is_active: boolean; sale_unit: "piece" | "kg"; unit_step: number; image: string | null };
+type LockedProduct = { id: string; category_id: string; name: string; price: number; stock_quantity: number; is_active: boolean; regularPrice?: number; sale_unit: "piece" | "kg"; unit_step: number; image: string | null };
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -246,6 +250,7 @@ export async function GET(request: Request) {
       `SELECT orders.id::text, orders.order_number, orders.status, orders.placed_at,
               orders.payment_status, orders.currency, orders.amount_due::float8 AS amount_due,
               orders.subtotal::float8 AS subtotal, orders.shipping_fee::float8 AS shipping_fee,
+              orders.sale_name, orders.sale_percent,
               orders.shipping_km::float8 AS shipping_km, orders.exchange_rate::float8 AS exchange_rate,
               to_char(orders.exchange_rate_date, 'YYYY-MM-DD') AS exchange_rate_date, orders.paid_at,
               orders.tracking_number, orders.customer_id::text, users.display_name,
@@ -392,6 +397,7 @@ export async function GET(request: Request) {
       currency: row.currency === "USD" ? "USD" : "ETB",
       amountDue: Number(row.amount_due ?? row.subtotal),
       ...(Number(row.shipping_fee) > 0 ? { shippingFee: Number(row.shipping_fee) } : {}),
+      ...(row.sale_name && row.sale_percent ? { sale: { name: row.sale_name, percent: Number(row.sale_percent) } } : {}),
       ...(row.shipping_km != null ? { shippingKm: Number(row.shipping_km) } : {}),
       ...(row.exchange_rate ? { exchangeRate: Number(row.exchange_rate) } : {}),
       ...(row.exchange_rate_date ? { exchangeRateDate: row.exchange_rate_date } : {}),
@@ -499,16 +505,18 @@ export async function POST(request: Request) {
   let totalEtb = 0;
   try {
     await client.query("BEGIN");
+    // A holiday sale takes its percent off the products and packages it covers.
+    const sale = await loadActiveSale(client);
     // Admin packages in the bag, and every product they or the customer's own packages hold.
     const wantedPackages = [...new Set(packageRequests.flatMap((request) => (request.kind === "package" ? [request.packageId] : [])))];
-    const packageById = new Map((wantedPackages.length ? await loadPackages(client, { ids: wantedPackages }) : []).map((pkg) => [pkg.id, pkg]));
+    const packageById = new Map((wantedPackages.length ? await loadPackages(client, { ids: wantedPackages, sale }) : []).map((pkg) => [pkg.id, pkg]));
     const lockIds = new Set(quantities.keys());
     for (const request of packageRequests) {
       const ids = request.kind === "package" ? (packageById.get(request.packageId)?.items || []).map((item) => item.productId) : request.items.map((item) => item.productId);
       ids.forEach((id) => lockIds.add(id));
     }
     const productResult = await client.query(
-      `SELECT products.id::text, products.name, products.price::float8 AS price,
+      `SELECT products.id::text, products.category_id::text, products.name, products.price::float8 AS price,
               products.stock_quantity::float8 AS stock_quantity, products.is_active,
               products.sale_unit, products.unit_step::float8 AS unit_step,
               (SELECT image_url FROM product_images
@@ -519,7 +527,7 @@ export async function POST(request: Request) {
         FOR UPDATE`,
       [[...lockIds]],
     );
-    const products = new Map(productResult.rows.map((product) => [product.id, product as LockedProduct]));
+    const products = new Map(productResult.rows.map((product) => [product.id, putOnSale(product as LockedProduct, percentOff(sale, product.id, product.category_id))]));
     // Price each package; its contents count against stock like any other item.
     const packages: ResolvedPackage[] = [];
     for (const request of packageRequests) {
@@ -592,14 +600,25 @@ export async function POST(request: Request) {
     }, 0);
     const packagesSum = packages.reduce((sum, pkg) => sum + lineTotal(pkg.price, pkg.quantity), 0);
     const subtotal = Math.round((subtotalSum + packagesSum) * 100) / 100;
+    // Never charge prices the customer didn't see (a sale may have just started or ended).
+    if (typeof body.subtotal === "number" && Math.abs(body.subtotal - subtotal) > 0.004) {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ error: "The prices in your bag have changed. Check the new total and try again." }, { status: 409 });
+    }
+    const bought: ({ regularPrice?: number } | undefined)[] = [
+      ...[...items, ...packageRequests.flatMap((request) => (request.kind === "custom" ? request.items : []))].map((item) => products.get(item.productId)),
+      ...wantedPackages.map((id) => packageById.get(id)),
+    ];
+    const orderSale = sale && bought.some((item) => item?.regularPrice) ? sale : null;
     totalEtb = Math.round((subtotal + shipping.fee) * 100) / 100;
     orderId = randomUUID();
     giftId = gift ? randomUUID() : undefined;
     orderNumber = `MB-${Date.now().toString().slice(-8)}-${randomBytes(2).toString("hex").toUpperCase()}`;
     await client.query(
       `INSERT INTO orders (id, customer_id, order_number, status, subtotal, currency, amount_due,
-                           exchange_rate, exchange_rate_date, buyer_country, payment_status, shipping_fee, shipping_km)
-       VALUES ($1, $2, $3, 'placed', $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+                           exchange_rate, exchange_rate_date, buyer_country, payment_status, shipping_fee, shipping_km,
+                           sale_name, sale_percent)
+       VALUES ($1, $2, $3, 'placed', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
       [
         orderId, session.user.id, orderNumber, subtotal,
         payOnline ? pricing.currency : "ETB",
@@ -609,6 +628,7 @@ export async function POST(request: Request) {
         pricing.country,
         payOnline ? "pending" : "unpaid",
         shipping.fee, shipping.km,
+        orderSale?.name ?? null, orderSale?.percent ?? null,
       ],
     );
     await client.query(

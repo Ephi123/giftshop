@@ -33,8 +33,8 @@ const KEEP = [
 // Declarations containing any of these values are left alone (flag stripes).
 const KEEP_VALUES = ["#17874c", "#2f7d4a"];
 
-// Custom properties left alone: the woven tibeb border keeps its thread colours.
-const KEEP_PROPS = /^--tibeb-/;
+// Custom properties left alone: the woven tibeb and tilet borders keep their thread colours.
+const KEEP_PROPS = /^--(tibeb|tilet)-/;
 
 // The brand-green variable turns light in dark mode, so light text on it must turn dark.
 const LIGHTENED_BACKGROUND = /var\(--green\)/i;

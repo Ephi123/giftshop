@@ -6,6 +6,7 @@ import SiteHeader from "../components/SiteHeader";
 import GiftQrCard from "../components/GiftQrCard";
 import OrderTracking from "../components/OrderTracking";
 import ProductMedia from "../components/ProductMedia";
+import SaleCard from "../components/SaleCard";
 import SongPlayer from "../components/SongPlayer";
 import { musicAudioUrl } from "../lib/musicCards";
 import { usePreferences } from "../components/Preferences";
@@ -29,7 +30,7 @@ import { formatQuantity, lineTotal } from "../lib/units";
 const orderStatuses = ["Placed", "Processing", "Shipped", "Delivered"] as const;
 const maxProfileSourceBytes = 10 * 1024 * 1024;
 const maxProfileImageCharacters = 600_000;
-type AccountNotification = { id: string; orderId: string; eventType?: string; message: string; createdAt: string; readAt: string | null };
+type AccountNotification = { id: string; orderId: string | null; eventType?: string; message: string; messageAm?: string | null; createdAt: string; readAt: string | null };
 
 const notificationIcons: Record<string, string> = {
   order_placed: "✳",
@@ -37,6 +38,7 @@ const notificationIcons: Record<string, string> = {
   delivery_completed: "✓",
   gift_opened: "♥",
   gift_replied: "✉",
+  holiday_sale: "🎉",
 };
 
 async function compressProfileImage(file: File): Promise<string> {
@@ -614,6 +616,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
   return (
     <main className="portal-shell">
       <SiteHeader active={view === "orders" ? "orders" : "account"} />
+      {customer && <SaleCard />}
       <section className="portal-hero">
         <p className="eyebrow"><span className="eyebrow-mark">✳</span> {view === "home" ? t("Your little corner") : view === "profile" ? t("Profile settings") : view === "security" ? t("Account security") : t("Order tracking")}</p>
         <h1>
@@ -889,12 +892,12 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
             <a className="text-button" href="/">{t("Find another gift")} <span>→</span></a>
           </div>
           {notifications.length > 0 && (
-            <section className="account-notifications" aria-label={t("Delivery notifications")}>
-              <p className="eyebrow">{t("Delivery updates")}</p>
+            <section className="account-notifications" aria-label={t("Notifications")}>
+              <p className="eyebrow">{t("Notifications")}</p>
               {notifications.map((notification) => (
                 <article className={`account-notification${notification.readAt ? " read" : ""} event-${notification.eventType || "update"}`} key={notification.id}>
                   <span className="notification-icon" aria-hidden="true">{notificationIcons[notification.eventType || ""] || "•"}</span>
-                  <p>{t(notification.message)}</p>
+                  <p>{(lang === "am" && notification.messageAm) || t(notification.message)}</p>
                   <span>{new Date(notification.createdAt).toLocaleString(dateLocale)}</span>
                   {!notification.readAt && <button type="button" onClick={() => void markNotificationRead(notification)}>{t("Mark read")}</button>}
                 </article>
@@ -1019,6 +1022,12 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                   )}
                   {order.status === "Delivered" && <p className="delivered-banner">✓ {t("Delivered and confirmed by {name} with their phone code.", { name: order.delivery?.recipientName || t("the recipient") })}</p>}
                   {order.trackingNumber && <p className="tracking-info">{t("Carrier tracking:")} <b>{order.trackingNumber}</b></p>}
+                  {order.sale && (
+                    <div className="customer-order-total customer-order-shipping">
+                      <span>{t("Holiday sale")} · {t(order.sale.name)}</span>
+                      <b>{t("{percent}% off", { percent: order.sale.percent })}</b>
+                    </div>
+                  )}
                   {order.shippingFee !== undefined && (
                     <div className="customer-order-total customer-order-shipping">
                       <span>{t("Shipping")}{order.shippingKm !== undefined ? ` · ${t("{km} km", { km: order.shippingKm })}` : ""}</span>

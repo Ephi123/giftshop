@@ -21,6 +21,66 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_fee numeric(12, 2) NOT NULL
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_km numeric(8, 1);
 `;
 
+// Who each product and package suits, for "Help me choose" (migration 025).
+const GIFT_FIT_SQL = `
+ALTER TABLE products ADD COLUMN IF NOT EXISTS gift_fit jsonb;
+ALTER TABLE packages ADD COLUMN IF NOT EXISTS gift_fit jsonb;
+`;
+
+// Holiday sale: a percent off chosen categories (migration 023), and telling customers
+// about it (migration 024).
+const HOLIDAY_SALE_SQL = `
+CREATE TABLE IF NOT EXISTS holiday_sale (
+  -- One row only.
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  name text NOT NULL,
+  name_am text NOT NULL DEFAULT '',
+  percent integer NOT NULL CHECK (percent BETWEEN 1 AND 90),
+  -- First and last day, in Ethiopian time.
+  starts_on date NOT NULL,
+  ends_on date NOT NULL,
+  enabled boolean NOT NULL DEFAULT true,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (ends_on >= starts_on)
+);
+-- Everything in these categories is on sale, except the excluded products.
+ALTER TABLE holiday_sale ADD COLUMN IF NOT EXISTS category_ids uuid[] NOT NULL DEFAULT '{}';
+ALTER TABLE holiday_sale ADD COLUMN IF NOT EXISTS excluded_product_ids uuid[] NOT NULL DEFAULT '{}';
+-- Whether the shop's ready-made packages are on sale too.
+ALTER TABLE holiday_sale ADD COLUMN IF NOT EXISTS packages boolean NOT NULL DEFAULT false;
+-- The wish customers see with the sale ("Merry Christmas!"), in English and Amharic.
+ALTER TABLE holiday_sale ADD COLUMN IF NOT EXISTS greeting text NOT NULL DEFAULT '';
+ALTER TABLE holiday_sale ADD COLUMN IF NOT EXISTS greeting_am text NOT NULL DEFAULT '';
+-- The look of the sale: one of the templates in app/lib/saleTemplates.ts.
+ALTER TABLE holiday_sale ADD COLUMN IF NOT EXISTS template text NOT NULL DEFAULT 'tilet';
+-- The admin's own template: border pattern and three colours; null until one is made.
+ALTER TABLE holiday_sale ADD COLUMN IF NOT EXISTS custom_look json;
+-- The sale an order was placed in. Its item prices already have the percent taken off.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS sale_name text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS sale_percent integer;
+
+-- A sale notification belongs to no order, and has its own Amharic text.
+ALTER TABLE user_notifications ALTER COLUMN order_id DROP NOT NULL;
+ALTER TABLE user_notifications ADD COLUMN IF NOT EXISTS message_am text;
+ALTER TABLE user_notifications DROP CONSTRAINT IF EXISTS user_notifications_event_type_check;
+ALTER TABLE user_notifications ADD CONSTRAINT user_notifications_event_type_check
+  CHECK (event_type IN ('order_placed', 'order_status_updated', 'delivery_completed', 'gift_opened', 'gift_replied',
+                        'delivery_location_confirmed', 'delivery_assigned', 'driver_nearby', 'driver_arrived', 'holiday_sale'));
+-- Off once the customer uses the "stop sale emails" link.
+ALTER TABLE customer_profiles ADD COLUMN IF NOT EXISTS sale_emails boolean NOT NULL DEFAULT true;
+-- When customers were told about the sale; empty again when its name, percent or dates change.
+ALTER TABLE holiday_sale ADD COLUMN IF NOT EXISTS notified_at timestamptz;
+ALTER TABLE holiday_sale ADD COLUMN IF NOT EXISTS emailed_at timestamptz;
+ALTER TABLE holiday_sale ADD COLUMN IF NOT EXISTS email_error text;
+-- Who the current sale is emailed to, and how far that got.
+CREATE TABLE IF NOT EXISTS sale_email_queue (
+  user_id uuid PRIMARY KEY REFERENCES app_users(id) ON DELETE CASCADE,
+  claimed_at timestamptz,
+  sent_at timestamptz,
+  failed_at timestamptz
+);
+`;
+
 // GIFs and short videos of products (migration 021).
 const PRODUCT_MEDIA_SQL = `
 CREATE TABLE IF NOT EXISTS product_media (
@@ -116,7 +176,7 @@ const GIFT_CONTENT_CHECK = `(media_type IS NOT NULL AND media_content_type IS NO
      AND media_data_base64 IS NULL AND media_size_bytes IS NULL AND music_card_id IS NOT NULL)`;
 
 // Raise this with every schema change, so a dev server that is already running applies it too.
-const SCHEMA_VERSION = 22;
+const SCHEMA_VERSION = 28;
 
 const globalForPool = globalThis as typeof globalThis & {
   mesboPool?: Pool;
@@ -157,7 +217,7 @@ export function ensureSchema(): Promise<void> {
         await client.query(
           `ALTER TABLE user_notifications ADD CONSTRAINT user_notifications_event_type_check
              CHECK (event_type IN ('order_placed', 'order_status_updated', 'delivery_completed', 'gift_opened', 'gift_replied',
-                                   'delivery_location_confirmed', 'delivery_assigned', 'driver_nearby', 'driver_arrived'))`,
+                                   'delivery_location_confirmed', 'delivery_assigned', 'driver_nearby', 'driver_arrived', 'holiday_sale'))`,
         );
         await client.query(
           `CREATE TABLE IF NOT EXISTS gift_access_attempts (
@@ -334,6 +394,8 @@ export function ensureSchema(): Promise<void> {
       // Shipping prices and the fee each order paid (migration 020).
       await client.query(SHIPPING_SQL);
       await client.query(PRODUCT_MEDIA_SQL);
+      await client.query(HOLIDAY_SALE_SQL);
+      await client.query(GIFT_FIT_SQL);
       // The GIF made from a product's photos (migration 022).
       await client.query("ALTER TABLE products ADD COLUMN IF NOT EXISTS animation text;");
         await client.query("COMMIT");

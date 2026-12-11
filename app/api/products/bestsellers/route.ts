@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { ensureSchema, getDb } from "../../../lib/server/db";
-import { mapProductRecord, productSelectQuery } from "../../../lib/server/products";
+import { loadActiveSale } from "../../../lib/server/holidaySale";
+import { mapProductForShop, productSelectQuery } from "../../../lib/server/products";
 
 // The shop's best sellers, for the home page picture. Ranked by how many were sold
 // recently (paid or pay-on-delivery orders): the last 30 days, or 90 days, or all
@@ -49,8 +50,9 @@ export async function GET() {
     if (!chosen.length) return NextResponse.json({ period, products: [] });
 
     const result = await db.query(`${productSelectQuery} WHERE p.id = ANY($1::uuid[]) AND p.is_active = true`, [chosen]);
+    const sale = await loadActiveSale();
     const byId = new Map(result.rows.map((row) => {
-      const product = mapProductRecord(row as Record<string, unknown>);
+      const product = mapProductForShop(row as Record<string, unknown>, sale);
       return [product.id, product];
     }));
     const products = chosen
@@ -60,8 +62,8 @@ export async function GET() {
       })
       .filter((product) => product !== null);
     return NextResponse.json({ period, products }, {
-      // Shared by every visitor; fresh enough if it's a few minutes old.
-      headers: { "Cache-Control": "public, max-age=300, stale-while-revalidate=600" },
+      // Shared by every visitor, but only briefly: a holiday sale changes the prices.
+      headers: { "Cache-Control": "public, max-age=30" },
     });
   } catch (error) {
     console.error("[mesbo] Loading best sellers failed:", error instanceof Error ? error.message : error);

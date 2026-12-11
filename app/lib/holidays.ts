@@ -18,6 +18,19 @@ export const holidayNames: Record<HolidayKey, { en: string; am: string }> = {
   "eid-al-adha": { en: "Eid al-Adha (Arefa)", am: "ዒድ አልአድሃ (አረፋ)" },
 };
 
+/** What the shop wishes its customers on each holiday; the admin can change the words. */
+export const holidayWishes: Record<HolidayKey, { en: string; am: string }> = {
+  enkutatash: { en: "Happy New Year!", am: "መልካም አዲስ ዓመት!" },
+  meskel: { en: "Happy Meskel!", am: "መልካም የመስቀል በዓል!" },
+  genna: { en: "Merry Christmas!", am: "መልካም የገና በዓል!" },
+  timket: { en: "Happy Timket!", am: "መልካም የጥምቀት በዓል!" },
+  valentine: { en: "Happy Valentine's Day!", am: "መልካም የፍቅረኞች ቀን!" },
+  adwa: { en: "Happy Adwa Victory Day!", am: "መልካም የዓድዋ ድል በዓል!" },
+  fasika: { en: "Happy Easter!", am: "መልካም የትንሣኤ በዓል!" },
+  "eid-al-fitr": { en: "Eid Mubarak!", am: "ዒድ ሙባረክ!" },
+  "eid-al-adha": { en: "Eid Mubarak!", am: "ዒድ ሙባረክ!" },
+};
+
 /** Days counted for each holiday: the day itself and the 6 days before it. */
 export const HOLIDAY_WINDOW_DAYS = 7;
 

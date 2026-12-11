@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { requireRoles } from "../../lib/server/access";
 import { ensureSchema, getDb } from "../../lib/server/db";
-import { mapProductRecord, productSelectQuery } from "../../lib/server/products";
+import { loadActiveSale } from "../../lib/server/holidaySale";
+import { mapProductForShop, productSelectQuery } from "../../lib/server/products";
 import { isProduct } from "../../lib/shop";
+import { checkGiftFit } from "../../lib/giftFinder";
 import { isGifSource, isUploadedFile, isUploadedMedia } from "../../lib/productMedia";
 import { firstError, hasErrors, validateProduct } from "../../lib/validation";
 import type { Product } from "../../lib/shop";
@@ -23,7 +25,9 @@ export async function GET(request: Request) {
         WHERE p.is_active = true ${adminView ? "" : "AND p.stock_quantity > 0"}
         ORDER BY p.created_at DESC`,
     );
-    return NextResponse.json(result.rows.map((row) => mapProductRecord(row as Record<string, unknown>)));
+    // Admins edit the usual prices; customers get the sale price.
+    const sale = adminView ? null : await loadActiveSale();
+    return NextResponse.json(result.rows.map((row) => mapProductForShop(row as Record<string, unknown>, sale)));
   } catch {
     return NextResponse.json({ error: "The product catalog could not be loaded." }, { status: 500 });
   }
@@ -43,6 +47,9 @@ export async function POST(request: Request) {
   } catch {
     return NextResponse.json({ error: "Product data must be valid JSON." }, { status: 400 });
   }
+  // Says what is wrong with the ages, instead of "details are invalid".
+  const checkedFit = typeof input === "object" && input !== null && "fit" in input ? checkGiftFit(input.fit) : null;
+  if (checkedFit && "error" in checkedFit) return NextResponse.json({ error: checkedFit.error }, { status: 400 });
   if (!isProduct(input)) {
     return NextResponse.json({ error: "Product details or stock quantity are invalid." }, { status: 400 });
   }
@@ -99,8 +106,8 @@ export async function POST(request: Request) {
     const productId = product.id && /^[0-9a-f-]{36}$/i.test(product.id) ? product.id : randomUUID();
     await client.query(
       `INSERT INTO products
-         (id, category_id, name, description, price, stock_quantity, background_color, tag, sale_unit, unit_step, animation)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         (id, category_id, name, description, price, stock_quantity, background_color, tag, sale_unit, unit_step, animation, gift_fit)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
        ON CONFLICT (id) DO UPDATE SET
          category_id = EXCLUDED.category_id,
          name = EXCLUDED.name,
@@ -111,7 +118,8 @@ export async function POST(request: Request) {
          tag = EXCLUDED.tag,
          sale_unit = EXCLUDED.sale_unit,
          unit_step = EXCLUDED.unit_step,
-         animation = EXCLUDED.animation`,
+         animation = EXCLUDED.animation,
+         gift_fit = COALESCE(EXCLUDED.gift_fit, products.gift_fit)`,
       [
         productId,
         categoryId,
@@ -124,6 +132,7 @@ export async function POST(request: Request) {
         product.saleUnit === "kg" ? "kg" : "piece",
         product.saleUnit === "kg" ? quantityStep(product) : 1,
         product.animation || null,
+        checkedFit?.fit ?? null,
       ],
     );
 

@@ -2171,3 +2171,86 @@ html[data-theme="dark"] .product-picture-link input {
     background: #11100e;
     color: #bdc5bc
 }
+html[data-theme="dark"] .search-list input {
+    border: 1px solid #262822;
+    background: #11100e
+}
+html[data-theme="dark"] .search-list ul {
+    border: 1px solid #262822;
+    background: #1b201c;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.289)
+}
+html[data-theme="dark"] .search-list li button:hover,
+html[data-theme="dark"] .search-list li button:focus-visible {
+    background: #1a1c16
+}
+html[data-theme="dark"] .sale-picked li button:hover {
+    background: #1a1c16
+}
+html[data-theme="dark"] .tilet-cloth {
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.219)
+}
+html[data-theme="dark"] .sale-filter {
+    border: 1px solid #d95547;
+    color: #e16759
+}
+html[data-theme="dark"] .sale-filter:hover {
+    background: rgba(217, 85, 71, 0.078)
+}
+html[data-theme="dark"] .gift-finder-banner {
+    border-left: 4px solid #693e00;
+    background: #13120d;
+    color: #bdc5bc
+}
+html[data-theme="dark"] .gift-finder-banner:hover {
+    border-left-color: #693e00
+}
+html[data-theme="dark"] .gift-finder h2 {
+    color: #bfd2c6
+}
+html[data-theme="dark"] .gift-finder-choices > b,
+html[data-theme="dark"] .gift-finder-field > b {
+    color: #bdc5bc
+}
+html[data-theme="dark"] .gift-finder .category-chip:not(.active):not(:hover) {
+    color: #9fa89d
+}
+html[data-theme="dark"] .gift-finder-field :is(input, textarea) {
+    border: 1px solid #262822;
+    background: #100e0b;
+    color: #b6c3b8
+}
+html[data-theme="dark"] .gift-finder-hint {
+    color: #80857a
+}
+html[data-theme="dark"] .gift-finder-results li {
+    background: #1e231f
+}
+html[data-theme="dark"] .gift-finder-words > small {
+    color: #80857a
+}
+html[data-theme="dark"] .gift-finder-words h3 {
+    color: #bfd2c6
+}
+html[data-theme="dark"] .gift-finder-words p {
+    color: #aab5a5
+}
+html[data-theme="dark"] .gift-finder-words .gift-finder-contents {
+    color: #80857a
+}
+html[data-theme="dark"] .gift-finder-price {
+    color: #bfd2c6
+}
+html[data-theme="dark"] .gift-finder-price > small {
+    color: #80857a
+}
+html[data-theme="dark"] .gift-finder-none {
+    color: #aab5a5
+}
+html[data-theme="dark"] .gift-fit-line {
+    color: #8f938a
+}
+html[data-theme="dark"] .picked-chips li {
+    background: #1a1c16;
+    color: #b6c3b8
+}

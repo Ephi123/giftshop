@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import ProductMedia from "./ProductMedia";
+import { RegularPrice } from "./SalePrice";
 import { usePreferences } from "./Preferences";
 import type { Product } from "../lib/shop";
 
@@ -79,7 +80,7 @@ export default function HeroBestSellers({ price }: { price: (amount: number) => 
           <span className="hero-slide-caption">
             <small>{product.bestSeller ? <>★ {label}</> : <>✦ {t("New in")}</>}</small>
             <b>{t(product.name)}</b>
-            <span>{price(product.price)} →</span>
+            <span>{price(product.price)} <RegularPrice item={product} price={price} /> →</span>
           </span>
         </a>
       ))}

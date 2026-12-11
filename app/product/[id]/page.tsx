@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import ProductMedia from "../../components/ProductMedia";
+import { RegularPrice, SaleBadge } from "../../components/SalePrice";
 import SiteHeader from "../../components/SiteHeader";
 import { isGifSource, isVideoSource } from "../../lib/productMedia";
 import {
@@ -198,7 +199,7 @@ export default function ProductDetailPage() {
           <div className="detail-origin"><span>{t("GOOD THINGS, THOUGHTFULLY GATHERED")}</span><i /></div>
           <p className="detail-category">{t(product.category)}</p>
           <h1>{t(product.name)}</h1>
-          <div className="detail-price-row"><span className="detail-price">{price(product.price)}{byKg && <small className="price-unit"> {t("per kg")}</small>}</span><span className={`detail-stock-status${stockQuantity <= 0 ? " sold-out" : ""}`}>{stockQuantity <= 0 ? t("Sold out") : t("{count} in stock", { count: formatQuantity(stockQuantity, product.saleUnit) })}</span><span className="detail-tax-note">{t("Taxes calculated at checkout")}</span></div>
+          <div className="detail-price-row"><span className="detail-price">{price(product.price)}{byKg && <small className="price-unit"> {t("per kg")}</small>}</span><RegularPrice item={product} price={price} /><SaleBadge item={product} /><span className={`detail-stock-status${stockQuantity <= 0 ? " sold-out" : ""}`}>{stockQuantity <= 0 ? t("Sold out") : t("{count} in stock", { count: formatQuantity(stockQuantity, product.saleUnit) })}</span><span className="detail-tax-note">{t("Taxes calculated at checkout")}</span></div>
           <p className="detail-description">{t(product.description)} {t("Chosen with care, wrapped with intention, and ready to make somebody's day.")}</p>
 
           {product.colors && product.colors.length > 0 && (
@@ -292,7 +293,7 @@ export default function ProductDetailPage() {
               <div style={{ backgroundColor: related.color }}><ProductMedia src={related.image} alt={t(related.name)} loading="lazy" video="loop" /></div>
               <span>{t(related.category)}</span>
               <h3>{t(related.name)}</h3>
-              <b>{price(related.price)}{soldByKg(related) && <small className="price-unit"> {t("per kg")}</small>}</b>
+              <b>{price(related.price)}{soldByKg(related) && <small className="price-unit"> {t("per kg")}</small>} <RegularPrice item={related} price={price} /></b>
             </a>
           ))}
         </div>
