@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { FormEvent, ReactNode } from "react";
+import type { ComponentPropsWithoutRef, FormEvent, ReactNode } from "react";
 import { hasErrors, passwordStrength } from "../lib/validation";
 import { useT } from "./Preferences";
 import type { FieldErrors } from "../lib/validation";
@@ -80,6 +80,24 @@ export function CharacterCount({ value, max }: { value: string; max: number }) {
   return (
     <span className={`character-count${length > max ? " over" : length > max * 0.9 ? " near" : ""}`} aria-live="polite">
       {length}/{max}
+    </span>
+  );
+}
+
+/** A password field with a button to show or hide what was typed. */
+export function PasswordInput(props: Omit<ComponentPropsWithoutRef<"input">, "type">) {
+  const t = useT();
+  const [visible, setVisible] = useState(false);
+  return (
+    <span className="password-input">
+      <input {...props} type={visible ? "text" : "password"} autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+      <button
+        type="button"
+        aria-label={visible ? t("Hide password") : t("Show password")}
+        onClick={() => setVisible((value) => !value)}
+      >
+        {visible ? t("Hide") : t("Show")}
+      </button>
     </span>
   );
 }

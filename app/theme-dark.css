@@ -2138,3 +2138,18 @@ html[data-theme="dark"] .package-items-total {
 html[data-theme="dark"] .package-price-hint {
     color: #879089
 }
+html[data-theme="dark"] .route-map-expand {
+    border: 1px solid #272a21;
+    background: #1e231f;
+    color: #acc8b9;
+    box-shadow: 0 4px 14px -6px rgba(0, 0, 0, 0.6)
+}
+html[data-theme="dark"] .route-map-full {
+    background: #171b18
+}
+html[data-theme="dark"] .route-map-full .route-map-top b {
+    color: #acc8b9
+}
+html[data-theme="dark"] .route-map-full .route-map-top span {
+    color: #879089
+}

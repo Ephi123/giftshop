@@ -13,6 +13,10 @@ type Props = {
   destination: MapPoint;
   recipientName: string;
   confirmed: boolean;
+  phone?: string;
+  address?: string;
+  /** Open in full screen straight away, with the driver's route. */
+  startFull?: boolean;
 };
 
 type RouteInfo = { meters: number; seconds: number; byRoad: boolean };
@@ -47,7 +51,8 @@ const formatDuration = (seconds: number) => {
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 };
 
-export default function DeliveryRouteMap({ destination, recipientName, confirmed }: Props) {
+export default function DeliveryRouteMap({ destination, recipientName, confirmed, phone, address, startFull = false }: Props) {
+  const wrapper = useRef<HTMLDivElement>(null);
   const element = useRef<HTMLDivElement>(null);
   const map = useRef<LeafletMap | null>(null);
   const leaflet = useRef<typeof import("leaflet") | null>(null);
@@ -59,6 +64,87 @@ export default function DeliveryRouteMap({ destination, recipientName, confirmed
   const [tracking, setTracking] = useState(false);
   const [route, setRoute] = useState<RouteInfo | null>(null);
   const [message, setMessage] = useState("");
+  const [full, setFull] = useState(false);
+  const fullRef = useRef(false);
+  const historyEntry = useRef(false);
+  // Full screen: keep the driver in the middle of the map until they drag it.
+  const [following, setFollowing] = useState(false);
+  const followingRef = useRef(false);
+
+  function setFollow(value: boolean) {
+    followingRef.current = value;
+    setFollowing(value);
+  }
+
+  function openFull() {
+    if (fullRef.current) return;
+    fullRef.current = true;
+    setFull(true);
+    // The phone's Back button should close the map, not leave the page.
+    window.history.pushState({ ...window.history.state }, "");
+    historyEntry.current = true;
+    // Hides the browser's own bars where allowed. iPhones refuse this for web
+    // pages; there the map still covers the whole page through CSS.
+    void wrapper.current?.requestFullscreen?.().catch(() => undefined);
+    if (map.current) startTracking();
+  }
+
+  function closeFull() {
+    if (!fullRef.current) return;
+    fullRef.current = false;
+    setFull(false);
+    setFollow(false);
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    if (historyEntry.current) {
+      historyEntry.current = false;
+      window.history.back();
+    }
+  }
+
+  function showWholeRoute() {
+    setFollow(false);
+    if (line.current) map.current?.fitBounds(line.current.getBounds(), { padding: [36, 36] });
+    else map.current?.setView([destination.latitude, destination.longitude], 16);
+  }
+
+  function followMe() {
+    if (!me.current) return;
+    setFollow(true);
+    map.current?.setView(me.current.getLatLng(), Math.max(map.current.getZoom(), 17));
+  }
+
+  useEffect(() => {
+    if (startFull) openFull();
+    // Only when the map is first opened.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const resized = window.setTimeout(() => {
+      map.current?.invalidateSize();
+      if (map.current && !followingRef.current) showWholeRoute();
+    }, 250);
+    if (!full) return () => window.clearTimeout(resized);
+    map.current?.scrollWheelZoom.enable();
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onBack = () => { historyEntry.current = false; closeFull(); };
+    const onNative = () => { if (!document.fullscreenElement) closeFull(); };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") closeFull(); };
+    window.addEventListener("popstate", onBack);
+    document.addEventListener("fullscreenchange", onNative);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.clearTimeout(resized);
+      map.current?.scrollWheelZoom.disable();
+      document.body.style.overflow = overflow;
+      window.removeEventListener("popstate", onBack);
+      document.removeEventListener("fullscreenchange", onNative);
+      window.removeEventListener("keydown", onKey);
+    };
+    // The handlers only use refs and setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [full]);
 
   useEffect(() => {
     let cancelled = false;
@@ -76,13 +162,19 @@ export default function DeliveryRouteMap({ destination, recipientName, confirmed
         icon: L.divIcon({ className: "location-pin", html: "<span></span>", iconSize: [30, 40], iconAnchor: [15, 38] }),
         title: recipientName,
       }).addTo(created).bindTooltip(recipientName, { direction: "top", offset: [0, -34] });
-      setTimeout(() => created.invalidateSize(), 200);
+      created.on("dragstart", () => setFollow(false));
+      // Turning the phone or hiding the browser bars changes the map's size.
+      const observer = new ResizeObserver(() => created.invalidateSize());
+      observer.observe(element.current);
+      created.on("unload", () => observer.disconnect());
       map.current = created;
+      if (fullRef.current) startTracking();
     })();
     return () => {
       cancelled = true;
       request.current?.abort();
       if (watch.current !== null) navigator.geolocation.clearWatch(watch.current);
+      watch.current = null;
       map.current?.remove();
       map.current = null;
       me.current = null;
@@ -123,6 +215,7 @@ export default function DeliveryRouteMap({ destination, recipientName, confirmed
   }
 
   function startTracking() {
+    if (watch.current !== null) return;
     if (!navigator.geolocation) {
       setMessage("This phone can't share its location. Use “Navigate” instead.");
       return;
@@ -144,13 +237,18 @@ export default function DeliveryRouteMap({ destination, recipientName, confirmed
             zIndexOffset: 500,
           }).addTo(map.current);
         }
+        if (followingRef.current) map.current.panTo([here.latitude, here.longitude]);
         // Re-route only after real movement, to stay gentle on the routing server.
         if (first || !routedFrom.current || distanceMeters(routedFrom.current, here) > RE_ROUTE_AFTER_METERS) {
-          void updateRoute(here, first);
+          void updateRoute(here, first && !followingRef.current);
           first = false;
         }
       },
-      () => {
+      (error) => {
+        // A short loss of signal on the road: keep the route and wait for the next fix.
+        if (me.current && error.code !== error.PERMISSION_DENIED) return;
+        if (watch.current !== null) navigator.geolocation.clearWatch(watch.current);
+        watch.current = null;
         setTracking(false);
         setMessage("We couldn't get your position. Allow location access, or use “Navigate”.");
       },
@@ -176,11 +274,20 @@ export default function DeliveryRouteMap({ destination, recipientName, confirmed
   const arrived = route !== null && route.meters < 60;
 
   return (
-    <div className="route-map">
+    <div ref={wrapper} className={`route-map${full ? " route-map-full" : ""}`} role={full ? "dialog" : undefined} aria-modal={full || undefined} aria-label={full ? `Map to ${recipientName}` : undefined}>
+      {full && (
+        <div className="route-map-top">
+          <div><b>{recipientName}</b>{address && <span>{address}</span>}</div>
+          <button type="button" className="location-button" onClick={closeFull}>✕ Close</button>
+        </div>
+      )}
       <p className={`route-map-source${confirmed ? " confirmed" : ""}`}>
         {confirmed ? "✓ Location confirmed by the recipient" : "Location pinned by the sender (not yet confirmed by the recipient)"}
       </p>
-      <div ref={element} className="location-map route-map-canvas" role="application" aria-label={`Map to ${recipientName}`} />
+      <div className="route-map-frame">
+        <div ref={element} className="location-map route-map-canvas" role="application" aria-label={`Map to ${recipientName}`} />
+        {!full && <button type="button" className="route-map-expand" onClick={openFull}>⛶ Full screen</button>}
+      </div>
       {route && (
         <p className="route-map-summary" aria-live="polite">
           {arrived
@@ -191,7 +298,10 @@ export default function DeliveryRouteMap({ destination, recipientName, confirmed
       {message && <p className="route-map-message" aria-live="polite">{message}</p>}
       <div className="location-actions">
         <a className="location-button route-navigate" href={directionsLink(destination)} target="_blank" rel="noreferrer">➤ Navigate</a>
-        {tracking
+        {full && phone && <a className="location-button" href={`tel:${phone}`}>☎ Call</a>}
+        {full && tracking && route
+          ? <button type="button" className="location-button" onClick={following ? showWholeRoute : followMe}>{following ? "Whole route" : "◎ Follow me"}</button>
+          : full && tracking ? null : tracking
           ? <button type="button" className="location-button" onClick={stopTracking}>Stop following me</button>
           : <button type="button" className="location-button" onClick={startTracking}>◎ Show my route</button>}
       </div>

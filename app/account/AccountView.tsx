@@ -8,7 +8,7 @@ import OrderTracking from "../components/OrderTracking";
 import SongPlayer from "../components/SongPlayer";
 import { musicAudioUrl } from "../lib/musicCards";
 import { usePreferences } from "../components/Preferences";
-import { FieldError, FieldHint, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
+import { FieldError, FieldHint, PasswordInput, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
 import { customerStorageKey, deliveryMapLink } from "../lib/shop";
 import { formatForBuyer, formatMoney } from "../lib/money";
 import {
@@ -64,10 +64,12 @@ async function compressProfileImage(file: File): Promise<string> {
   }
 }
 
-function getAccountDestination(returnTo: string | null): string {
+function getAccountDestination(returnTo: string | null, roles: readonly string[] = []): string {
   if (returnTo === "checkout") return "/?checkout=1";
   if (returnTo === "/delivery") return "/delivery";
   if (returnTo && /^\/gift\/[\w-]+$/.test(returnTo)) return returnTo;
+  // Delivery accounts can't shop, so their deliveries are their home page.
+  if (roles.includes("delivery") && !roles.includes("customer")) return "/delivery";
   return "/account/orders";
 }
 
@@ -175,8 +177,8 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
     }
     if (!customer) return;
     const returnTo = new URL(window.location.href).searchParams.get("return");
-    window.location.replace(getAccountDestination(returnTo));
-  }, [customer, session?.user?.id, session?.user?.mustChangePassword, view]);
+    window.location.replace(getAccountDestination(returnTo, session.user.roles));
+  }, [customer, session?.user?.id, session?.user?.mustChangePassword, session?.user?.roles, view]);
 
   useEffect(() => {
     setSelectedOrder(new URL(window.location.href).searchParams.get("order") || "");
@@ -333,7 +335,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
     }
     if (refreshed.user.phoneVerified) {
       window.location.assign(
-        getAccountDestination(new URL(window.location.href).searchParams.get("return")),
+        getAccountDestination(new URL(window.location.href).searchParams.get("return"), refreshed.user.roles),
       );
       return;
     }
@@ -400,8 +402,11 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
       setNewPassword("");
       setConfirmNewPassword("");
       passwordForm.reset();
-      if (completingInitialPasswordChange && refreshed?.user?.roles.includes("admin")) {
-        window.location.assign("/admin");
+      if (completingInitialPasswordChange) {
+        // Leave this page: staying would show an empty "Set or change password"
+        // form, which reads as being asked for a new password a second time.
+        const roles = refreshed?.user?.roles ?? [];
+        window.location.replace(roles.includes("admin") ? "/admin" : getAccountDestination(null, roles));
         return;
       }
       setNotice("Your password was updated.");
@@ -677,21 +682,21 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
             <form className="phone-signin-form" onSubmit={(event) => void updatePassword(event)} noValidate>
               {!session.user.mustChangePassword && (
                 <label className="field-label">{t("Current password")}
-                  <input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" {...passwordForm.field("currentPassword", "security")} />
+                  <PasswordInput value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" {...passwordForm.field("currentPassword", "security")} />
                   {passwordForm.errors.currentPassword
                     ? <FieldError idPrefix="security" name="currentPassword" message={passwordForm.errors.currentPassword} />
                     : <FieldHint>{t("Signed up with phone or Google and never set one? Leave this empty.")}</FieldHint>}
                 </label>
               )}
               <label className="field-label">{t("New password")}
-                <input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} {...passwordForm.field("newPassword", "security")} />
+                <PasswordInput value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} {...passwordForm.field("newPassword", "security")} />
                 <PasswordStrengthMeter value={newPassword} />
                 {passwordForm.errors.newPassword
                   ? <FieldError idPrefix="security" name="newPassword" message={passwordForm.errors.newPassword} />
                   : <FieldHint>{t("At least {min} characters. A short sentence is easy to remember.", { min: limits.accountPassword.min })}</FieldHint>}
               </label>
               <label className="field-label">{t("Confirm new password")}
-                <input type="password" value={confirmNewPassword} onChange={(event) => setConfirmNewPassword(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} {...passwordForm.field("confirmNewPassword", "security")} />
+                <PasswordInput value={confirmNewPassword} onChange={(event) => setConfirmNewPassword(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} {...passwordForm.field("confirmNewPassword", "security")} />
                 <FieldError idPrefix="security" name="confirmNewPassword" message={passwordForm.errors.confirmNewPassword} />
               </label>
               <SubmitButton busy={passwordBusy} busyLabel={t("Saving…")} disabled={!session.user.email && !session.user.phoneVerified}>{t("Update password")}</SubmitButton>
@@ -705,7 +710,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
         <section className="signin-card">
           <p className="eyebrow">{t("One last setup step")}</p>
           <h2>{t("Change your temporary password.")}</h2>
-          <p className="demo-warning">{t("Your admin access will be enabled as soon as you set a new password.")}</p>
+          <p className="demo-warning">{t("Your account will be ready as soon as you set a new password.")}</p>
           <a className="button button-dark" href="/account/security">{t("Go to account security")} <span>↗</span></a>
         </section>
       ) : view === "home" && !customer ? (
@@ -740,14 +745,14 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                   <FieldError idPrefix="signup" name="email" message={emailSignupForm.errors.email} />
                 </label>
                 <label className="field-label">{t("Password")}
-                  <input type="password" value={emailPassword} onChange={(event) => setEmailPassword(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} {...emailSignupForm.field("password", "signup")} />
+                  <PasswordInput value={emailPassword} onChange={(event) => setEmailPassword(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} {...emailSignupForm.field("password", "signup")} />
                   <PasswordStrengthMeter value={emailPassword} />
                   {emailSignupForm.errors.password
                     ? <FieldError idPrefix="signup" name="password" message={emailSignupForm.errors.password} />
                     : <FieldHint>{t("At least {min} characters.", { min: limits.accountPassword.min })}</FieldHint>}
                 </label>
                 <label className="field-label">{t("Confirm password")}
-                  <input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} {...emailSignupForm.field("confirmPassword", "signup")} />
+                  <PasswordInput value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} {...emailSignupForm.field("confirmPassword", "signup")} />
                   <FieldError idPrefix="signup" name="confirmPassword" message={emailSignupForm.errors.confirmPassword} />
                 </label>
                 <SubmitButton busy={authBusy} busyLabel={t("Creating your account…")}>{t("Create account")}</SubmitButton>
@@ -764,7 +769,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                   <FieldError idPrefix="signin" name="login" message={signInForm.errors.login} />
                 </label>
                 <label className="field-label">{t("Password")}
-                  <input type="password" value={emailPassword} onChange={(event) => setEmailPassword(event.target.value)} autoComplete="current-password" {...signInForm.field("password", "signin")} />
+                  <PasswordInput value={emailPassword} onChange={(event) => setEmailPassword(event.target.value)} autoComplete="current-password" {...signInForm.field("password", "signin")} />
                   <FieldError idPrefix="signin" name="password" message={signInForm.errors.password} />
                 </label>
                 <SubmitButton busy={authBusy} busyLabel={t("Signing in…")}>{t("Sign in")}</SubmitButton>
@@ -822,14 +827,14 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                   : t("Next time, sign in with {phone} and this password.", { phone })}
               </p>
               <label className="field-label">{t("Password")}
-                <input type="password" value={phonePassword} onChange={(event) => setPhonePassword(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} autoFocus {...phonePasswordForm.field("password", "phonepw")} />
+                <PasswordInput value={phonePassword} onChange={(event) => setPhonePassword(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} autoFocus {...phonePasswordForm.field("password", "phonepw")} />
                 <PasswordStrengthMeter value={phonePassword} />
                 {phonePasswordForm.errors.password
                   ? <FieldError idPrefix="phonepw" name="password" message={phonePasswordForm.errors.password} />
                   : <FieldHint>{t("At least {min} characters. A short sentence is easy to remember.", { min: limits.accountPassword.min })}</FieldHint>}
               </label>
               <label className="field-label">{t("Confirm password")}
-                <input type="password" value={phonePasswordConfirm} onChange={(event) => setPhonePasswordConfirm(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} {...phonePasswordForm.field("confirmPassword", "phonepw")} />
+                <PasswordInput value={phonePasswordConfirm} onChange={(event) => setPhonePasswordConfirm(event.target.value)} autoComplete="new-password" maxLength={limits.accountPassword.max} {...phonePasswordForm.field("confirmPassword", "phonepw")} />
                 <FieldError idPrefix="phonepw" name="confirmPassword" message={phonePasswordForm.errors.confirmPassword} />
               </label>
               <input type="text" value={phone} autoComplete="username" readOnly hidden />

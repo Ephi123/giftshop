@@ -937,6 +937,8 @@ h1 em, h2 em { color: #738171; font-weight: 400; }
 .password-input input { padding-right: 62px !important; }
 .password-input button { line-height: 1; position: absolute; top: 50%; right: 6px; padding: 6px 8px; border: 0; border-radius: 4px; background: transparent; color: #52694e; font-size: 11.5px; font-weight: 600; transform: translateY(-50%); cursor: pointer; }
 .password-input button:hover { background: #eef1e8; }
+/* Edge draws its own eye icon; our Show button replaces it. */
+.password-input input::-ms-reveal { display: none; }
 .password-strength { display: inline-flex; align-items: center; gap: 8px; color: #80847b; font-size: 11px; font-weight: 500; }
 .password-strength-bars { display: inline-flex; gap: 3px; }
 .password-strength-bars i { width: 26px; height: 4px; border-radius: 2px; background: #e3e4dc; }
@@ -1913,3 +1915,22 @@ html[data-theme="dark"] .viz-root { --viz-surface: #1b201c; --viz-ink: #efefef; 
   .packages-aside { justify-items: start; text-align: left; }
   .packages-section .section-heading { flex-direction: column; align-items: start; gap: 14px; }
 }
+
+/* Delivery map in full screen. The fixed box covers the page on every phone;
+   browsers that allow it also hide their own bars. */
+.route-map-frame { position: relative; }
+.route-map-expand { position: absolute; z-index: 500; top: 10px; right: 10px; min-height: 40px; padding: 8px 13px; border: 1px solid #d5d9cd; border-radius: 8px; background: #fff; color: #243c30; font: 600 13px var(--sans); box-shadow: 0 4px 14px -6px rgba(28, 44, 33, .5); cursor: pointer; }
+.route-map-full { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; gap: 8px; width: 100%; margin: 0; padding: max(10px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)); background: #faf9f4; }
+.route-map-full .route-map-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.route-map-full .route-map-top > div { display: grid; min-width: 0; gap: 1px; }
+.route-map-full .route-map-top b { overflow: hidden; color: #243c30; font-size: 16px; text-overflow: ellipsis; white-space: nowrap; }
+.route-map-full .route-map-top span { overflow: hidden; color: #5d665f; font-size: 12.5px; letter-spacing: 0; text-overflow: ellipsis; white-space: nowrap; }
+.route-map-full .route-map-top button { flex: none; }
+.route-map-full .route-map-frame { flex: 1; min-height: 0; margin: 0 -12px; }
+.route-map-full .route-map-canvas { height: 100%; border-radius: 0; }
+.route-map-full .route-map-summary { font-size: 16px; }
+.route-map-full .route-map-summary b { font-size: 19px; }
+.route-map-full .location-actions { display: flex; flex-wrap: nowrap; gap: 8px; margin: 0; }
+.route-map-full .location-actions > * { display: flex; flex: 1; align-items: center; justify-content: center; min-height: 48px; padding: 8px 6px; font-size: 14px; text-align: center; white-space: nowrap; }
+.route-map-full .location-actions a { text-decoration: none; }
+.route-map-full .location-actions a.route-navigate, html[data-theme="dark"] .route-map-full .location-actions a.route-navigate { border-color: #2f6fd6; background: #2f6fd6; color: #fff; }

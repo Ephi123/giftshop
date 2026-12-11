@@ -27,7 +27,7 @@ export default function DeliveryPage() {
   const [codeSentAt, setCodeSentAt] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   // Which orders have their navigation map open (one map per open card).
-  const [openMaps, setOpenMaps] = useState<Record<string, boolean>>({});
+  const [openMaps, setOpenMaps] = useState<Record<string, false | "card" | "full">>({});
   const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
@@ -271,12 +271,16 @@ export default function DeliveryPage() {
                                       destination={{ latitude: order.delivery.latitude, longitude: order.delivery.longitude }}
                                       recipientName={order.delivery.recipientName}
                                       confirmed={Boolean(order.delivery.locationConfirmedAt)}
+                                      phone={order.delivery.phone}
+                                      address={[order.delivery.addressLine1, order.delivery.addressLine2, order.delivery.city].filter(Boolean).join(", ")}
+                                      startFull={openMaps[order.id] === "full"}
                                     />
                                     <button type="button" className="text-button route-map-hide" onClick={() => setOpenMaps((current) => ({ ...current, [order.id]: false }))}>Hide map</button>
                                   </>
                                 ) : (
                                   <div className="location-actions">
-                                    <button type="button" className="location-button route-navigate" onClick={() => setOpenMaps((current) => ({ ...current, [order.id]: true }))}>📍 Map &amp; route</button>
+                                    <button type="button" className="location-button route-navigate" onClick={() => setOpenMaps((current) => ({ ...current, [order.id]: "card" }))}>📍 Map &amp; route</button>
+                                    <button type="button" className="location-button" onClick={() => setOpenMaps((current) => ({ ...current, [order.id]: "full" }))}>⛶ Full screen map</button>
                                     <a className="location-button" href={directionsLink({ latitude: order.delivery.latitude, longitude: order.delivery.longitude })} target="_blank" rel="noreferrer">➤ Navigate</a>
                                     {order.delivery.locationConfirmedAt && <span className="route-confirmed-badge">✓ Confirmed by recipient</span>}
                                   </div>

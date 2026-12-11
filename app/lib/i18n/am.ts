@@ -553,7 +553,7 @@ export const am: Record<string, string> = {
   "Update password": "የይለፍ ቃሉን አዘምን",
   "One last setup step": "አንድ የመጨረሻ የማዘጋጀት ደረጃ",
   "Change your temporary password.": "ጊዜያዊ የይለፍ ቃልዎን ይቀይሩ።",
-  "Your admin access will be enabled as soon as you set a new password.": "አዲስ የይለፍ ቃል እንዳዘጋጁ የአስተዳዳሪ መዳረሻዎ ይከፈታል።",
+  "Your account will be ready as soon as you set a new password.": "አዲስ የይለፍ ቃል እንዳዘጋጁ መለያዎ ዝግጁ ይሆናል።",
   "Go to account security": "ወደ መለያ ደህንነት ይሂዱ",
   "Phone verified ✓": "ስልክ ተረጋግጧል ✓",
   "Phone verification": "የስልክ ማረጋገጫ",

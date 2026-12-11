@@ -1,6 +1,17 @@
 # Changes — Music cards: songs with lyrics to send with a gift
 
 - **✨ Songs that fit the note:** as soon as the customer finishes the gift note (or picks a word card), a pop-up asks "Send {name} a song that fits your note?" and shows up to 3 songs, with "See all songs" and "No, thanks". A "Suggest songs for my note" button under the note asks again after changes. Up to 3 songs that fit it, each with a short reason in English and Amharic. With GEMINI_API_KEY set, Google Gemini picks them (the pop-up says the note is sent to Google); without a key, or if Gemini fails, a built-in matcher that knows feeling words in both languages answers instead.
+- **Full screen map for deliveries:** "⛶ Full screen map" on each delivery (and
+  "⛶ Full screen" on the map) covers the whole phone with the route, the distance and
+  time, and big Navigate, Call and Follow me buttons. Follow me keeps the driver in the
+  middle until they drag the map. Close it with ✕, the phone's Back button or Escape. A
+  short loss of signal no longer removes the route.
+- **One password change, not two:** after a delivery person replaces the temporary
+  password an admin gave them, they go straight to their deliveries. Before, they
+  stayed on the page and saw an empty password form again. Delivery accounts also
+  land on their deliveries when they sign in, not on the customer order page.
+- **Show / Hide on every password field:** sign in, sign up, reset, change password,
+  and the temporary password in Admin → Delivery.
 - **Admin → Music cards:** add songs (MP3 or WAV, up to 25 MB) with title, artist,
   lyrics and words for the gift note.
 - **Only a clip is kept, at most half the song:** the admin picks the start and end

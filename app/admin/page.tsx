@@ -11,7 +11,7 @@ import MusicCardsAdmin from "./MusicCardsAdmin";
 import PackagesAdmin from "./PackagesAdmin";
 import AdminSales from "./AdminSales";
 import OrderTracking from "../components/OrderTracking";
-import { CharacterCount, FieldError, FieldHint, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
+import { CharacterCount, FieldError, FieldHint, PasswordInput, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
 import {
   firstError,
   hasErrors,
@@ -1319,7 +1319,7 @@ export default function AdminPage() {
                   <FieldError idPrefix="driver" name="phone" message={deliveryAccountForm.errors.phone} />
                 </label>
                 <label className="field-label">Temporary password
-                  <input type="password" value={deliveryAccount.password} onChange={(event) => setDeliveryAccount({ ...deliveryAccount, password: event.target.value })} autoComplete="new-password" {...deliveryAccountForm.field("password", "driver")} />
+                  <PasswordInput value={deliveryAccount.password} onChange={(event) => setDeliveryAccount({ ...deliveryAccount, password: event.target.value })} autoComplete="new-password" {...deliveryAccountForm.field("password", "driver")} />
                   <PasswordStrengthMeter value={deliveryAccount.password} />
                   <FieldError idPrefix="driver" name="password" message={deliveryAccountForm.errors.password} />
                 </label>
