@@ -5,7 +5,7 @@ import { requireRoles } from "../../lib/server/access";
 import { isGiftRecord } from "../../lib/gifts";
 import { formatGiftCode } from "../../lib/giftCode";
 import { newGiftCode } from "../../lib/server/giftCode";
-import { chapaConfigured } from "../../lib/server/chapa";
+import { chapaConfigured, chapaMinimum } from "../../lib/server/chapa";
 import { pricingFor } from "../../lib/server/pricing";
 import {
   addOrderPlacedNotification,
@@ -611,6 +611,10 @@ export async function POST(request: Request) {
     ];
     const orderSale = sale && bought.some((item) => item?.regularPrice) ? sale : null;
     totalEtb = Math.round((subtotal + shipping.fee) * 100) / 100;
+    if (payOnline && convertFromEtb(totalEtb, pricing) < chapaMinimum) {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ error: `The smallest online payment is ${formatMoney(chapaMinimum, pricing.currency)}. Add another gift and try again.` }, { status: 400 });
+    }
     orderId = randomUUID();
     giftId = gift ? randomUUID() : undefined;
     orderNumber = `MB-${Date.now().toString().slice(-8)}-${randomBytes(2).toString("hex").toUpperCase()}`;

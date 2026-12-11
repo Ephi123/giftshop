@@ -1134,6 +1134,7 @@ export const amPatterns: Array<[RegExp, string]> = [
   [/^A delivery person has been assigned to order (.+)\.$/, "ለትዕዛዝ {1} አድራሽ ተመድቧል።"],
   [/^Order (.+) is nearly there: the delivery person is less than 1 km from (.+)\.$/, "ትዕዛዝ {1} ሊደርስ ነው፦ አድራሹ ከ{2} ከ1 ኪ.ሜ ባነሰ ርቀት ላይ ነው።"],
   [/^Order (.+): the delivery person has arrived at (.+)'s location\.$/, "ትዕዛዝ {1}፦ አድራሹ {2} ያሉበት ቦታ ደርሷል።"],
+  [/^The smallest online payment is (.+)\. Add another gift and try again\.$/, "በመስመር ላይ የሚከፈለው ትንሹ ክፍያ {1} ነው። ሌላ ስጦታ ጨምረው እንደገና ይሞክሩ።"],
   [/^The shipping fee is now (.+)\. Check the new total and try again\.$/, "የማድረሻ ክፍያው አሁን {1} ነው። አዲሱን ጠቅላላ አይተው እንደገና ይሞክሩ።"],
   // Validation
   [/^Choose (.+) in steps of (.+)\.$/, "{1}ን በ{2} ደረጃ ይምረጡ።"],
