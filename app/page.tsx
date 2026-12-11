@@ -1,11 +1,24 @@
 "use client";
 
-import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
+import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
+import { QRCodeSVG } from "qrcode.react";
+import { translator } from "./lib/i18n";
+import HeroBestSellers from "./components/HeroBestSellers";
 import type { GiftRecord } from "./lib/gifts";
+import SaleSlides from "./components/SaleSlides";
 import SiteHeader from "./components/SiteHeader";
 import MessageRecorder from "./components/MessageRecorder";
+import { usePreferences } from "./components/Preferences";
 import { usePricing } from "./lib/usePricing";
+import { DEFAULT_WORD_CARDS, isWordCard, type WordCard } from "./lib/wordCards";
+import { isMusicCard, musicAudioUrl, plainLyrics, type MusicCard, type MusicCategory } from "./lib/musicCards";
+import ProductMedia from "./components/ProductMedia";
+import { RegularPrice, SaleBadge } from "./components/SalePrice";
+import SongPlayer from "./components/SongPlayer";
+import SongChooser from "./components/SongChooser";
+import SongSuggestions, { noteReadyForSongs } from "./components/SongSuggestions";
+import SongSuggestPopup from "./components/SongSuggestPopup";
 import { CharacterCount, FieldError, FieldHint, SubmitButton, readApiError, useFormValidation } from "./components/form";
 import { limits, validateDelivery, validateGiftMessage } from "./lib/validation";
 import {
@@ -19,7 +32,15 @@ import {
   readCart,
   sortProductsByNewest,
 } from "./lib/shop";
-import type { CartState, CustomerAccount, DeliveryAddress, Product } from "./lib/shop";
+import type { CartState, CustomerAccount, DeliveryAddress, DeliveryTextField, Product } from "./lib/shop";
+import LocationPicker, { type FoundAddress, type MapPoint } from "./components/LocationPicker";
+import { formatQuantity, lineTotal, quantityStep, roundQuantity, soldByKg } from "./lib/units";
+import { describeSale, isPublicSale, type PublicSale } from "./lib/holidaySale";
+import { saleLook } from "./lib/saleTemplates";
+import { isShippingRates, quoteShipping, shippingNeedsPin, type ShippingRates } from "./lib/shipping";
+import GiftFinder from "./components/GiftFinder";
+import PackagesSection from "./components/PackagesSection";
+import { packageCartStorageKey, packageOrderRequest, readPackageCart, repricePackageCart, savePackageCart, type PackageCartEntry, type ShopPackage } from "./lib/packages";
 const emptyDelivery: DeliveryAddress = {
   recipientName: "",
   phone: "",
@@ -45,6 +66,28 @@ function unlockPreset(kind: "soon" | "tomorrow" | "weekend"): string {
   return localDateTimeValue(date);
 }
 
+const PRODUCTS_PER_PAGE = 12;
+
+// Price filter on the shop, in birr (shown in the buyer's currency).
+const PRICE_BANDS = [
+  { key: "any", min: 0, max: Infinity },
+  { key: "under-1000", min: 0, max: 1000 },
+  { key: "1000-2500", min: 1000, max: 2500 },
+  { key: "2500-5000", min: 2500, max: 5000 },
+  { key: "over-5000", min: 5000, max: Infinity },
+] as const;
+type PriceBandKey = (typeof PRICE_BANDS)[number]["key"];
+
+// Order of the category chips. Categories added later in Admin come after these, A–Z.
+const CATEGORY_ORDER = [
+  "Flowers", "Coffee & ceremony", "Treats", "Habesha clothing", "Jewelry", "For him",
+  "Beauty & self-care", "For the home", "Little keepsakes", "For kids", "Gift hampers",
+];
+const categoryRank = (category: string) => {
+  const rank = CATEGORY_ORDER.indexOf(category);
+  return rank === -1 ? CATEGORY_ORDER.length : rank;
+};
+
 function formatBytes(bytes: number): string {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
@@ -56,15 +99,28 @@ function localDateTimeValue(date: Date) {
 
 export default function Home() {
   const { data: session } = useSession();
+  const { t, lang } = usePreferences();
+  const dateLocale = lang === "am" ? "am-ET" : [];
   const [products, setProducts] = useState<Product[]>([]);
   const [activeCategory, setActiveCategory] = useState("Everything");
+  const [onlySale, setOnlySale] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [priceBand, setPriceBand] = useState<PriceBandKey>("any");
+  const [sortOrder, setSortOrder] = useState<"newest" | "price-asc" | "price-desc">("newest");
+  const [shownCount, setShownCount] = useState(PRODUCTS_PER_PAGE);
   const [cart, setCart] = useState<CartState>({});
+  // The newest bag, for two gifts added quickly one after the other.
+  const latestCart = useRef(cart);
+  useEffect(() => { latestCart.current = cart; }, [cart]);
+  // Packages in the bag (admin packages and the customer's own), kept beside the products.
+  const [packageCart, setPackageCart] = useState<PackageCartEntry[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
+  const [finderOpen, setFinderOpen] = useState(false);
+  const closeFinder = useCallback(() => setFinderOpen(false), []);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   const [recipient, setRecipient] = useState("");
   const [note, setNote] = useState("");
-  const [password, setPassword] = useState("");
   const [unlockAt, setUnlockAt] = useState(() => {
     const soon = new Date(Date.now() + 5 * 60_000);
     return localDateTimeValue(soon);
@@ -81,12 +137,26 @@ export default function Home() {
   const [placingOrder, setPlacingOrder] = useState(false);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [mediaPreview, setMediaPreview] = useState("");
-  const [showGiftPassword, setShowGiftPassword] = useState(false);
   const [notifyRecipient, setNotifyRecipient] = useState(true);
+  // The holiday sale running today, or announced for later.
+  const [sale, setSale] = useState<PublicSale | null>(null);
+  // The admin's shipping prices; null until loaded.
+  const [shippingRates, setShippingRates] = useState<ShippingRates | null>(null);
   const deliveryForm = useFormValidation(delivery, validateDelivery);
+  // A song picked from the music cards; with one, the recording is optional.
+  const [selectedSong, setSelectedSong] = useState<MusicCard | null>(null);
+  // The song pop-up over the message window: asking first, or straight to the songs.
+  const [songChooser, setSongChooser] = useState<"ask" | "pick" | null>(null);
+  // The note the "songs that fit your note" pop-up is open for, and the last note it was offered for.
+  const [songSuggestNote, setSongSuggestNote] = useState<string | null>(null);
+  const offeredSongsFor = useRef("");
   const giftForm = useFormValidation(
-    { note, password, unlockAt, media: mediaFile ? { type: mediaFile.type, size: mediaFile.size } : null },
-    (values) => validateGiftMessage({ ...values, unlockAt: values.unlockAt ? new Date(values.unlockAt).toISOString() : "" }),
+    { note, unlockAt, media: mediaFile ? { type: mediaFile.type, size: mediaFile.size } : null, song: selectedSong?.id || "" },
+    ({ song, ...values }) => validateGiftMessage({
+      ...values,
+      requireMedia: !song,
+      unlockAt: values.unlockAt ? new Date(values.unlockAt).toISOString() : "",
+    }),
   );
   const customer: CustomerAccount | null = session?.user?.id && session.user.phoneVerified
     ? {
@@ -98,11 +168,69 @@ export default function Home() {
       }
     : null;
 
+  // The QR on the "little note" photo points at this site's scan page.
+  const [siteOrigin, setSiteOrigin] = useState("");
+  useEffect(() => setSiteOrigin(window.location.origin), []);
+
+  // Word cards from Admin → Word cards. If they can't be loaded, show the
+  // starting cards so the section still works.
+  const [wordCards, setWordCards] = useState<WordCard[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/word-cards", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error("unavailable"))))
+      .then((result: unknown) => { if (!cancelled) setWordCards(Array.isArray(result) ? result.filter(isWordCard) : []); })
+      .catch(() => {
+        if (!cancelled) setWordCards(DEFAULT_WORD_CARDS.map((card, index) => ({ ...card, id: `default-${index}`, sortOrder: index })));
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  // Songs from Admin → Music cards, grouped by their word card category.
+  const [musicCards, setMusicCards] = useState<MusicCard[]>([]);
+  const [songCategory, setSongCategory] = useState("all");
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/music-cards", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error("unavailable"))))
+      .then((result: unknown) => { if (!cancelled) setMusicCards(Array.isArray(result) ? result.filter(isMusicCard) : []); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
+  const songCategories = useMemo(() => {
+    const seen = new Map<string, MusicCategory>();
+    for (const song of musicCards) if (song.category && !seen.has(song.category.id)) seen.set(song.category.id, song.category);
+    return [...seen.values()];
+  }, [musicCards]);
+  const shownSongs = songCategory === "all"
+    ? musicCards
+    : musicCards.filter((song) => (song.category?.id || "other") === songCategory);
+  // Words from a card or a song may be swapped for another's; the customer's own words stay.
+  const presetNotes = useMemo(
+    () => new Set([...wordCards.map((card) => card.note), ...musicCards.map((song) => song.note)].filter(Boolean)),
+    [wordCards, musicCards],
+  );
+
+  // Once the note is written, offer songs that fit it (once per note, and not when one is chosen).
+  function offerSongsFor(text: string) {
+    const words = text.trim();
+    if (!musicCards.length || selectedSong || !noteReadyForSongs(words) || offeredSongsFor.current === words) return;
+    offeredSongsFor.current = words;
+    setSongChooser(null);
+    setSongSuggestNote(words);
+  }
+
+  function chooseSong(song: MusicCard | null) {
+    setSelectedSong(song);
+    if (song?.note && (!note.trim() || presetNotes.has(note.trim()))) setNote(song.note);
+  }
+
   useEffect(() => {
     try {
       setCart(readCart());
+      setPackageCart(readPackageCart());
     } catch {
-      setNotice("Saved cart data couldn't be loaded in this browser.");
+      setNotice(t("Saved cart data couldn't be loaded in this browser."));
     }
 
     void fetch("/api/products")
@@ -112,17 +240,24 @@ export default function Home() {
         if (!Array.isArray(result)) throw new Error("The gift catalog response was invalid.");
         setProducts(result as Product[]);
       })
-      .catch(() => setNotice("The gift catalog couldn't be loaded. Please try again later."))
+      .catch(() => setNotice(t("The gift catalog couldn't be loaded. Please try again later.")))
       .finally(() => setCatalogLoading(false));
 
+    void fetch("/api/holiday-sale", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((value: unknown) => { if (isPublicSale(value)) setSale(value); })
+      .catch(() => undefined);
+
     const url = new URL(window.location.href);
+    if (url.searchParams.get("sale") === "1") setOnlySale(true);
     if (url.searchParams.get("checkout") === "1") setCartOpen(true);
     if (url.searchParams.get("bag") === "1") setCartOpen(true);
     const onStorage = (event: StorageEvent) => {
       try {
         if (event.key === cartStorageKey) setCart(readCart());
+        if (event.key === packageCartStorageKey) setPackageCart(readPackageCart());
       } catch {
-        setNotice("Cart data changed but couldn't be read.");
+        setNotice(t("Cart data changed but couldn't be read."));
       }
     };
     window.addEventListener("storage", onStorage);
@@ -162,76 +297,191 @@ export default function Home() {
     return () => { document.body.style.overflow = ""; };
   }, [cartOpen, checkoutOpen, composerOpen]);
 
+  // Search matches the English and the Amharic words, whichever language is shown.
+  const amharic = useMemo(() => translator("am"), []);
+  const searchText = useMemo(() => new Map(products.map((product) => [product.id, [
+    product.name, product.description, product.category, product.tag || "",
+    amharic(product.name), amharic(product.description), amharic(product.category), product.tag ? amharic(product.tag) : "",
+  ].join(" ").toLowerCase()])), [products, amharic]);
+  const saleProducts = products.filter((product) => product.regularPrice && getProductStock(product) > 0);
+  const anyOnSale = saleProducts.length > 0;
+  // The wish and the slides replace the line at the top while the sale is on.
+  const showSaleSlides = Boolean(sale?.running);
+  // After the sale ends the filter goes away, and everything shows again.
+  const saleOnly = onlySale && anyOnSale;
+  const searchWords = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const filtering = searchWords.length > 0 || priceBand !== "any" || saleOnly || activeCategory !== "Everything";
   const visibleProducts = useMemo(
     () => {
-      const availableProducts = sortProductsByNewest(
-        products.filter((product) => getProductStock(product) > 0),
-      );
-      return activeCategory === "Everything"
-        ? availableProducts
-        : availableProducts.filter((product) => product.category === activeCategory);
+      const band = PRICE_BANDS.find((option) => option.key === priceBand) ?? PRICE_BANDS[0];
+      const matching = sortProductsByNewest(products.filter((product) =>
+        getProductStock(product) > 0 &&
+        (activeCategory === "Everything" || product.category === activeCategory) &&
+        (!saleOnly || product.regularPrice !== undefined) &&
+        product.price >= band.min && product.price < band.max &&
+        searchWords.every((word) => searchText.get(product.id)?.includes(word)),
+      ));
+      if (sortOrder === "price-asc") return matching.sort((a, b) => a.price - b.price);
+      if (sortOrder === "price-desc") return matching.sort((a, b) => b.price - a.price);
+      return matching;
     },
-    [activeCategory, products],
+    // searchWords is derived from searchQuery.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeCategory, saleOnly, products, searchQuery, priceBand, sortOrder, searchText],
   );
   const categories = [
     "Everything",
     ...Array.from(new Set(
-      products.filter((product) => getProductStock(product) > 0).map((product) => product.category),
-    )),
+      (saleOnly ? saleProducts : products.filter((product) => getProductStock(product) > 0)).map((product) => product.category),
+    )).sort((a, b) => categoryRank(a) - categoryRank(b) || a.localeCompare(b)),
   ];
+  const shownProducts = visibleProducts.slice(0, shownCount);
+
+  function chooseCategory(category: string) {
+    setActiveCategory(category);
+    setShownCount(PRODUCTS_PER_PAGE);
+  }
+
+  /** Only what is on sale, or everything again. Works together with the other filters. */
+  function showOnlySale(only: boolean) {
+    setOnlySale(only);
+    setShownCount(PRODUCTS_PER_PAGE);
+    // A category with nothing on sale has no button then.
+    if (only && !saleProducts.some((product) => product.category === activeCategory)) setActiveCategory("Everything");
+  }
+
+  function clearFilters() {
+    setOnlySale(false);
+    setSearchQuery("");
+    setPriceBand("any");
+    setSortOrder("newest");
+    chooseCategory("Everything");
+  }
 
   const cartItems = Object.entries(cart).flatMap(([key, line]) => {
     const product = products.find((item) => item.id === line.productId);
     return product ? [{ key, line, product }] : [];
   });
-  const cartCount = cartItems.reduce((sum, item) => sum + item.line.quantity, 0);
-  const cartTotal = cartItems.reduce(
-    (sum, item) => sum + item.product.price * item.line.quantity,
+  // A kg line (e.g. 2.5 kg of tef) counts as one item in the bag badge.
+  const cartCount = cartItems.reduce((sum, item) => sum + (soldByKg(item.product) ? 1 : item.line.quantity), 0)
+    + packageCart.reduce((sum, entry) => sum + entry.quantity, 0);
+  const cartTotal = Math.round((cartItems.reduce(
+    (sum, item) => sum + lineTotal(item.product.price, item.line.quantity),
     0,
-  );
+  ) + packageCart.reduce((sum, entry) => sum + lineTotal(entry.price, entry.quantity), 0)) * 100) / 100;
+  const deliveryPin: MapPoint | null = typeof delivery.latitude === "number" && typeof delivery.longitude === "number"
+    ? { latitude: delivery.latitude, longitude: delivery.longitude }
+    : null;
+  // null while the prices load or the delivery spot still has to be pinned.
+  const shipping = shippingRates ? quoteShipping(shippingRates, deliveryPin) : null;
+  const pinNeeded = shippingRates !== null && shippingNeedsPin(shippingRates);
+  const orderTotal = Math.round((cartTotal + (shipping?.fee ?? 0)) * 100) / 100;
+  const bagEmpty = cartItems.length === 0 && packageCart.length === 0;
+
+  function loadShippingRates() {
+    void fetch("/api/shipping", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((rates: unknown) => { if (isShippingRates(rates)) setShippingRates(rates); })
+      .catch(() => undefined);
+  }
+  // A holiday sale may have started or ended since the page was opened or a package added.
+  async function refreshPrices() {
+    try {
+      const [catalog, packages, currentSale] = await Promise.all(["/api/products", "/api/packages", "/api/holiday-sale"].map(async (address) => {
+        const response = await fetch(address, { cache: "no-store" });
+        if (!response.ok) throw new Error("unavailable");
+        return await response.json() as unknown;
+      }));
+      setSale(isPublicSale(currentSale) ? currentSale : null);
+      if (!Array.isArray(catalog) || !Array.isArray(packages)) return;
+      setProducts(catalog as Product[]);
+      const saved = readPackageCart();
+      if (saved.length) persistPackageCart(repricePackageCart(saved, catalog as Product[], packages as ShopPackage[]));
+    } catch {
+      // The order checks the prices again.
+    }
+  }
+  // Fresh prices each time the bag or the checkout opens.
+  useEffect(() => {
+    if (!cartOpen && !checkoutOpen) return;
+    loadShippingRates();
+    void refreshPrices();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cartOpen, checkoutOpen]);
+
+  function persistPackageCart(next: PackageCartEntry[]) {
+    setPackageCart(next);
+    try {
+      savePackageCart(next);
+    } catch {
+      setNotice(t("Your cart couldn't be saved in this browser."));
+    }
+  }
+
+  function addPackage(entry: PackageCartEntry) {
+    const same = packageCart.find((existing) => existing.key === entry.key);
+    persistPackageCart(same
+      ? packageCart.map((existing) => (existing.key === entry.key ? { ...existing, quantity: Math.min(20, existing.quantity + 1) } : existing))
+      : [...packageCart, entry]);
+    setNotice(t("{name} added to your bag", { name: t(entry.name) }));
+  }
+
+  function changePackage(key: string, change: number) {
+    persistPackageCart(packageCart.flatMap((entry) => {
+      if (entry.key !== key) return [entry];
+      const quantity = entry.quantity + change;
+      return quantity <= 0 ? [] : [{ ...entry, quantity: Math.min(20, quantity) }];
+    }));
+  }
 
   function persistCart(next: CartState): boolean {
+    latestCart.current = next;
     setCart(next);
     try {
       window.localStorage.setItem(cartStorageKey, JSON.stringify(next));
       return true;
     } catch {
-      setNotice("Your cart couldn't be saved in this browser.");
+      setNotice(t("Your cart couldn't be saved in this browser."));
       return false;
     }
   }
 
-  async function addToCart(product: Product, options = defaultProductOptions(product)) {
+  /** True when it is in the bag; otherwise a message says why not. */
+  async function addToCart(product: Product, options = defaultProductOptions(product)): Promise<boolean> {
     try {
       const response = await fetch(`/api/products/${encodeURIComponent(product.id)}`);
       const latestProduct = response.ok ? (await response.json() as Product) : null;
       if (!latestProduct) throw new Error("This product is no longer available.");
-      const next = addProductToCart(cart, latestProduct, options);
-      if (persistCart(next)) setNotice(`${product.name} added to your bag`);
+      const next = addProductToCart(latestCart.current, latestProduct, options);
+      if (!persistCart(next)) return false;
+      setNotice(t("{name} added to your bag", { name: t(product.name) }));
+      return true;
     } catch (error) {
-      setNotice(error instanceof ProductStockLimitError ? error.message : "The product couldn't be added to your bag.");
+      setNotice(error instanceof ProductStockLimitError ? error.translated(t) : t("The product couldn't be added to your bag."));
+      return false;
     }
   }
 
   function updateQuantity(cartKey: string, change: number) {
     const line = cart[cartKey];
     if (!line) return;
-    const quantity = line.quantity + change;
     const product = products.find((item) => item.id === line.productId);
+    // Pieces go up and down by 1; kg products by their step (e.g. 0.5 kg).
+    const quantity = roundQuantity(line.quantity + change * quantityStep(product));
     if (change > 0 && product) {
       const otherQuantity = Object.entries(cart).reduce(
         (total, [key, entry]) =>
           total + (key !== cartKey && entry.productId === product.id ? entry.quantity : 0),
         0,
       );
-      const maxLineQuantity = getProductStock(product) - otherQuantity;
-      if (quantity > maxLineQuantity) {
-        setNotice(`Only ${Math.max(0, maxLineQuantity)} ${product.name} can be in your bag.`);
+      const maxLineQuantity = roundQuantity(getProductStock(product) - otherQuantity);
+      if (quantity > maxLineQuantity + 1e-9) {
+        setNotice(t("Only {count} {name} can be in your bag.", { count: formatQuantity(Math.max(0, maxLineQuantity), product.saleUnit), name: t(product.name) }));
         return;
       }
     }
     const next = { ...cart };
-    if (quantity <= 0) delete next[cartKey];
+    if (quantity <= 1e-9) delete next[cartKey];
     else next[cartKey] = { ...line, quantity };
     persistCart(next);
   }
@@ -241,8 +491,8 @@ export default function Home() {
       window.location.href = "/account?return=checkout";
       return;
     }
-    if (cartItems.length === 0) {
-      setNotice("Add a gift to your bag before checking out.");
+    if (bagEmpty) {
+      setNotice(t("Add a gift to your bag before checking out."));
       return;
     }
     setCheckoutError("");
@@ -251,41 +501,83 @@ export default function Home() {
   }
 
   function beginGiftCheckout() {
-    if (cartItems.length === 0) {
-      setNotice("Add a gift to your bag before attaching a video or voice note.");
+    if (bagEmpty) {
+      setNotice(t("Add a gift to your bag before attaching a video or voice note."));
       document.querySelector("#shop")?.scrollIntoView({ behavior: "smooth" });
       return;
     }
     beginCheckout();
   }
 
+  function applyFeelingNote(words: string) {
+    setNote(words);
+    if (bagEmpty) {
+      setNotice(t("Your Amharic note is ready. Choose a gift for it, then add your message at checkout."));
+      document.querySelector("#shop")?.scrollIntoView({ behavior: "smooth" });
+      return;
+    }
+    beginCheckout();
+    if (customer) {
+      // Go straight to the message step, with the note already filled in.
+      setRecipient(delivery.recipientName.trim());
+      setComposerOpen(true);
+      offerSongsFor(words);
+    }
+  }
+
+  function applySong(song: MusicCard) {
+    chooseSong(song);
+    if (bagEmpty) {
+      setNotice(t("Your song is ready. Choose a gift for it, then add your message at checkout."));
+      document.querySelector("#shop")?.scrollIntoView({ behavior: "smooth" });
+      return;
+    }
+    beginCheckout();
+    if (customer) {
+      setRecipient(delivery.recipientName.trim());
+      setComposerOpen(true);
+    }
+  }
+
   function openGiftComposer() {
-    if (!checkoutOpen || cartItems.length === 0) {
-      setNotice("Add a gift to your bag before attaching a video or voice note.");
+    if (!checkoutOpen || bagEmpty) {
+      setNotice(t("Add a gift to your bag before attaching a video or voice note."));
       return;
     }
     setCheckoutError("");
     setRecipient(delivery.recipientName.trim());
     setComposerOpen(true);
+    // Songs are offered once the note is written (straight away if it already is).
+    offerSongsFor(note);
   }
 
   function placeOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setCheckoutError("");
     if (!customer) {
-      setCheckoutError("Sign in to your account before placing an order.");
+      setCheckoutError(t("Sign in to your account before placing an order."));
       return;
     }
-    if (!Object.keys(cart).length) {
-      setCheckoutError("Your bag is empty. Add a gift before checking out.");
+    if (!Object.keys(cart).length && !packageCart.length) {
+      setCheckoutError(t("Your bag is empty. Add a gift before checking out."));
       return;
     }
     if (!deliveryForm.check(event)) {
-      setCheckoutError("Please fix the highlighted details.");
+      setCheckoutError(t("Please fix the highlighted details."));
+      return;
+    }
+    if (!shipping) {
+      if (pinNeeded) {
+        setCheckoutError(t("Pin the delivery spot on the map so we can work out the shipping fee."));
+        document.getElementById("delivery-pin")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      } else {
+        setCheckoutError(t("The shipping fee couldn't be loaded. Please try again."));
+        loadShippingRates();
+      }
       return;
     }
     if (checkoutGift && Date.parse(checkoutGift.unlockAt) < Date.now() - 60_000) {
-      setCheckoutError("Your message's unlock time has passed. Remove it and attach it again with a new time.");
+      setCheckoutError(t("Your message's unlock time has passed. Remove it and attach it again with a new time."));
       return;
     }
     void submitOrder();
@@ -304,21 +596,31 @@ export default function Home() {
             quantity: line.quantity,
             options: line.options,
           })),
+          packages: packageCart.map(packageOrderRequest),
           delivery: Object.fromEntries(
-            Object.entries(delivery).map(([key, value]) => [key, value.trim()]),
+            Object.entries(delivery).map(([key, value]) => [key, typeof value === "string" ? value.trim() : value]),
           ),
           ...(checkoutGift ? { gift: checkoutGift } : {}),
+          shippingFee: shipping?.fee ?? 0,
+          subtotal: cartTotal,
         }),
       });
-      if (!response.ok) throw new Error(await readApiError(response, "Your order couldn't be placed."));
+      if (!response.ok) {
+        // The prices may have changed while the checkout was open.
+        loadShippingRates();
+        void refreshPrices();
+        throw new Error(t(await readApiError(response, "Your order couldn't be placed.")));
+      }
       const order = await response.json() as { id: string; orderNumber: string; giftId?: string; recipientNotified?: boolean; paymentRequired?: boolean; checkoutUrl?: string };
       let cartCleared = true;
       try {
         window.localStorage.removeItem(cartStorageKey);
+        window.localStorage.removeItem(packageCartStorageKey);
       } catch {
         cartCleared = false;
       }
       setCart({});
+      setPackageCart([]);
       if (order.paymentRequired && order.checkoutUrl) {
         // Off to Chapa's checkout page; it returns to /checkout/complete.
         window.location.assign(order.checkoutUrl);
@@ -329,21 +631,27 @@ export default function Home() {
         .then((catalog: unknown) => {
           if (Array.isArray(catalog)) setProducts(catalog as Product[]);
         })
-        .catch(() => setNotice("Order placed; reload to see the updated stock."));
+        .catch(() => setNotice(t("Order placed; reload to see the updated stock.")));
       setCheckoutOpen(false);
       setCheckoutGift(null);
       setDelivery(emptyDelivery);
       deliveryForm.reset();
       resetComposerFields();
       setRecipient("");
-      setNotice(
-        `Order ${order.orderNumber} placed${order.giftId ? ` with your message${order.recipientNotified ? ". We texted the recipient that a gift is on the way" : ""}` : ""}. Track it in My orders.${cartCleared ? "" : " Your bag could not be cleared; do not place this order again."}`,
-      );
+      setNotice([
+        order.giftId
+          ? order.recipientNotified
+            ? t("Order {number} placed with your message. We texted the recipient that a gift is on the way.", { number: order.orderNumber })
+            : t("Order {number} placed with your message.", { number: order.orderNumber })
+          : t("Order {number} placed.", { number: order.orderNumber }),
+        t("Track it in My orders."),
+        cartCleared ? "" : t("Your bag could not be cleared; do not place this order again."),
+      ].filter(Boolean).join(" "));
     } catch (submitError) {
       setCheckoutError(
         submitError instanceof Error
           ? submitError.message
-          : "Your order and inventory update could not be saved.",
+          : t("Your order and inventory update could not be saved."),
       );
     } finally {
       setPlacingOrder(false);
@@ -352,11 +660,10 @@ export default function Home() {
 
   function resetComposerFields() {
     setGift(null);
+    setSelectedSong(null);
     setMediaFile(null);
     setMediaData("");
     setNote("");
-    setPassword("");
-    setShowGiftPassword(false);
     setNotifyRecipient(true);
     setUnlockAt(unlockPreset("soon"));
     setFormError("");
@@ -364,8 +671,8 @@ export default function Home() {
   }
 
   function attachGiftToOrder() {
-    if (!gift || !checkoutOpen || cartItems.length === 0) {
-      setFormError("Add a gift to your order before attaching this message.");
+    if (!gift || !checkoutOpen || bagEmpty) {
+      setFormError(t("Add a gift to your order before attaching this message."));
       return;
     }
     setCheckoutGift(gift);
@@ -380,7 +687,7 @@ export default function Home() {
     setMediaFile(null);
     setMediaData("");
     if (!file) return;
-    const mediaErrors = validateGiftMessage({ note: "", password: "xxxx", unlockAt: new Date(Date.now() + 3_600_000).toISOString(), media: { type: file.type, size: file.size } });
+    const mediaErrors = validateGiftMessage({ note: "", unlockAt: new Date(Date.now() + 3_600_000).toISOString(), media: { type: file.type, size: file.size } });
     if (mediaErrors.media) {
       setFormError(mediaErrors.media);
       return;
@@ -391,10 +698,10 @@ export default function Home() {
         setMediaFile(file);
         setMediaData(reader.result);
       } else {
-        setFormError("We couldn't read that file. Please choose another one.");
+        setFormError(t("We couldn't read that file. Please choose another one."));
       }
     };
-    reader.onerror = () => setFormError("We couldn't read that file. Please try again.");
+    reader.onerror = () => setFormError(t("We couldn't read that file. Please try again."));
     reader.readAsDataURL(file);
   }
 
@@ -407,24 +714,24 @@ export default function Home() {
   function createGift(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFormError("");
-    if (!checkoutOpen || cartItems.length === 0) {
-      setFormError("Add a gift to your order before uploading a message.");
+    if (!checkoutOpen || bagEmpty) {
+      setFormError(t("Add a gift to your order before uploading a message."));
       return;
     }
     if (!giftForm.check(event)) return;
-    if (!mediaFile || !mediaData) {
-      setFormError("Your file is still loading. Try again in a moment.");
+    if ((mediaFile && !mediaData) || (!mediaFile && !selectedSong)) {
+      setFormError(t("Your file is still loading. Try again in a moment."));
       return;
     }
     const record: GiftRecord = {
       id: crypto.randomUUID(),
       recipient: recipient.trim() || delivery.recipientName.trim(),
       note: note.trim(),
-      password,
       unlockAt: new Date(unlockAt).toISOString(),
-      mediaName: mediaFile.name,
-      mediaType: mediaFile.type.startsWith("video/") ? "video" : "audio",
-      mediaData,
+      mediaName: mediaFile ? mediaFile.name : "",
+      mediaType: mediaFile ? (mediaFile.type.startsWith("video/") ? "video" : "audio") : null,
+      mediaData: mediaFile ? mediaData : "",
+      ...(selectedSong ? { songId: selectedSong.id, songTitle: selectedSong.title } : {}),
       notifyRecipient,
     };
     setGift(record);
@@ -432,6 +739,9 @@ export default function Home() {
 
   function closeComposer() {
     setComposerOpen(false);
+    setSongChooser(null);
+    setSongSuggestNote(null);
+    offeredSongsFor.current = "";
     resetComposerFields();
   }
 
@@ -443,85 +753,148 @@ export default function Home() {
     setCheckoutError("");
   }
 
-  const deliveryField = (name: keyof DeliveryAddress) => ({
+  // Fill in only the address boxes the customer left empty (or still at their defaults).
+  function fillAddressFromMap(found: FoundAddress) {
+    setDelivery((current) => ({
+      ...current,
+      addressLine1: current.addressLine1.trim() || found.addressLine1.slice(0, limits.addressLine1.max),
+      region: current.region.trim() || found.region.slice(0, limits.region.max),
+      city: (current.city.trim() && current.city !== emptyDelivery.city) || !found.city ? current.city : found.city.slice(0, limits.city.max),
+    }));
+  }
+
+  const deliveryField = (name: DeliveryTextField) => ({
     value: delivery[name],
     onChange: (event: ChangeEvent<HTMLInputElement>) => setDelivery({ ...delivery, [name]: event.target.value }),
     ...deliveryForm.field(name, "delivery"),
   });
 
   return (
-    <main>
+    <main {...(sale ? saleLook(sale) : {})}>
       <div className="ethiopian-color-band home-ethiopian-band" aria-hidden="true" />
-      <div className="announcement">
-        <span>A little extra love, with every order</span>
-        <span className="announcement-divider">✳</span>
-        <span>Thoughtful gifts, delivered with care</span>
-      </div>
+      {sale && !showSaleSlides ? (
+        <a className="announcement sale-announcement" href="#shop" onClick={() => { clearFilters(); setOnlySale(sale.running); }}>
+          <span>🎉 <b>{describeSale(sale, lang, t).title}</b> {describeSale(sale, lang, t).dates}</span>
+        </a>
+      ) : (
+        <div className="announcement">
+          <span>{t("A little extra love, with every order")}</span>
+          <span className="announcement-divider">✳</span>
+          <span>{t("Thoughtful gifts, delivered with care")}</span>
+        </div>
+      )}
 
       <SiteHeader active="shop" bagCount={cartCount} onOpenBag={() => setCartOpen(true)} onAddMessage={beginGiftCheckout} />
 
+      {sale && showSaleSlides && (catalogLoading && sale.categories.length > 0
+        ? <div className="sale-slides sale-slides-loading tilet-cloth" aria-hidden="true" />
+        : <SaleSlides sale={sale} products={saleProducts} price={price} onShow={(category) => { clearFilters(); chooseCategory(category ?? "Everything"); setOnlySale(true); }} />)}
+
       <section className="hero">
         <div className="hero-copy">
-          <p className="eyebrow"><span className="eyebrow-mark">✳</span> Made for the moments that matter</p>
-          <h1>A little something<br />that says <em>a lot.</em></h1>
+          <p className="eyebrow"><span className="eyebrow-mark">✳</span> {t("Made for the moments that matter")}</p>
+          <h1>{t("A little something")}<br />{t("that says")} <em>{t("a lot.")}</em></h1>
           <p className="hero-description">
-            Lovely things for your favorite people — made more meaningful with a message from you.
+            {t("Lovely things for your favorite people — made more meaningful with a message from you.")}
           </p>
           <div className="hero-actions">
-            <a className="button button-dark" href="#shop">Find their something <span>↗</span></a>
+            <a className="button button-dark" href="#shop">{t("Find their something")} <span>↗</span></a>
+            <button type="button" className="button button-outline" onClick={() => setFinderOpen(true)}>✨ {t("Help me choose")}</button>
             <button type="button" className="text-button" onClick={beginGiftCheckout}>
-              Add a message with a gift <span>→</span>
+              {t("Add a message with a gift")} <span>→</span>
             </button>
           </div>
           <div className="hero-footnote">
             <span className="avatar-stack" aria-hidden="true"><i>J</i><i>A</i><i>M</i></span>
-            <span>Little joys, sent with love <b>♥</b></span>
+            <span>{t("Little joys, sent with love")} <b>♥</b></span>
           </div>
         </div>
         <div className="hero-visual">
-          <img
-            src="https://images.unsplash.com/photo-1513201099705-a9746e1e201f?auto=format&fit=crop&w=1500&q=90"
-            alt="A carefully wrapped gift with flowers"
-          />
+          <HeroBestSellers price={price} />
           <div className="hero-note">
             <span className="note-star">✳</span>
-            <span>A gift is nice.<br /><em>A message is forever.</em></span>
+            <span>{t("A gift is nice.")}<br /><em>{t("A message is forever.")}</em></span>
           </div>
-          <div className="hero-image-label">THE ART OF GIVING, A LITTLE MORE PERSONALLY</div>
+          <div className="hero-image-label">{t("THE ART OF GIVING, A LITTLE MORE PERSONALLY")}</div>
         </div>
-        <div className="hero-side-label">GOOD THINGS, THOUGHTFULLY GATHERED — EST. 2024</div>
+        <div className="hero-side-label">{t("GOOD THINGS, THOUGHTFULLY GATHERED — EST. 2024")}</div>
       </section>
 
-      <section className="promise-strip" aria-label="Our promises">
-        <div><span className="promise-icon">✿</span><span>Thoughtfully picked<br /><b>never just another thing</b></span></div>
-        <div><span className="promise-icon">♡</span><span>Made more personal<br /><b>add your own message</b></span></div>
-        <div><span className="promise-icon">⌁</span><span>Ready to make them smile<br /><b>beautifully gift-wrapped</b></span></div>
+      <section className="promise-strip" aria-label={t("Our promises")}>
+        <div><span className="promise-icon">✿</span><span>{t("Thoughtfully picked")}<br /><b>{t("never just another thing")}</b></span></div>
+        <div><span className="promise-icon">♡</span><span>{t("Made more personal")}<br /><b>{t("add your own message")}</b></span></div>
+        <div><span className="promise-icon">⌁</span><span>{t("Ready to make them smile")}<br /><b>{t("beautifully gift-wrapped")}</b></span></div>
       </section>
 
       <section className="shop-section" id="shop">
         <div className="section-heading">
           <div>
-            <p className="eyebrow">A good place to start</p>
-            <h2>Small things.<br /><em>Big feelings.</em></h2>
+            <p className="eyebrow">{t("A good place to start")}</p>
+            <h2>{t("Small things.")}<br /><em>{t("Big feelings.")}</em></h2>
           </div>
-          <p className="section-aside">For birthdays, just-because days,<br />and all the days in between.</p>
+          <p className="section-aside">{t("For birthdays, just-because days,")}{" "}<br />{t("and all the days in between.")}</p>
         </div>
-        <div className="category-row" aria-label="Filter products by category">
+        <button type="button" className="gift-finder-banner" onClick={() => setFinderOpen(true)}>
+          <span aria-hidden="true">🎁</span>
+          <span><b>{t("Not sure what to give?")}</b> {t("Tell us who it is for, and we will help you choose a gift or a package.")}</span>
+          <span className="gift-finder-banner-go">{t("Help me choose")} →</span>
+        </button>
+        <div className="shop-filters" role="search">
+          <label className="shop-search">
+            <span className="visually-hidden">{t("Search gifts")}</span>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" /><path d="m13 13 4 4" /></svg>
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(event) => { setSearchQuery(event.target.value); setShownCount(PRODUCTS_PER_PAGE); }}
+              placeholder={t("Search gifts: roses, coffee, ጽጌረዳ…")}
+              maxLength={60}
+              enterKeyHint="search"
+            />
+            {searchQuery && <button type="button" onClick={() => setSearchQuery("")} aria-label={t("Clear search")}>×</button>}
+          </label>
+          <label className="shop-select">
+            <span>{t("Price")}</span>
+            <select value={priceBand} onChange={(event) => { setPriceBand(event.target.value as PriceBandKey); setShownCount(PRODUCTS_PER_PAGE); }}>
+              {PRICE_BANDS.map((band) => (
+                <option value={band.key} key={band.key}>
+                  {band.key === "any" ? t("Any price") : band.max === Infinity ? t("Over {price}", { price: price(band.min) }) : band.min === 0 ? t("Under {price}", { price: price(band.max) }) : `${price(band.min)} – ${price(band.max)}`}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="shop-select">
+            <span>{t("Sort")}</span>
+            <select value={sortOrder} onChange={(event) => setSortOrder(event.target.value as typeof sortOrder)}>
+              <option value="newest">{t("Newest")}</option>
+              <option value="price-asc">{t("Price: low to high")}</option>
+              <option value="price-desc">{t("Price: high to low")}</option>
+            </select>
+          </label>
+          {anyOnSale && (
+            <button type="button" className="sale-filter" aria-pressed={saleOnly} onClick={() => showOnlySale(!saleOnly)}>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10.6 2.5H17v6.4l-8 8.1L2.5 10.6z" /><circle cx="13.6" cy="5.9" r="1.1" /></svg>
+              {t("On sale")} <small>{saleProducts.length}</small>
+              {saleOnly && <span aria-hidden="true">×</span>}
+            </button>
+          )}
+        </div>
+        <div className="category-row" aria-label={t("Filter products by category")}>
           {categories.map((category) => (
             <button
               type="button"
               key={category}
               className={`category-chip${activeCategory === category ? " active" : ""}`}
-              onClick={() => setActiveCategory(category)}
+              onClick={() => chooseCategory(category)}
               aria-pressed={activeCategory === category}
             >
-              {category}
+              {t(category)}
             </button>
           ))}
-          <span className="product-count">{catalogLoading ? "Loading…" : `${visibleProducts.length} lovely ${visibleProducts.length === 1 ? "thing" : "things"}`}</span>
+          <span className="product-count">{catalogLoading ? t("Loading…") : visibleProducts.length === 1 ? t("1 lovely thing") : t("{count} lovely things", { count: visibleProducts.length })}</span>
         </div>
         {catalogLoading ? (
-          <div className="product-grid" aria-busy="true" aria-label="Loading gifts">
+          <div className="product-grid" aria-busy="true" aria-label={t("Loading gifts")}>
             {Array.from({ length: 6 }, (_, index) => (
               <div className="product-card skeleton-card" key={index}>
                 <div className="product-image skeleton" />
@@ -530,68 +903,175 @@ export default function Home() {
               </div>
             ))}
           </div>
+        ) : visibleProducts.length === 0 && filtering ? (
+          <div className="orders-empty catalog-empty">
+            <span>⌕</span>
+            <h3>{searchWords.length ? t("No gifts match “{query}”.", { query: searchQuery.trim() }) : t("No gifts match these filters.")}</h3>
+            <p>{t("Try another word, a different price or another category.")}</p>
+            <button type="button" className="button button-dark" onClick={clearFilters}>{t("Show all gifts")} <span>↺</span></button>
+          </div>
         ) : visibleProducts.length === 0 ? (
-          <div className="orders-empty catalog-empty"><span>♡</span><h3>New gifts are on their way.</h3><p>Our shelves are being restocked. Check back soon.</p></div>
+          <div className="orders-empty catalog-empty"><span>♡</span><h3>{t("New gifts are on their way.")}</h3><p>{t("Our shelves are being restocked. Check back soon.")}</p></div>
         ) : (
         <div className="product-grid">
-          {visibleProducts.map((product, index) => (
+          {shownProducts.map((product, index) => (
             <article className="product-card" key={product.id}>
               <div className="product-image" style={{ backgroundColor: product.color }}>
-                <a className="product-image-link" href={`/product/${product.id}`} aria-label={`View ${product.name}`}>
-                  <img src={product.image} alt={product.name} loading="lazy" />
+                <a className="product-image-link" href={`/product/${product.id}`} aria-label={t("View {name}", { name: t(product.name) })}>
+                  <ProductMedia src={product.image} alt={t(product.name)} loading="lazy" video="loop" />
                 </a>
-                {product.tag && <span className="product-tag">{product.tag}</span>}
+                {product.tag && <span className="product-tag">{t(product.tag)}</span>}
+                <SaleBadge item={product} />
                 <button
                   type="button"
                   className="quick-add"
                   onClick={() => addToCart(product)}
-                  aria-label={`Add ${product.name} to bag`}
+                  aria-label={t("Add {name} to bag", { name: t(product.name) })}
                 >+</button>
-                <span className="image-index">0{index + 1}</span>
+                <span className="image-index">{String(index + 1).padStart(2, "0")}</span>
               </div>
               <div className="product-details">
-                <div><a className="product-title-link" href={`/product/${product.id}`}><h3>{product.name}</h3></a><span className="product-price">{price(product.price)}</span></div>
-                <p>{product.description}</p>
+                <div><a className="product-title-link" href={`/product/${product.id}`}><h3>{t(product.name)}</h3></a><span className="product-price">{price(product.price)}{soldByKg(product) && <small className="price-unit"> {t("per kg")}</small>} <RegularPrice item={product} price={price} /></span></div>
+                <p>{t(product.description)}</p>
               </div>
             </article>
           ))}
         </div>
         )}
+        {visibleProducts.length > shownCount && (
+          <div className="show-more-row">
+            <button className="button button-light show-more-button" type="button" onClick={() => setShownCount((count) => count + PRODUCTS_PER_PAGE)}>
+              {t("Show more gifts")} <span>({t("{count} more", { count: visibleProducts.length - shownCount })})</span>
+            </button>
+          </div>
+        )}
         <div className="shop-footer">
-          <span>Something for every kind of someone.</span>
-          <button className="text-button" type="button" onClick={() => { setActiveCategory("Everything"); document.querySelector("#shop")?.scrollIntoView({ behavior: "smooth" }); }}>
-            See all the lovely things <span>→</span>
+          <span>{t("Something for every kind of someone.")}</span>
+          <button className="text-button" type="button" onClick={() => { clearFilters(); document.querySelector("#shop")?.scrollIntoView({ behavior: "smooth" }); }}>
+            {t("See all the lovely things")} <span>→</span>
           </button>
         </div>
       </section>
 
+      <PackagesSection products={products} onAdd={addPackage} />
+
+      {wordCards.length > 0 && <section className="feelings-section" id="feelings" aria-labelledby="feelings-title">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow">{t("Say it the Ethiopian way")}</p>
+            <h2 id="feelings-title">{t("Words that carry")}<br /><em>{t("the whole heart.")}</em></h2>
+          </div>
+          <p className="section-aside">{t("Pick a feeling and we'll put the Amharic words")}{" "}<br />{t("on your gift note. You can change them anytime.")}</p>
+        </div>
+        <div className="feelings-grid">
+          {wordCards.map((card) => {
+            const occasion = lang === "am" ? card.occasionAm || card.occasionEn : card.occasionEn || card.occasionAm;
+            return (
+              <button
+                key={card.id}
+                type="button"
+                className={`feeling-card feeling-${card.colour}`}
+                onClick={() => applyFeelingNote(card.note)}
+              >
+                {card.symbol && <span className="feeling-symbol" aria-hidden="true">{card.symbol}</span>}
+                <span className="feeling-word" lang="am">{card.word}</span>
+                {lang !== "am" && (card.sound || card.meaningEn) && (
+                  <span className="feeling-meaning"><i>{card.sound}</i>{card.sound && card.meaningEn ? " · " : ""}{card.meaningEn}</span>
+                )}
+                {occasion && <span className="feeling-occasion">{occasion}</span>}
+                <span className="feeling-note" lang="am">“{card.note}”</span>
+                {lang !== "am" && card.gloss && <span className="feeling-gloss">{card.gloss}</span>}
+                <span className="feeling-cta">{t("Use these words")} <span aria-hidden="true">→</span></span>
+              </button>
+            );
+          })}
+        </div>
+      </section>}
+
+      {musicCards.length > 0 && <section className="music-section" id="songs" aria-labelledby="songs-title">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow">{t("Send a song with your gift")}</p>
+            <h2 id="songs-title">{t("When words aren't enough,")}<br /><em>{t("let a song say it.")}</em></h2>
+          </div>
+          <p className="section-aside">{t("Play a song, read its lyrics, and send it with your gift.")}{" "}<br />{t("They hear it when they open your message.")}</p>
+        </div>
+        {songCategories.length > 0 && (
+          <div className="music-categories" role="group" aria-label={t("Song categories")}>
+            <button type="button" className={`category-chip${songCategory === "all" ? " active" : ""}`} aria-pressed={songCategory === "all"} onClick={() => setSongCategory("all")}>{t("All songs")}</button>
+            {songCategories.map((category) => (
+              <button
+                type="button"
+                key={category.id}
+                className={`category-chip${songCategory === category.id ? " active" : ""}`}
+                aria-pressed={songCategory === category.id}
+                onClick={() => setSongCategory(category.id)}
+              >
+                {category.symbol && <span aria-hidden="true">{category.symbol} </span>}<span lang="am">የ{category.word}</span>
+                {lang !== "am" && category.meaningEn && <small> · {category.meaningEn}</small>}
+              </button>
+            ))}
+            {musicCards.some((song) => !song.category) && (
+              <button type="button" className={`category-chip${songCategory === "other" ? " active" : ""}`} aria-pressed={songCategory === "other"} onClick={() => setSongCategory("other")}>{t("Other songs")}</button>
+            )}
+          </div>
+        )}
+        <div className="music-grid">
+          {shownSongs.map((song) => {
+            const chosen = selectedSong?.id === song.id;
+            return (
+              <article className={`music-card feeling-${song.category?.colour || "green"}${chosen ? " chosen" : ""}`} key={song.id}>
+                {song.category && <span className="music-card-category" lang="am">{song.category.symbol} የ{song.category.word}</span>}
+                <h3>{song.title}</h3>
+                {song.artist && <p className="music-card-artist">{song.artist}</p>}
+                <SongPlayer src={musicAudioUrl(song)} title={song.title} playLabel={t("Play")} pauseLabel={t("Pause")} />
+                {song.note && <p className="feeling-note" lang="am">“{song.note}”</p>}
+                {song.lyrics && (
+                  <details className="song-lyrics">
+                    <summary>{t("Lyrics")}</summary>
+                    <p lang="am">{plainLyrics(song.lyrics)}</p>
+                  </details>
+                )}
+                <button type="button" className="music-card-send" onClick={() => applySong(song)} aria-pressed={chosen}>
+                  {chosen ? t("Chosen for your gift ✓") : <>{t("Send this song")} <span aria-hidden="true">→</span></>}
+                </button>
+              </article>
+            );
+          })}
+        </div>
+      </section>}
+
       <section className="keepsake-section" id="story">
         <div className="keepsake-art">
+          {/* Photo: Unsplash (images.unsplash.com/photo-1523693916903-027d144a2b7d), Unsplash License. */}
           <img
-            src="https://images.unsplash.com/photo-1511988617509-a57c8a288659?auto=format&fit=crop&w=1200&q=85"
-            alt="Friends celebrating a special moment together"
+            src="https://images.unsplash.com/photo-1523693916903-027d144a2b7d?auto=format&fit=crop&w=1200&q=85"
+            alt={t("A bouquet of pink roses with a QR card")}
             loading="lazy"
           />
-          <div className="keepsake-stamp">A LITTLE<br />NOTE FROM<br />YOU <span>♡</span></div>
+          {siteOrigin && (
+            <div className="keepsake-qr" aria-hidden="true">
+              <QRCodeSVG value={`${siteOrigin}/scan`} size={74} level="M" marginSize={1} bgColor="#ffffff" fgColor="#111111" />
+              <span>📱 {t("Scan to hear me")}</span>
+            </div>
+          )}
+          <div className="keepsake-stamp">{t("A LITTLE")}<br />{t("NOTE FROM")}<br />{t("YOU")} <span>♡</span></div>
         </div>
         <div className="keepsake-copy">
-          <p className="eyebrow">Your voice. Their favorite gift.</p>
-          <h2>Some things are<br />better <em>heard.</em></h2>
+          <p className="eyebrow">{t("Your voice. Their favorite gift.")}</p>
+          <h2>{t("Some things are")}<br />{t("better")} <em>{t("heard.")}</em></h2>
           <p>
-            Tuck a video or voice note into your gift. Add a password and choose the perfect
-            moment for it to unlock. We print a QR card for the parcel — they scan it, confirm
-            their phone number, enter your password, and your message plays. You&apos;ll be told
-            when the gift arrives and when they open it.
+            {t("Tuck a video or voice note into your gift. When a delivery person picks it up, we text them that it's on its way so they can confirm the location. A QR card goes with the parcel: when it arrives they scan it, we text them a code, and your gift rises out of the mesob with your message. You'll be told when it arrives, when they open it, and when they say thank you.")}
           </p>
           <div className="steps">
-            <div><span>01</span><b>Record a little love</b></div>
-            <div><span>02</span><b>Pick the perfect moment</b></div>
-            <div><span>03</span><b>They scan, unlock & smile</b></div>
+            <div><span>01</span><b>{t("Record a little love")}</b></div>
+            <div><span>02</span><b>{t("Pick the perfect moment")}</b></div>
+            <div><span>03</span><b>{t("They scan, unlock & smile")}</b></div>
           </div>
           <button className="button button-dark" type="button" onClick={beginGiftCheckout}>
-            Add a message with a gift <span>↗</span>
+            {t("Add a message with a gift")} <span>↗</span>
           </button>
-          <small className="demo-caption">Gift messages are stored securely and unlock only for the recipient.</small>
+          <small className="demo-caption">{t("Gift messages are stored securely and unlock only for the recipient.")}</small>
         </div>
       </section>
 
@@ -599,34 +1079,47 @@ export default function Home() {
         <a className="wordmark" href="/">
           <span className="brand-en">Mesbo</span><span className="brand-am" lang="am">መስቦ</span>
         </a>
-        <span>Good things, thoughtfully gathered.</span>
-        <span>Made for giving, with love © {new Date().getFullYear()}</span>
+        <span>{t("Good things, thoughtfully gathered.")}</span>
+        <span>{t("Made for giving, with love")} © {new Date().getFullYear()}</span>
       </footer>
 
-      {notice && <div className="toast" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice("")} aria-label="Dismiss">×</button></div>}
+      {notice && <div className="toast" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice("")} aria-label={t("Dismiss")}>×</button></div>}
 
+      {finderOpen && <GiftFinder onAddProduct={addToCart} onAddPackage={addPackage} onOpenBag={() => { setFinderOpen(false); setCartOpen(true); }} onClose={closeFinder} />}
       {cartOpen && (
         <div className="modal-backdrop" onMouseDown={(event) => {
           if (event.target === event.currentTarget) setCartOpen(false);
         }}>
-          <aside className="side-panel cart-panel" aria-label="Your bag">
+          <aside className="side-panel cart-panel" aria-label={t("Your bag")}>
             <div className="panel-heading">
-              <div><p className="eyebrow">A good choice</p><h2>Your bag <span>({cartCount})</span></h2></div>
-              <button type="button" className="close-button" onClick={() => setCartOpen(false)} aria-label="Close bag">×</button>
+              <div><p className="eyebrow">{t("A good choice")}</p><h2>{t("Your bag")} <span>({cartCount})</span></h2></div>
+              <button type="button" className="close-button" onClick={() => setCartOpen(false)} aria-label={t("Close bag")}>×</button>
             </div>
-            {cartItems.length === 0 ? (
-              <div className="empty-cart"><span>♡</span><h3>A little room for something lovely.</h3><p>Your bag is taking a well-deserved breather.</p><button className="button button-dark" onClick={() => { setCartOpen(false); document.querySelector("#shop")?.scrollIntoView({ behavior: "smooth" }); }}>Find a gift <span>→</span></button></div>
+            {bagEmpty ? (
+              <div className="empty-cart"><span>♡</span><h3>{t("A little room for something lovely.")}</h3><p>{t("Your bag is taking a well-deserved breather.")}</p><button className="button button-dark" onClick={() => { setCartOpen(false); document.querySelector("#shop")?.scrollIntoView({ behavior: "smooth" }); }}>{t("Find a gift")} <span>→</span></button></div>
             ) : (
               <>
                 <div className="cart-list">
                   {cartItems.map(({ key, line, product }) => (
                     <div className="cart-item" key={key}>
-                      <img src={productImageForOptions(product, line.options)} alt="" />
-                      <div className="cart-item-info"><h3>{product.name}</h3>{Object.entries(line.options).map(([name, value]) => <small className="cart-option" key={name}>{name}: {value}</small>)}<span>{price(product.price)}</span><div className="quantity-control"><button aria-label={`Remove one ${product.name}`} onClick={() => updateQuantity(key, -1)}>−</button><span>{line.quantity}</span><button aria-label={`Add one ${product.name}`} onClick={() => updateQuantity(key, 1)}>+</button></div></div>
+                      <ProductMedia src={productImageForOptions(product, line.options)} alt="" />
+                      <div className="cart-item-info"><h3>{t(product.name)}</h3>{Object.entries(line.options).map(([name, value]) => <small className="cart-option" key={name}>{t(name)}: {t(value)}</small>)}<span>{price(product.price)} <RegularPrice item={product} price={price} />{soldByKg(product) && <> {t("per kg")} · <b>{price(lineTotal(product.price, line.quantity))}</b></>}</span><div className="quantity-control"><button aria-label={soldByKg(product) ? t("Less {name}", { name: t(product.name) }) : t("Remove one {name}", { name: t(product.name) })} onClick={() => updateQuantity(key, -1)}>−</button><span>{formatQuantity(line.quantity, product.saleUnit)}</span><button aria-label={soldByKg(product) ? t("More {name}", { name: t(product.name) }) : t("Add one {name}", { name: t(product.name) })} onClick={() => updateQuantity(key, 1)}>+</button></div></div>
+                    </div>
+                  ))}
+                  {packageCart.map((entry) => (
+                    <div className="cart-item cart-package" key={entry.key}>
+                      {entry.image ? <ProductMedia src={entry.image} alt="" /> : <span className="cart-package-icon" aria-hidden="true">🧺</span>}
+                      <div className="cart-item-info">
+                        <h3>🧺 {t(entry.name)}</h3>
+                        <small className="cart-option">{entry.items.map((item) => `${formatQuantity(item.quantity, item.unit)} ${t(item.name)}`).join(" · ")}</small>
+                        {entry.budget ? <small className="cart-option">{t("Fitted to a budget of {amount}", { amount: price(entry.budget) })}</small> : null}
+                        <span>{price(entry.price)}</span>
+                        <div className="quantity-control"><button aria-label={t("Remove one {name}", { name: t(entry.name) })} onClick={() => changePackage(entry.key, -1)}>−</button><span>{entry.quantity}</span><button aria-label={t("Add one {name}", { name: t(entry.name) })} onClick={() => changePackage(entry.key, 1)}>+</button></div>
+                      </div>
                     </div>
                   ))}
                 </div>
-                <div className="cart-summary"><div><span>Subtotal</span><b>{price(cartTotal)}</b></div><p>{customer ? "Add their delivery details before placing your order." : "Create an account and verify your phone before checkout."}</p><button type="button" className="button button-dark checkout-button" onClick={beginCheckout}>{customer ? "Add delivery details" : "Sign in to checkout"} <span>↗</span></button><small>{pricing.onlinePayment ? `Pay securely with Chapa${pricing.currency === "USD" ? " in US dollars" : " in birr"}` : "Online payment isn\u2019t connected yet"}</small></div>
+                <div className="cart-summary"><div><span>{t("Subtotal")}</span><b>{price(cartTotal)}</b></div>{shippingRates !== null && (shippingRates.initialPrice > 0 || shippingRates.pricePerKm > 0) && <p className="cart-shipping-note">{shippingRates.pricePerKm > 0 ? t("Shipping is added at checkout: {initial} + {perKm} per km.", { initial: price(shippingRates.initialPrice), perKm: price(shippingRates.pricePerKm) }) : t("Shipping is added at checkout: {initial}.", { initial: price(shippingRates.initialPrice) })}</p>}<p>{customer ? t("Add their delivery details before placing your order.") : t("Create an account and verify your phone before checkout.")}</p><button type="button" className="button button-dark checkout-button" onClick={beginCheckout}>{customer ? t("Add delivery details") : t("Sign in to checkout")} <span>↗</span></button><small>{pricing.onlinePayment ? (pricing.currency === "USD" ? t("Pay securely with Chapa in US dollars") : t("Pay securely with Chapa in birr")) : t("Online payment isn\u2019t connected yet")}</small></div>
               </>
             )}
           </aside>
@@ -638,117 +1131,196 @@ export default function Home() {
           if (event.target === event.currentTarget) closeCheckout();
         }}>
           <section className="checkout-modal" aria-labelledby="checkout-title">
-            <button type="button" className="close-button modal-close" onClick={closeCheckout} aria-label="Close checkout">×</button>
+            <button type="button" className="close-button modal-close" onClick={closeCheckout} aria-label={t("Close checkout")}>×</button>
             <div className="checkout-intro">
-              <p className="eyebrow"><span className="eyebrow-mark">✳</span> Sending a little love</p>
-              <h2 id="checkout-title">Where should<br /><em>their gift go?</em></h2>
-              <p>We&apos;ll need their delivery details so this little something finds the right doorstep.</p>
+              <p className="eyebrow"><span className="eyebrow-mark">✳</span> {t("Sending a little love")}</p>
+              <h2 id="checkout-title">{t("Where should")}<br /><em>{t("their gift go?")}</em></h2>
+              <p>{t("We'll need their delivery details so this little something finds the right doorstep.")}</p>
             </div>
             <form className="delivery-form" onSubmit={placeOrder} noValidate>
               <div className="delivery-section-heading">
-                <span>01</span><b>Recipient & delivery</b>
+                <span>01</span><b>{t("Recipient & delivery")}</b>
               </div>
               <div className="delivery-fields">
-                <label className="field-label">Recipient&apos;s full name
-                  <input {...deliveryField("recipientName")} autoComplete="shipping name" maxLength={limits.recipientName.max} placeholder="e.g. Hanna Tesfaye" />
+                <label className="field-label">{t("Recipient's full name")}
+                  <input {...deliveryField("recipientName")} autoComplete="shipping name" maxLength={limits.recipientName.max} placeholder={t("e.g. Hanna Tesfaye")} />
                   <FieldError idPrefix="delivery" name="recipientName" message={deliveryForm.errors.recipientName} />
                 </label>
-                <label className="field-label">Recipient&apos;s phone number
+                <label className="field-label">{t("Recipient's phone number")}
                   <input {...deliveryField("phone")} type="tel" inputMode="tel" autoComplete="shipping tel" placeholder="0912 345 678" maxLength={25} />
                   {deliveryForm.errors.phone
                     ? <FieldError idPrefix="delivery" name="phone" message={deliveryForm.errors.phone} />
-                    : <FieldHint>They&apos;ll get the delivery code{checkoutGift ? " and gift link" : ""} on this number.</FieldHint>}
+                    : <FieldHint>{checkoutGift ? t("They'll get the delivery code and gift link on this number.") : t("They'll get the delivery code on this number.")}</FieldHint>}
                 </label>
-                <label className="field-label full-width">Street address or landmark
-                  <input {...deliveryField("addressLine1")} autoComplete="shipping address-line1" maxLength={limits.addressLine1.max} placeholder="e.g. Bole, near Edna Mall" />
+                <div className="field-label full-width location-field" id="delivery-pin">
+                  <span className="location-label">{t("Pin their location on the map")}{!pinNeeded && <> <span>{t("OPTIONAL")}</span></>}</span>
+                  <FieldHint>{pinNeeded ? t("We use it to work out the shipping fee and to find the exact door. We'll fill in the address below where we can.") : t("Helps the delivery person find the exact door. We'll fill in the address below where we can.")}</FieldHint>
+                  <LocationPicker
+                    value={deliveryPin}
+                    onChange={(point) => setDelivery((current) => ({ ...current, latitude: point?.latitude ?? null, longitude: point?.longitude ?? null }))}
+                    onAddressFound={fillAddressFromMap}
+                  />
+                </div>
+                <label className="field-label full-width">{t("Street address or landmark")}
+                  <input {...deliveryField("addressLine1")} autoComplete="shipping address-line1" maxLength={limits.addressLine1.max} placeholder={t("e.g. Bole, near Edna Mall")} />
                   <FieldError idPrefix="delivery" name="addressLine1" message={deliveryForm.errors.addressLine1} />
                 </label>
-                <label className="field-label full-width">House, apartment, floor <span>OPTIONAL</span>
-                  <input {...deliveryField("addressLine2")} autoComplete="shipping address-line2" maxLength={limits.addressLine2.max} placeholder="e.g. House no. 214, 3rd floor" />
+                <label className="field-label full-width">{t("House, apartment, floor")} <span>{t("OPTIONAL")}</span>
+                  <input {...deliveryField("addressLine2")} autoComplete="shipping address-line2" maxLength={limits.addressLine2.max} placeholder={t("e.g. House no. 214, 3rd floor")} />
                   <FieldError idPrefix="delivery" name="addressLine2" message={deliveryForm.errors.addressLine2} />
                 </label>
-                <label className="field-label">City
+                <label className="field-label">{t("City")}
                   <input {...deliveryField("city")} autoComplete="shipping address-level2" maxLength={limits.city.max} />
                   <FieldError idPrefix="delivery" name="city" message={deliveryForm.errors.city} />
                 </label>
-                <label className="field-label">Sub-city / region
-                  <input {...deliveryField("region")} autoComplete="shipping address-level1" maxLength={limits.region.max} placeholder="e.g. Bole" />
+                <label className="field-label">{t("Sub-city / region")}
+                  <input {...deliveryField("region")} autoComplete="shipping address-level1" maxLength={limits.region.max} placeholder={t("e.g. Bole")} />
                   <FieldError idPrefix="delivery" name="region" message={deliveryForm.errors.region} />
                 </label>
-                <label className="field-label">Postal code <span>OPTIONAL</span>
+                <label className="field-label">{t("Postal code")} <span>{t("OPTIONAL")}</span>
                   <input {...deliveryField("postalCode")} autoComplete="shipping postal-code" maxLength={limits.postalCode.max} />
                   <FieldError idPrefix="delivery" name="postalCode" message={deliveryForm.errors.postalCode} />
                 </label>
-                <label className="field-label">Country
+                <label className="field-label">{t("Country")}
                   <input {...deliveryField("country")} autoComplete="shipping country-name" maxLength={limits.country.max} />
                   <FieldError idPrefix="delivery" name="country" message={deliveryForm.errors.country} />
                 </label>
               </div>
 
               <div className="delivery-section-heading gift-attach-heading">
-                <span>02</span><b>Add a private video or voice note</b><em>OPTIONAL</em>
+                <span>02</span><b>{t("Add a private video or voice note")}</b><em>{t("OPTIONAL")}</em>
               </div>
               {checkoutGift ? (
                 <div className="attached-gift">
                   <span className="attached-gift-icon">✓</span>
-                  <div><b>{checkoutGift.mediaType === "video" ? "Video" : "Voice"} message · {checkoutGift.mediaName}</b><small>Opens {new Date(checkoutGift.unlockAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · we print a QR card for the parcel</small></div>
-                  <button type="button" onClick={() => setCheckoutGift(null)}>Remove</button>
+                  <div><b>{[
+                    checkoutGift.mediaType ? `${checkoutGift.mediaType === "video" ? t("Video message") : t("Voice message")} · ${checkoutGift.mediaName}` : "",
+                    checkoutGift.songTitle ? `♪ ${checkoutGift.songTitle}` : "",
+                  ].filter(Boolean).join(" + ")}</b><small>{t("Opens {date}", { date: new Date(checkoutGift.unlockAt).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" }) })} · {t("we print a QR card for the parcel")}</small></div>
+                  <button type="button" onClick={() => setCheckoutGift(null)}>{t("Remove")}</button>
                 </div>
               ) : (
                 <button type="button" className="attach-gift-button" onClick={openGiftComposer}>
                   <span className="attach-gift-plus">+</span>
-                  <span><b>Add a message for them</b><small>Record or upload a video or voice note. They scan the QR on the parcel to open it.</small></span>
+                  <span><b>{t("Add a message for them")}</b><small>{t("Record a video or voice note, or send a song. They scan the QR on the parcel to open it.")}</small></span>
                   <span className="attach-gift-arrow">↗</span>
                 </button>
               )}
 
-              <div className="checkout-order-total"><span>{cartCount} item{cartCount === 1 ? "" : "s"} · {pricing.onlinePayment ? "to pay" : "subtotal"}</span><b>{price(cartTotal)}</b></div>
+              <div className="checkout-order-total checkout-order-part"><span>{cartCount === 1 ? t("1 item") : t("{count} items", { count: cartCount })}</span><b>{price(cartTotal)}</b></div>
+              <div className="checkout-order-total checkout-order-part" aria-live="polite">
+                <span>{t("Shipping")}{shipping?.km != null ? ` · ${t("{km} km", { km: shipping.km })}` : ""}</span>
+                <b>{shipping ? (shipping.fee > 0 ? price(shipping.fee) : t("Free")) : pinNeeded ? t("Pin the spot on the map") : t("Loading…")}</b>
+              </div>
+              <div className="checkout-order-total"><span>{pricing.onlinePayment ? t("Total to pay") : t("Total")}</span><b>{shipping ? price(orderTotal) : "—"}</b></div>
               {pricing.currency === "USD" && (
                 <p className="checkout-currency-note">
-                  You&apos;re shopping from outside Ethiopia, so you pay in <b>US dollars</b>. {rateNote} That is {formatPrice(cartTotal)}.
+                  {t("You're shopping from outside Ethiopia, so you pay in US dollars.")} {rateNote} {t("That is {amount}.", { amount: formatPrice(orderTotal) })}
                 </p>
               )}
               {pricing.rateUnavailable && (
-                <p className="checkout-currency-note">We couldn&apos;t load today&apos;s US dollar rate, so this order is priced in birr.</p>
+                <p className="checkout-currency-note">{t("We couldn't load today's US dollar rate, so this order is priced in birr.")}</p>
               )}
               {checkoutError && <p className="form-error form-error-banner" role="alert">{checkoutError}</p>}
-              <SubmitButton busy={placingOrder} busyLabel={pricing.onlinePayment ? "Opening secure payment…" : "Placing your order…"} className="button button-dark place-order-button" arrow="↗">{pricing.onlinePayment ? `Pay ${price(cartTotal)} with Chapa` : "Place order"}</SubmitButton>
+              <SubmitButton busy={placingOrder} busyLabel={pricing.onlinePayment ? t("Opening secure payment…") : t("Placing your order…")} className="button button-dark place-order-button" arrow="↗">{pricing.onlinePayment ? (shipping ? t("Pay {amount} with Chapa", { amount: price(orderTotal) }) : t("Pay with Chapa")) : t("Place order")}</SubmitButton>
               <p className="privacy-note">{pricing.onlinePayment
-                ? `You'll finish paying on Chapa's secure page${pricing.currency === "USD" ? " by card" : " with telebirr, CBE Birr, M-Pesa, a bank or a card"}. Your order is confirmed once the payment goes through.`
-                : "Your order, recipient details, and attached message are saved securely. No payment is taken online yet."}</p>
+                ? pricing.currency === "USD"
+                  ? t("You'll finish paying on Chapa's secure page by card. Your order is confirmed once the payment goes through.")
+                  : t("You'll finish paying on Chapa's secure page with telebirr, CBE Birr, M-Pesa, a bank or a card. Your order is confirmed once the payment goes through.")
+                : t("Your order, recipient details, and attached message are saved securely. No payment is taken online yet.")}</p>
             </form>
           </section>
         </div>
       )}
 
-      {composerOpen && checkoutOpen && cartItems.length > 0 && (
+      {composerOpen && checkoutOpen && !bagEmpty && (
         <div className="modal-backdrop" onMouseDown={(event) => {
           if (event.target === event.currentTarget) closeComposer();
         }}>
           <section className="composer modal-card" aria-labelledby="composer-title">
-            <button type="button" className="close-button modal-close" onClick={closeComposer} aria-label="Close">×</button>
+            <button type="button" className="close-button modal-close" onClick={closeComposer} aria-label={t("Close")}>×</button>
             {!gift ? (
               <>
                 <div className="composer-intro">
-                  <p className="eyebrow"><span className="eyebrow-mark">✳</span> A keepsake, from you</p>
-                  <h2 id="composer-title">Add a little<br /><em>you</em> to their gift.</h2>
-                  <p>Record a short video or voice note right here, or upload one from your files. Then choose when and how they can open it. They can send you a thank-you back.</p>
+                  <p className="eyebrow"><span className="eyebrow-mark">✳</span> {t("A keepsake, from you")}</p>
+                  <h2 id="composer-title">{t("Add a little")}<br /><em>{t("you")}</em> {t("to their gift.")}</h2>
+                  <p>{t("Record a short video or voice note right here, or upload one from your files. Then choose when and how they can open it. They can send you a thank-you back.")}</p>
                 </div>
                 <form className="gift-form" onSubmit={createGift} noValidate>
-                  <label className="field-label">Their name <span>OPTIONAL</span>
-                    <input value={recipient} onChange={(event) => setRecipient(event.target.value)} placeholder={delivery.recipientName || "Who is this little surprise for?"} maxLength={limits.recipientName.max} />
+                  <label className="field-label">{t("Their name")} <span>{t("OPTIONAL")}</span>
+                    <input value={recipient} onChange={(event) => setRecipient(event.target.value)} placeholder={delivery.recipientName || t("Who is this little surprise for?")} maxLength={limits.recipientName.max} />
                   </label>
-                  <label className="field-label">Your note <span>OPTIONAL</span>
-                    <textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="A few words to go with your message..." rows={2} maxLength={limits.giftNote.max} {...giftForm.field("note", "gift")} />
+                  <label className="field-label">{t("Your note")} <span>{t("OPTIONAL")}</span>
+                    <textarea
+                      value={note}
+                      onChange={(event) => setNote(event.target.value)}
+                      onBlur={(event) => {
+                        // Finished writing: offer songs, unless they went straight to "Review message".
+                        const next = event.relatedTarget as HTMLElement | null;
+                        if (next?.closest?.('button[type="submit"]')) return;
+                        offerSongsFor(event.target.value);
+                      }}
+                      placeholder={t("A few words to go with your message...")} rows={2} maxLength={limits.giftNote.max} {...giftForm.field("note", "gift")} />
                     <CharacterCount value={note} max={limits.giftNote.max} />
                     <FieldError idPrefix="gift" name="note" message={giftForm.errors.note} />
                   </label>
+                  {wordCards.length > 0 && (
+                    <div className="note-word-cards">
+                      <span>{t("Or use words from a card:")}</span>
+                      <div>
+                        {wordCards.map((card) => (
+                          <button
+                            type="button"
+                            key={card.id}
+                            className={`note-word-chip feeling-${card.colour}${note === card.note ? " selected" : ""}`}
+                            aria-pressed={note === card.note}
+                            title={card.note}
+                            onClick={() => { setNote(card.note); offerSongsFor(card.note); }}
+                          >
+                            {card.symbol && <span aria-hidden="true">{card.symbol}</span>} <b lang="am">{card.word}</b>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <SongSuggestions
+                    note={note}
+                    recipient={(recipient.trim() || delivery.recipientName.trim()).split(" ")[0] || ""}
+                    songs={musicCards}
+                    selectedId={selectedSong?.id}
+                    lang={lang}
+                    t={t}
+                    onChoose={(song) => setSelectedSong(song)}
+                  />
+                  {musicCards.length > 0 && (
+                    <div className="composer-song">
+                      <span className="composer-song-label">{t("Send a song")} <small>{t("OPTIONAL")}</small></span>
+                      {selectedSong ? (
+                        <div className={`composer-song-chosen feeling-${selectedSong.category?.colour || "green"}`}>
+                          <div className="composer-song-title">
+                            <span aria-hidden="true">🎶</span>
+                            <span><b>{selectedSong.title}</b>{selectedSong.artist && <small>{selectedSong.artist}</small>}</span>
+                            <button type="button" className="text-button" onClick={() => setSongChooser("pick")}>{t("Change")}</button>
+                            <button type="button" className="text-button" onClick={() => chooseSong(null)}>{t("Remove")}</button>
+                          </div>
+                          <SongPlayer key={selectedSong.id} src={musicAudioUrl(selectedSong)} title={selectedSong.title} playLabel={t("Play")} pauseLabel={t("Pause")} preload="metadata" />
+                        </div>
+                      ) : (
+                        <button type="button" className="composer-song-add" onClick={() => setSongChooser("pick")}>
+                          <span aria-hidden="true">🎵</span>
+                          <span><b>{t("Add a song for {name}", { name: (recipient.trim() || delivery.recipientName.trim()).split(" ")[0] || t("them") })}</b><small>{t("They hear it with the lyrics when they open your gift.")}</small></span>
+                          <span aria-hidden="true">↗</span>
+                        </button>
+                      )}
+                      {selectedSong && !mediaFile && <small className="composer-song-hint">{t("With a song, your own video or voice note is optional. Add one too if you like.")}</small>}
+                    </div>
+                  )}
                   <div className={`media-picker${giftForm.errors.media ? " invalid" : ""}`}>
                     <label className="upload-field">
                       <input type="file" accept="video/*,audio/*" onChange={handleMediaChange} {...giftForm.field("media", "gift")} />
                       <span className="upload-icon">↑</span>
-                      <span><b>{mediaFile ? mediaFile.name : "Upload a video or voice file"}</b><small>{mediaFile ? `${mediaFile.type.startsWith("video/") ? "Video" : "Audio"} · ${formatBytes(mediaFile.size)}` : "From your phone or computer · MP4, MOV, WEBM, MP3, M4A · up to 2 MB"}</small></span>
-                      <span className="upload-action">{mediaFile ? "Change" : "Browse"}</span>
+                      <span><b>{mediaFile ? mediaFile.name : t("Upload a video or voice file")}</b><small>{mediaFile ? `${mediaFile.type.startsWith("video/") ? t("Video") : t("Audio")} · ${formatBytes(mediaFile.size)}` : t("From your phone or computer · MP4, MOV, WEBM, MP3, M4A · up to 2 MB")}</small></span>
+                      <span className="upload-action">{mediaFile ? t("Change") : t("Browse")}</span>
                     </label>
                     {!mediaFile && (
                       <div className="recorder-row">
@@ -761,63 +1333,79 @@ export default function Home() {
                         {mediaFile.type.startsWith("video/")
                           ? <video src={mediaPreview} controls playsInline preload="metadata" />
                           : <audio src={mediaPreview} controls preload="metadata" />}
-                        <button type="button" className="text-button" onClick={() => acceptMediaFile(null)}>Remove</button>
+                        <button type="button" className="text-button" onClick={() => acceptMediaFile(null)}>{t("Remove")}</button>
                       </div>
                     )}
                     <FieldError idPrefix="gift" name="media" message={giftForm.errors.media || (formError && !mediaFile ? formError : "")} />
                   </div>
                   <div className="form-pair">
-                    <label className="field-label">Opens on
+                    <label className="field-label">{t("Opens on")}
                       <input type="datetime-local" value={unlockAt} min={localDateTimeValue(new Date())} onChange={(event) => setUnlockAt(event.target.value)} {...giftForm.field("unlockAt", "gift")} />
                       <span className="preset-row">
-                        <button type="button" onClick={() => setUnlockAt(unlockPreset("soon"))}>On arrival</button>
-                        <button type="button" onClick={() => setUnlockAt(unlockPreset("tomorrow"))}>Tomorrow 9:00</button>
-                        <button type="button" onClick={() => setUnlockAt(unlockPreset("weekend"))}>Saturday</button>
+                        <button type="button" onClick={() => setUnlockAt(unlockPreset("soon"))}>{t("On arrival")}</button>
+                        <button type="button" onClick={() => setUnlockAt(unlockPreset("tomorrow"))}>{t("Tomorrow 9:00")}</button>
+                        <button type="button" onClick={() => setUnlockAt(unlockPreset("weekend"))}>{t("Saturday")}</button>
                       </span>
                       <FieldError idPrefix="gift" name="unlockAt" message={giftForm.errors.unlockAt} />
-                    </label>
-                    <label className="field-label">Password for them
-                      <span className="password-input">
-                        <input type={showGiftPassword ? "text" : "password"} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="e.g. a nickname or date" maxLength={limits.giftPassword.max} autoComplete="off" {...giftForm.field("password", "gift")} />
-                        <button type="button" onClick={() => setShowGiftPassword((value) => !value)} aria-label={showGiftPassword ? "Hide password" : "Show password"}>{showGiftPassword ? "Hide" : "Show"}</button>
-                      </span>
-                      {giftForm.errors.password
-                        ? <FieldError idPrefix="gift" name="password" message={giftForm.errors.password} />
-                        : <FieldHint>Tell them yourself. It&apos;s case-sensitive.</FieldHint>}
                     </label>
                   </div>
                   <label className="notify-recipient">
                     <input type="checkbox" checked={notifyRecipient} onChange={(event) => setNotifyRecipient(event.target.checked)} />
                     <span>
-                      <b>Text {(recipient.trim() || delivery.recipientName.trim()).split(" ")[0] || "them"} that a gift is on the way</b>
-                      <small>We send an SMS to {delivery.phone.trim() || "their phone"} with a message code and a link to scan the gift&apos;s QR. Untick to keep it a complete surprise.</small>
+                      <b>{t("Text {name} that a gift is on the way", { name: (recipient.trim() || delivery.recipientName.trim()).split(" ")[0] || t("them") })}</b>
+                      <small>{t("When a delivery person accepts the order, we text {phone} that a gift is on its way, with a link to confirm or change the delivery location. Untick to keep it a complete surprise (they won't be asked to confirm the location).", { phone: delivery.phone.trim() || t("their phone") })}</small>
                     </span>
                   </label>
-                  {formError && mediaFile && <p className="form-error" role="alert">{formError}</p>}
-                  <button className="button button-dark form-submit" type="submit">Review message <span>↗</span></button>
-                  <p className="privacy-note">Only someone signed in with the recipient&apos;s phone number, who knows the password, can open it.</p>
+                  {formError && (mediaFile || selectedSong) && <p className="form-error" role="alert">{formError}</p>}
+                  <button className="button button-dark form-submit" type="submit">{t("Review message")} <span>↗</span></button>
+                  <p className="privacy-note">{t("It opens only after delivery: they scan the QR card and type the code we text to their phone.")}</p>
                 </form>
               </>
             ) : (
               <div className="gift-created">
-                <p className="eyebrow"><span className="eyebrow-mark">✳</span> Ready to attach to their gift</p>
-                <h2>Made with <em>love.</em></h2>
-                <p className="created-description">Attach this message to your order. Its QR is created after you place the gift order.</p>
+                <p className="eyebrow"><span className="eyebrow-mark">✳</span> {t("Ready to attach to their gift")}</p>
+                <h2>{t("Made with")} <em>{t("love.")}</em></h2>
+                <p className="created-description">{t("Attach this message to your order. Its QR is created after you place the gift order.")}</p>
                 <div className="staged-gift-summary">
-                  <b>{gift.mediaName}</b>
-                  <span>For {gift.recipient || delivery.recipientName || "your recipient"}</span>
-                  <span>Opens {new Date(gift.unlockAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</span>
-                  <span>Password: <b>{"•".repeat(gift.password.length)}</b> — remember to share it with them</span>
-                  <span>{gift.notifyRecipient === false ? "No SMS: it stays a complete surprise" : "We'll text them that a gift is on the way, with a message code"}</span>
+                  <b>{[gift.mediaName, gift.songTitle ? `♪ ${gift.songTitle}` : ""].filter(Boolean).join(" + ")}</b>
+                  <span>{t("For {name}", { name: gift.recipient || delivery.recipientName || t("your recipient") })}</span>
+                  <span>{t("Opens {date}", { date: new Date(gift.unlockAt).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" }) })}</span>
+                  <span>{gift.notifyRecipient === false ? t("No SMS: it stays a complete surprise") : t("We'll text them when it's on its way, with a link to confirm where to deliver it")}</span>
                 </div>
                 <div className="created-actions">
-                  <button type="button" className="button button-outline" onClick={() => setGift(null)}>Edit</button>
-                  {checkoutOpen && <button type="button" className="button button-dark" onClick={attachGiftToOrder}>Attach to this order <span>✓</span></button>}
+                  <button type="button" className="button button-outline" onClick={() => setGift(null)}>{t("Edit")}</button>
+                  {checkoutOpen && <button type="button" className="button button-dark" onClick={attachGiftToOrder}>{t("Attach to this order")} <span>✓</span></button>}
                 </div>
-                <p className="privacy-note">The gift QR is created after you place the order and can be printed from the order in Admin.</p>
+                <p className="privacy-note">{t("The gift QR is created after you place the order and can be printed from the order in Admin.")}</p>
               </div>
             )}
           </section>
+          {songSuggestNote !== null && (
+            <SongSuggestPopup
+              note={songSuggestNote}
+              recipientName={recipient.trim() || delivery.recipientName.trim()}
+              songs={musicCards}
+              selectedId={selectedSong?.id}
+              lang={lang}
+              t={t}
+              onChoose={(song) => { chooseSong(song); setSongSuggestNote(null); }}
+              onBrowse={() => { setSongSuggestNote(null); setSongChooser("pick"); }}
+              onClose={() => setSongSuggestNote(null)}
+            />
+          )}
+          {songChooser && (
+            <SongChooser
+              songs={musicCards}
+              categories={songCategories}
+              recipientName={recipient.trim() || delivery.recipientName.trim()}
+              stage={songChooser}
+              selectedId={selectedSong?.id}
+              lang={lang}
+              t={t}
+              onChoose={(song) => { chooseSong(song); setSongChooser(null); }}
+              onSkip={() => setSongChooser(null)}
+            />
+          )}
         </div>
       )}
     </main>

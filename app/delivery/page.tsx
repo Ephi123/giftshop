@@ -5,7 +5,10 @@ import { useSession } from "next-auth/react";
 import SiteHeader from "../components/SiteHeader";
 import { FieldError, Spinner } from "../components/form";
 import { validateOtp } from "../lib/validation";
+import DeliveryRouteMap, { directionsLink } from "../components/DeliveryRouteMap";
+import DriverLocationSharer from "../components/DriverLocationSharer";
 import type { ShopOrder } from "../lib/shop";
+import { formatQuantity } from "../lib/units";
 
 type ApplicationState = { applied: boolean; active: boolean };
 type DeliveryPersonOrder = ShopOrder;
@@ -19,10 +22,12 @@ export default function DeliveryPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busyOrder, setBusyOrder] = useState("");
-  const [busyAction, setBusyAction] = useState<"code" | "confirm" | "">("");
+  const [busyAction, setBusyAction] = useState<"accept" | "code" | "confirm" | "">("");
   const [codeErrors, setCodeErrors] = useState<Record<string, string>>({});
   const [codeSentAt, setCodeSentAt] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
+  // Which orders have their navigation map open (one map per open card).
+  const [openMaps, setOpenMaps] = useState<Record<string, false | "card" | "full">>({});
   const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
@@ -80,6 +85,17 @@ export default function DeliveryPage() {
     return () => { active = false; };
   }, [session?.user?.id, session?.user?.roles, status]);
 
+  // New assignments show up by themselves: check every 30 s while the page is open.
+  useEffect(() => {
+    if (status !== "authenticated" || !session?.user?.roles.includes("delivery")) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void loadOrders().catch(() => undefined);
+    }, 30_000);
+    return () => window.clearInterval(timer);
+    // loadOrders only sets state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.user?.roles, status]);
+
   async function applyForDelivery() {
     setError("");
     try {
@@ -95,6 +111,32 @@ export default function DeliveryPage() {
       setNotice("Application submitted. An administrator must approve your delivery account.");
     } catch (applyError) {
       setError(applyError instanceof Error ? applyError.message : "Your application could not be submitted.");
+    }
+  }
+
+  async function acceptOrder(order: ShopOrder) {
+    setBusyOrder(order.id);
+    setBusyAction("accept");
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(`/api/delivery/orders/${encodeURIComponent(order.id)}/accept`, { method: "POST" });
+      const result: unknown = await response.json();
+      if (!response.ok) {
+        const message = typeof result === "object" && result !== null && "error" in result &&
+          typeof result.error === "string" ? result.error : "The order couldn't be accepted.";
+        throw new Error(message);
+      }
+      const texted = typeof result === "object" && result !== null && "recipientTexted" in result && result.recipientTexted === true;
+      await loadOrders();
+      setNotice(texted
+        ? `You accepted ${order.orderNumber}. ${order.delivery?.recipientName || "The recipient"} was texted that the gift is on its way, with a link to confirm the location.`
+        : `You accepted ${order.orderNumber}. It's now on its way.`);
+    } catch (acceptError) {
+      setError(acceptError instanceof Error ? acceptError.message : "The order couldn't be accepted.");
+    } finally {
+      setBusyOrder("");
+      setBusyAction("");
     }
   }
 
@@ -171,7 +213,7 @@ export default function DeliveryPage() {
       <section className="portal-hero">
         <p className="eyebrow"><span className="eyebrow-mark">✳</span> Mesbo delivery</p>
         <h1>Every gift,<br /><em>arriving with care.</em></h1>
-        <p>View your assigned deliveries and confirm arrival with the recipient&apos;s phone code.</p>
+        <p>Accept your assigned deliveries, find the recipient on the map, and confirm arrival with their phone code.</p>
       </section>
       {error && <p className="portal-error" role="alert">{error}</p>}
       {notice && <p className="admin-notice" role="status">{notice}</p>}
@@ -196,9 +238,11 @@ export default function DeliveryPage() {
           ) : (() => {
             const active = orders.filter((order) => order.status !== "Delivered");
             const done = orders.filter((order) => order.status === "Delivered");
+            const onTheWay = active.filter((order) => order.status === "Shipped" && order.deliveryAcceptedAt).length;
             return (
               <>
                 <div className="orders-heading"><div><p className="eyebrow">Your route</p><h2>To deliver <span>{active.length}</span></h2></div></div>
+                <DriverLocationSharer active={onTheWay} onEvent={(message) => { setNotice(message); void loadOrders().catch(() => undefined); }} />
                 {active.length === 0 ? (
                   <div className="orders-empty"><span>✓</span><h3>All caught up.</h3><p>New assignments will appear here when an admin assigns them to you.</p></div>
                 ) : (
@@ -206,7 +250,8 @@ export default function DeliveryPage() {
                     {active.map((order) => {
                       const sentAt = codeSentAt[order.id];
                       const cooldown = sentAt ? Math.max(0, 60 - Math.floor((now - sentAt) / 1000)) : 0;
-                      const shipped = order.status === "Shipped";
+                      const accepted = Boolean(order.deliveryAcceptedAt);
+                      const shipped = order.status === "Shipped" && accepted;
                       const busy = busyOrder === order.id;
                       return (
                         <article className="customer-order delivery-card" key={order.id}>
@@ -219,13 +264,44 @@ export default function DeliveryPage() {
                               <span>RECIPIENT</span>
                               <b>{order.delivery.recipientName} · <a href={`tel:${order.delivery.phone}`}>{order.delivery.phone}</a></b>
                               <p>{order.delivery.addressLine1}{order.delivery.addressLine2 ? `, ${order.delivery.addressLine2}` : ""}, {order.delivery.city}, {order.delivery.region}{order.delivery.postalCode ? ` ${order.delivery.postalCode}` : ""}, {order.delivery.country}</p>
+                              {typeof order.delivery.latitude === "number" && typeof order.delivery.longitude === "number" ? (
+                                openMaps[order.id] ? (
+                                  <>
+                                    <DeliveryRouteMap
+                                      destination={{ latitude: order.delivery.latitude, longitude: order.delivery.longitude }}
+                                      recipientName={order.delivery.recipientName}
+                                      confirmed={Boolean(order.delivery.locationConfirmedAt)}
+                                      phone={order.delivery.phone}
+                                      address={[order.delivery.addressLine1, order.delivery.addressLine2, order.delivery.city].filter(Boolean).join(", ")}
+                                      startFull={openMaps[order.id] === "full"}
+                                    />
+                                    <button type="button" className="text-button route-map-hide" onClick={() => setOpenMaps((current) => ({ ...current, [order.id]: false }))}>Hide map</button>
+                                  </>
+                                ) : (
+                                  <div className="location-actions">
+                                    <button type="button" className="location-button route-navigate" onClick={() => setOpenMaps((current) => ({ ...current, [order.id]: "card" }))}>📍 Map &amp; route</button>
+                                    <button type="button" className="location-button" onClick={() => setOpenMaps((current) => ({ ...current, [order.id]: "full" }))}>⛶ Full screen map</button>
+                                    <a className="location-button" href={directionsLink({ latitude: order.delivery.latitude, longitude: order.delivery.longitude })} target="_blank" rel="noreferrer">➤ Navigate</a>
+                                    {order.delivery.locationConfirmedAt && <span className="route-confirmed-badge">✓ Confirmed by recipient</span>}
+                                  </div>
+                                )
+                              ) : (
+                                <p className="route-map-message">No map pin for this address. Call the recipient for directions.</p>
+                              )}
                             </div>
                           )}
                           <ul className="delivery-items">
-                            {order.items.map((item, index) => <li key={`${item.id}-${index}`}>{item.quantity} × {item.name}</li>)}
+                            {order.items.map((item, index) => <li key={`${item.id}-${index}`}>{formatQuantity(item.quantity, item.unit)} × {item.name}{item.contents && <small className="order-package-contents"> ({item.contents.map((content) => `${formatQuantity(content.quantity, content.unit)} ${content.name}`).join(", ")})</small>}</li>)}
                           </ul>
                           {order.giftId && <p className="gift-card-reminder">♥ This parcel has a <b>gift message QR card</b>. Make sure it&apos;s attached when you hand it over.</p>}
-                          {!shipped && <p className="delivery-complete-note">Not marked shipped yet. Confirmation unlocks once the admin dispatches it.</p>}
+                          {!accepted && (
+                            <div className="delivery-accept">
+                              <p>New delivery for you. Accept it when you pick up the parcel: we&apos;ll text {order.delivery?.recipientName || "the recipient"} that it&apos;s on its way, with a link to confirm the location.</p>
+                              <button type="button" className="button button-dark" disabled={busy} onClick={() => void acceptOrder(order)}>
+                                {busy && busyAction === "accept" ? <>Accepting… <Spinner /></> : <>Accept delivery <span>✓</span></>}
+                              </button>
+                            </div>
+                          )}
                           <ol className="delivery-steps">
                             <li className={sentAt ? "done" : ""}>Hand over the parcel and send the code to the recipient&apos;s phone.</li>
                             <li>Ask them to read the 6-digit code to you and enter it below.</li>

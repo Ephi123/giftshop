@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { PoolClient } from "pg";
 import { publicSiteUrl } from "../giftLink";
-import { formatGiftCode } from "../giftCode";
 import { convertFromEtb, type Pricing } from "../money";
 import { getDb } from "./db";
 import { chapaConfigured, initializeChapa, verifyChapa } from "./chapa";
@@ -48,8 +47,19 @@ export async function cancelPendingOrder(orderId: string) {
     if (cancelled.rowCount) {
       await client.query(
         `UPDATE products SET stock_quantity = products.stock_quantity + items.quantity
-           FROM (SELECT product_id, SUM(quantity)::int AS quantity FROM order_items WHERE order_id = $1 GROUP BY product_id) items
+           FROM (SELECT product_id, SUM(quantity) AS quantity FROM order_items WHERE order_id = $1 GROUP BY product_id) items
           WHERE products.id = items.product_id`,
+        [orderId],
+      );
+      // Packages hold their products in package_contents (per package).
+      await client.query(
+        `UPDATE products SET stock_quantity = products.stock_quantity + contents.quantity
+           FROM (SELECT (content->>'productId')::uuid AS product_id,
+                        SUM((content->>'quantity')::numeric * items.quantity) AS quantity
+                   FROM order_items items, jsonb_array_elements(items.package_contents) content
+                  WHERE items.order_id = $1 AND items.package_contents IS NOT NULL
+                  GROUP BY 1) contents
+          WHERE products.id = contents.product_id`,
         [orderId],
       );
       await client.query("UPDATE payment_attempts SET status = 'failed' WHERE order_id = $1 AND status = 'pending'", [orderId]);
@@ -66,7 +76,8 @@ export async function cancelPendingOrder(orderId: string) {
 type OrderForPayment = {
   id: string;
   order_number: string;
-  subtotal: string;
+  /** Birr: gifts plus the shipping fee. */
+  total: string;
   payment_status: string;
   display_name: string;
   email: string | null;
@@ -76,7 +87,7 @@ type OrderForPayment = {
 /** Starts a Chapa payment for an order in the buyer's currency and returns the checkout URL. */
 export async function startChapaPayment(orderId: string, pricing: Pricing, origin: string): Promise<string> {
   const result = await getDb().query<OrderForPayment>(
-    `SELECT orders.id::text, orders.order_number, orders.subtotal::text, orders.payment_status,
+    `SELECT orders.id::text, orders.order_number, (orders.subtotal + orders.shipping_fee)::text AS total, orders.payment_status,
             users.display_name, profiles.email, profiles.phone_e164
        FROM orders
        JOIN app_users users ON users.id = orders.customer_id
@@ -88,7 +99,7 @@ export async function startChapaPayment(orderId: string, pricing: Pricing, origi
   if (!order) throw new Error("Order not found.");
   if (order.payment_status !== "pending") throw new Error("This order isn't waiting for payment.");
 
-  const amount = convertFromEtb(Number(order.subtotal), pricing);
+  const amount = convertFromEtb(Number(order.total), pricing);
   if (!(amount > 0)) throw new Error("Nothing to pay for this order.");
   const txRef = `MESBO-${order.order_number}-${randomBytes(3).toString("hex").toUpperCase()}`.slice(0, 50);
   await getDb().query(
@@ -176,7 +187,7 @@ export async function confirmChapaPayment(txRef: string, origin: string): Promis
   } finally {
     client.release();
   }
-  if (newlyPaid) await notifyGiftRecipient(attempt.order_id, origin);
+  // The recipient is texted when a delivery person accepts the order (see /api/delivery/orders/[id]/accept).
   return "paid";
 }
 
@@ -222,7 +233,11 @@ export async function addOrderPlacedNotification(client: PoolClient, orderId: st
   }
 }
 
-/** Texts the gift recipient that a gift is on its way (once, if the buyer allowed it). */
+/**
+ * Texts the gift recipient that their gift is on its way, with a link to confirm
+ * or change the delivery location. Sent once, when a delivery person accepts the
+ * order, and only if the buyer allowed it.
+ */
 export async function notifyGiftRecipient(orderId: string, origin: string): Promise<boolean> {
   const result = await getDb().query<{ id: string; message_code: string; sender: string; recipient_name: string; phone: string }>(
     `SELECT gifts.id::text, gifts.message_code, users.display_name AS sender, deliveries.recipient_name, deliveries.phone
@@ -241,10 +256,13 @@ export async function notifyGiftRecipient(orderId: string, origin: string): Prom
   const sender = gift.sender.trim().split(/\s+/)[0] || "Someone";
   const recipient = gift.recipient_name.trim().split(/\s+/)[0] || "there";
   try {
+    // The link opens the recipient's gift page, where they confirm where to deliver it.
+    // The message itself opens later: they scan the QR on the parcel and we text a code.
     await sendSms(
       gift.phone,
-      `Mesbo: Hi ${recipient}, ${sender} is sending you a gift with a private message. It will arrive soon. ` +
-      `Your message code: ${formatGiftCode(gift.message_code)}. When it arrives, scan its QR code here: ${origin}/scan`,
+      `Mesbo: Hi ${recipient}, a gift from ${sender} is on its way to you! ` +
+      `Please confirm or change the delivery location: ${publicSiteUrl(origin)}/m/${gift.message_code} ` +
+      `When it arrives, scan the QR code on the parcel to open ${sender}'s message.`,
     );
     return true;
   } catch (error) {

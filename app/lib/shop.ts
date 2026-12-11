@@ -1,5 +1,9 @@
+import { checkGiftFit, type GiftFit } from "./giftFinder";
 import { formatMoney } from "./money";
+import { formatQuantity, isStoredQuantity, isValidQuantity, roundQuantity, kgSteps, type SaleUnit } from "./units";
 export type Product = {
+  /** During a holiday sale: the usual price (price is then the sale price). */
+  regularPrice?: number;
   id: string;
   createdAt?: string;
   name: string;
@@ -9,10 +13,19 @@ export type Product = {
   image: string;
   color: string;
   tag?: string;
+  /** Pieces, or kilograms for products sold by weight. */
   stockQuantity?: number;
+  /** "kg": sold by weight, price is per kg. Absent: sold by the piece. */
+  saleUnit?: SaleUnit;
+  /** For kg products: the step customers buy in (0.25, 0.5 or 1 kg). */
+  unitStep?: number;
   gallery?: string[];
+  /** A GIF made from the photos above, going round the product. */
+  animation?: string;
   colors?: ProductColor[];
   sizes?: string[];
+  /** Who it is a good gift for, set by the admin; absent: not set yet, so everyone. */
+  fit?: GiftFit;
 };
 
 export type ProductColor = {
@@ -48,20 +61,39 @@ export type DeliveryAddress = {
   region: string;
   postalCode: string;
   country: string;
+  /** Optional map pin the customer dropped for the delivery spot. */
+  latitude?: number | null;
+  longitude?: number | null;
+  /** When the gift recipient confirmed or corrected the spot (from their SMS link). */
+  locationConfirmedAt?: string | null;
 };
+
+/** Text fields of a delivery address (everything but the map pin). */
+export type DeliveryTextField = Exclude<keyof DeliveryAddress, "latitude" | "longitude" | "locationConfirmedAt">;
+
+/** A link that opens the pinned spot in the phone's maps app, with directions available. */
+export function deliveryMapLink(delivery: Pick<DeliveryAddress, "latitude" | "longitude">): string | null {
+  if (typeof delivery.latitude !== "number" || typeof delivery.longitude !== "number") return null;
+  return `https://www.google.com/maps/search/?api=1&query=${delivery.latitude},${delivery.longitude}`;
+}
 
 export type OrderItem = {
   id: string;
   name: string;
+  /** Per piece, or per kg when unit is "kg". */
   price: number;
   quantity: number;
+  unit?: SaleUnit;
+  /** A package line: what one package holds. */
+  contents?: { productId: string; name: string; quantity: number; unit?: SaleUnit }[];
   image: string;
   options?: Record<string, string>;
 };
 
 export type GiftReply = {
   id: string;
-  mediaType: "video" | "audio";
+  /** null: a written thank-you with no recording. */
+  mediaType: "video" | "audio" | null;
   note: string;
   createdAt: string;
   seen: boolean;
@@ -72,8 +104,9 @@ export type OrderGift = {
   recipient: string;
   note: string;
   unlockAt: string;
-  mediaType: "video" | "audio";
+  mediaType: "video" | "audio" | null;
   mediaName: string;
+  song?: { id: string; title: string; artist: string; audioVersion: number };
   replies?: GiftReply[];
 };
 
@@ -90,6 +123,8 @@ export type ShopOrder = {
   giftReplyCount?: number;
   gift?: OrderGift;
   deliveryPersonId?: string;
+  /** When the assigned delivery person accepted the order. */
+  deliveryAcceptedAt?: string;
   items: OrderItem[];
   status: OrderStatus;
   trackingNumber: string;
@@ -98,6 +133,11 @@ export type ShopOrder = {
   /** What the buyer pays in, and how much (prices and items are in ETB). */
   currency?: "ETB" | "USD";
   amountDue?: number;
+  /** Shipping in birr, included in amountDue, and the km it was charged for. */
+  shippingFee?: number;
+  /** The holiday sale it was placed in; item prices already have it taken off. */
+  sale?: { name: string; percent: number };
+  shippingKm?: number;
   exchangeRate?: number;
   exchangeRateDate?: string;
   paidAt?: string;
@@ -246,10 +286,14 @@ export function isProduct(value: unknown): value is Product {
     typeof record.image === "string" &&
     typeof record.color === "string" &&
     (record.tag === undefined || typeof record.tag === "string") &&
+    (record.saleUnit === undefined || record.saleUnit === "piece" || record.saleUnit === "kg") &&
+    (record.unitStep === undefined || (kgSteps as readonly unknown[]).includes(record.unitStep)) &&
     (record.stockQuantity === undefined ||
       (typeof record.stockQuantity === "number" &&
-        Number.isInteger(record.stockQuantity) &&
+        (record.saleUnit === "kg" ? record.stockQuantity === 0 || isStoredQuantity(record.stockQuantity) : Number.isInteger(record.stockQuantity)) &&
         record.stockQuantity >= 0)) &&
+    (record.fit === undefined || "fit" in checkGiftFit(record.fit)) &&
+    (record.animation === undefined || typeof record.animation === "string") &&
     (record.gallery === undefined ||
       (Array.isArray(record.gallery) && record.gallery.every((image) => typeof image === "string"))) &&
     (record.colors === undefined ||
@@ -305,6 +349,7 @@ export function isShopOrder(value: unknown): value is ShopOrder {
     (record.giftId === undefined || typeof record.giftId === "string") &&
     (record.gift === undefined || isOrderGift(record.gift)) &&
     (record.deliveryPersonId === undefined || typeof record.deliveryPersonId === "string") &&
+    (record.deliveryAcceptedAt === undefined || typeof record.deliveryAcceptedAt === "string") &&
     Array.isArray(record.items) &&
     record.items.every((item) => {
       if (typeof item !== "object" || item === null) return false;
@@ -315,9 +360,8 @@ export function isShopOrder(value: unknown): value is ShopOrder {
         typeof line.price === "number" &&
         Number.isFinite(line.price) &&
         line.price > 0 &&
-        typeof line.quantity === "number" &&
-        Number.isInteger(line.quantity) &&
-        line.quantity > 0 &&
+        isStoredQuantity(line.quantity) &&
+        (line.unit === undefined || line.unit === "piece" || line.unit === "kg") &&
         typeof line.image === "string" &&
         (line.options === undefined || isStringRecord(line.options))
       );
@@ -338,7 +382,7 @@ function isOrderGift(value: unknown): value is OrderGift {
     typeof record.note === "string" &&
     typeof record.unlockAt === "string" &&
     Number.isFinite(Date.parse(record.unlockAt)) &&
-    (record.mediaType === "video" || record.mediaType === "audio") &&
+    (record.mediaType === "video" || record.mediaType === "audio" || record.mediaType === null) &&
     typeof record.mediaName === "string";
 }
 
@@ -353,7 +397,9 @@ function isDeliveryAddress(value: unknown): value is DeliveryAddress {
     typeof record.city === "string" &&
     typeof record.region === "string" &&
     typeof record.postalCode === "string" &&
-    typeof record.country === "string"
+    typeof record.country === "string" &&
+    (record.latitude == null || typeof record.latitude === "number") &&
+    (record.longitude == null || typeof record.longitude === "number")
   );
 }
 
@@ -426,9 +472,7 @@ function normalizeCart(value: unknown): CartState | null {
     const line = entry as Record<string, unknown>;
     if (
       typeof line.productId !== "string" ||
-      typeof line.quantity !== "number" ||
-      !Number.isInteger(line.quantity) ||
-      line.quantity <= 0 ||
+      !isStoredQuantity(line.quantity) ||
       !isStringRecord(line.options)
     ) {
       return null;
@@ -454,7 +498,18 @@ export function productImageForOptions(product: Product, options: Record<string,
   return selectedColor?.images?.[0] || product.image;
 }
 
-export class ProductStockLimitError extends Error {}
+export class ProductStockLimitError extends Error {
+  constructor(readonly productName: string, readonly remaining: number, readonly unit?: SaleUnit) {
+    super(remaining <= 0 ? `${productName} is sold out.` : `Only ${formatQuantity(remaining, unit)} ${productName} left in stock.`);
+  }
+
+  /** The message in the visitor's language. */
+  translated(t: (text: string, vars?: Record<string, string | number>) => string): string {
+    return this.remaining <= 0
+      ? t("{name} is sold out.", { name: this.productName })
+      : t("Only {count} {name} left in stock.", { count: formatQuantity(this.remaining, this.unit), name: this.productName });
+  }
+}
 
 export function addProductToCart(
   cart: CartState,
@@ -470,17 +525,15 @@ export function addProductToCart(
   const alreadyInCart = Object.values(cart)
     .filter((entry) => entry.productId === product.id)
     .reduce((total, entry) => total + entry.quantity, 0);
-  const remaining = getProductStock(product) - alreadyInCart;
-  if (quantity <= 0 || !Number.isInteger(quantity) || quantity > remaining) {
-    throw new ProductStockLimitError(
-      remaining <= 0 ? `${product.name} is sold out.` : `Only ${remaining} ${product.name} left in stock.`,
-    );
+  const remaining = roundQuantity(getProductStock(product) - alreadyInCart);
+  if (!isValidQuantity(quantity, product) || quantity > remaining + 1e-9) {
+    throw new ProductStockLimitError(product.name, remaining, product.saleUnit);
   }
   return {
     ...cart,
     [key]: {
       productId: product.id,
-      quantity: (current?.quantity || 0) + quantity,
+      quantity: roundQuantity((current?.quantity || 0) + quantity),
       options,
     },
   };

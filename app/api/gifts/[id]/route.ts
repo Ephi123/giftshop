@@ -1,198 +1,225 @@
-import { scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
-import { promisify } from "node:util";
 import { NextResponse } from "next/server";
-import { requireRoles } from "../../../lib/server/access";
-import { normalizePhone } from "../../../lib/server/accounts";
 import { ensureSchema, getDb } from "../../../lib/server/db";
+import { checkGiftOpenCode, giftAccessCookie, hasGiftAccess, isSecureRequest, maskPhone } from "../../../lib/server/giftAccess";
 import { createGiftReplyToken, listGiftReplies } from "../../../lib/server/giftReplies";
 import { listGiftItems } from "../../../lib/server/giftItems";
-import { validateGiftPasswordEntry } from "../../../lib/validation";
 
-const scrypt = promisify(scryptCallback);
+// The recipient's gift page.
+// - Before delivery: the page says the gift is on its way. Someone who came from the
+//   SMS link may confirm or change the location (see ./location).
+// - After delivery: scanning the QR on the parcel opens this page, which texts a code
+//   to the recipient's phone (./open-code). Typing that code opens the gift.
+// - Once it has been opened, the QR is the key: scanning it plays the message on any
+//   phone, every time, without a code (the card is the recipient's keepsake).
+
+const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type GiftRow = {
   id: string;
   recipient_name: string;
-  note: string;
-  password_hash: string;
-  unlock_at: Date;
-  media_type: "video" | "audio";
-  media_content_type: string;
-  media_file_name: string;
-  media_data_base64: string;
   recipient_phone: string;
-  sender_name: string;
-  customer_id: string;
-  order_number: string;
+  unlock_at: Date;
   opened_at: Date | null;
+  order_status: string;
+  order_number: string;
+  customer_id: string;
+  sender_name: string;
+  sender_image: string | null;
 };
 
-function firstName(name: string): string {
-  return name.trim().split(/\s+/)[0] || "Someone special";
+type Stage = "on-the-way" | "delivered" | "waiting" | "open";
+
+/** The code is needed only until the gift has been opened once. */
+function mayOpen(request: Request, gift: GiftRow): boolean {
+  return hasGiftAccess(request, "open", gift.id) || (gift.order_status === "delivered" && Boolean(gift.opened_at));
 }
 
-async function findRecipientGift(id: string) {
-  const access = await requireRoles("customer");
-  if (!access.ok) return { response: access.response };
-  const { session } = access;
-  if (!session.user.phoneVerified || !session.user.phone) {
-    return { response: NextResponse.json({ error: "Sign in with a verified recipient phone number." }, { status: 403 }) };
-  }
-  let phone: string;
-  try {
-    phone = normalizePhone(session.user.phone);
-  } catch {
-    return { response: NextResponse.json({ error: "A verified recipient phone number is required." }, { status: 403 }) };
-  }
+function firstName(name: string): string {
+  return name.trim().split(/\s+/)[0] || "";
+}
+
+async function loadGift(id: string): Promise<GiftRow | undefined> {
   await ensureSchema();
   const result = await getDb().query<GiftRow>(
-    `SELECT gifts.id::text, gifts.recipient_name, gifts.note, gifts.password_hash,
-            gifts.unlock_at, gifts.media_type, gifts.media_content_type,
-            gifts.media_file_name, gifts.media_data_base64,
-            deliveries.phone AS recipient_phone,
-            senders.display_name AS sender_name, orders.customer_id::text AS customer_id,
-            orders.order_number, gifts.opened_at
+    `SELECT gifts.id::text, gifts.recipient_name, deliveries.phone AS recipient_phone,
+            gifts.unlock_at, gifts.opened_at,
+            orders.status::text AS order_status, orders.order_number, orders.customer_id::text AS customer_id,
+            senders.display_name AS sender_name, senders.profile_image AS sender_image
        FROM gifts
        JOIN orders ON orders.id = gifts.order_id
        JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
        JOIN app_users senders ON senders.id = orders.customer_id
-      WHERE gifts.id = $1 AND deliveries.phone = $2 AND orders.payment_status IN ('paid', 'unpaid')`,
-    [id, phone],
+      WHERE gifts.id = $1 AND orders.payment_status IN ('paid', 'unpaid')`,
+    [id],
   );
-  const gift = result.rows[0];
-  if (!gift) {
-    return { response: NextResponse.json({ error: "This gift is not available for this recipient account." }, { status: 404 }) };
-  }
-  return { gift, userId: session.user.id };
+  return result.rows[0];
 }
 
-export async function GET(
-  _request: Request,
-  context: { params: Promise<{ id: string }> },
-) {
+function stageOf(gift: GiftRow, canOpen: boolean): Stage {
+  if (gift.order_status !== "delivered") return "on-the-way";
+  if (!canOpen) return "delivered";
+  return Date.now() < new Date(gift.unlock_at).getTime() ? "waiting" : "open";
+}
+
+function summary(request: Request, gift: GiftRow, canOpen: boolean) {
+  const stage = stageOf(gift, canOpen);
+  return {
+    id: gift.id,
+    stage,
+    canOpen,
+    canConfirmLocation: canOpen || hasGiftAccess(request, "location", gift.id),
+    recipient: firstName(gift.recipient_name),
+    senderName: firstName(gift.sender_name),
+    unlockAt: new Date(gift.unlock_at).toISOString(),
+    opened: Boolean(gift.opened_at),
+    // Where the opening code goes, shown only once the parcel has been delivered.
+    ...(stage === "delivered" ? { phoneHint: maskPhone(gift.recipient_phone) } : {}),
+  };
+}
+
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
-  if (!/^[0-9a-f-]{36}$/i.test(id)) {
-    return NextResponse.json({ error: "Gift not found." }, { status: 404 });
-  }
+  if (!idPattern.test(id)) return NextResponse.json({ error: "This gift link isn't valid." }, { status: 404 });
   try {
-    const result = await findRecipientGift(id);
-    if ("response" in result) return result.response;
-    return NextResponse.json({
-      id: result.gift.id,
-      recipient: result.gift.recipient_name,
-      unlockAt: new Date(result.gift.unlock_at).toISOString(),
-      mediaType: result.gift.media_type,
-      mediaName: result.gift.media_file_name,
-      senderName: firstName(result.gift.sender_name),
-    });
-  } catch {
+    const gift = await loadGift(id);
+    if (!gift) return NextResponse.json({ error: "This gift link isn't valid." }, { status: 404 });
+    return NextResponse.json(summary(request, gift, mayOpen(request, gift)), { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    console.error("[mesbo] Gift load failed:", error instanceof Error ? error.message : error);
     return NextResponse.json({ error: "The gift could not be loaded." }, { status: 500 });
   }
 }
 
-export async function POST(
-  request: Request,
-  context: { params: Promise<{ id: string }> },
-) {
+/**
+ * Body: { code?: string }, the code texted to the recipient. A correct code is
+ * remembered (cookie), and once the gift's opening time has come the answer
+ * carries the gift.
+ */
+export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
-  if (!/^[0-9a-f-]{36}$/i.test(id)) {
-    return NextResponse.json({ error: "Gift not found." }, { status: 404 });
-  }
-  let body: unknown;
+  if (!idPattern.test(id)) return NextResponse.json({ error: "This gift link isn't valid." }, { status: 404 });
+  let typed = "";
   try {
-    body = await request.json();
+    const body: unknown = await request.json();
+    if (typeof body === "object" && body !== null && "code" in body && typeof body.code === "string") typed = body.code.slice(0, 20);
   } catch {
-    return NextResponse.json({ error: "Request body must be valid JSON." }, { status: 400 });
+    // An empty body means "open with the code I already gave".
   }
-  if (typeof body !== "object" || body === null || !("password" in body) ||
-      typeof body.password !== "string" || validateGiftPasswordEntry(body.password)) {
-    return NextResponse.json({ error: "Enter the gift password." }, { status: 400 });
-  }
+
   try {
-    const result = await findRecipientGift(id);
-    if ("response" in result) return result.response;
-    const { gift, userId } = result;
+    const gift = await loadGift(id);
+    if (!gift) return NextResponse.json({ error: "This gift link isn't valid." }, { status: 404 });
+    if (gift.order_status !== "delivered") {
+      return NextResponse.json({ error: "Your gift isn't delivered yet. You can open it once it arrives." }, { status: 409 });
+    }
+
+    let canOpen = mayOpen(request, gift);
+    let setCookie = false;
     const client = await getDb().connect();
     try {
       await client.query("BEGIN");
-      await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [gift.id, userId]);
-      const attempts = await client.query<{ count: string }>(
-        `SELECT COUNT(*)::text AS count FROM gift_unlock_attempts
-          WHERE gift_id = $1 AND user_id = $2
-            AND attempted_at > now() - interval '1 hour'`,
-        [gift.id, userId],
-      );
-      if (Number(attempts.rows[0]?.count || 0) >= 5) {
-        await client.query("ROLLBACK");
-        return NextResponse.json({ error: "Too many incorrect passwords. Try again in an hour." }, { status: 429 });
+      if (!canOpen) {
+        if (!typed.trim()) {
+          await client.query("ROLLBACK");
+          return NextResponse.json({ error: "Enter the 6-digit code we texted you." }, { status: 400 });
+        }
+        const check = await checkGiftOpenCode(client, id, typed);
+        await client.query("COMMIT");
+        if (check === "none") return NextResponse.json({ error: "Tap \"Text me the code\" to get a code first." }, { status: 400 });
+        if (check === "expired") return NextResponse.json({ error: "That code has expired. Tap \"Text me a new code\"." }, { status: 400 });
+        if (check === "locked") return NextResponse.json({ error: "Too many wrong tries. Tap \"Text me a new code\"." }, { status: 429 });
+        if (check === "wrong") return NextResponse.json({ error: "That code doesn't match. Check the SMS and try again." }, { status: 403 });
+        canOpen = true;
+        setCookie = true;
+        await client.query("BEGIN");
       }
-    if (Date.now() < new Date(gift.unlock_at).getTime()) {
-      await client.query("ROLLBACK");
-      return NextResponse.json({ error: "This message isn't ready to open yet." }, { status: 403 });
-    }
-    const [saltHex, hashHex] = gift.password_hash.split(":");
-    if (!/^[0-9a-f]{32}$/i.test(saltHex || "") || !/^[0-9a-f]{128}$/i.test(hashHex || "")) {
-      throw new Error("Stored gift password hash is invalid.");
-    }
-    const candidate = await scrypt(body.password, Buffer.from(saltHex, "hex"), 64) as Buffer;
-    const expected = Buffer.from(hashHex, "hex");
-    if (!timingSafeEqual(candidate, expected)) {
-      await client.query(
-        "INSERT INTO gift_unlock_attempts (gift_id, user_id) VALUES ($1, $2)",
-        [gift.id, userId],
-      );
-      await client.query("COMMIT");
-      return NextResponse.json({ error: "That password doesn't match. Try again." }, { status: 403 });
-    }
-    if (!gift.opened_at) {
-      const opened = await client.query(
-        "UPDATE gifts SET opened_at = now() WHERE id = $1 AND opened_at IS NULL RETURNING id",
-        [gift.id],
-      );
-      if (opened.rowCount) {
-        // Notifications must never stop the recipient from seeing their message.
-        await client.query("SAVEPOINT gift_opened_notification");
-        try {
-          await client.query(
-            `INSERT INTO user_notifications (recipient_user_id, order_id, event_type, message)
-             SELECT $1, gifts.order_id, 'gift_opened', $2 FROM gifts WHERE gifts.id = $3`,
-            [gift.customer_id, `${gift.recipient_name} opened your gift message for order ${gift.order_number}.`, gift.id],
-          );
-          await client.query(
-            `INSERT INTO user_notifications (recipient_role, order_id, event_type, message)
-             SELECT 'admin', gifts.order_id, 'gift_opened', $1 FROM gifts WHERE gifts.id = $2`,
-            [`The recipient opened the gift message on order ${gift.order_number}.`, gift.id],
-          );
-          await client.query("RELEASE SAVEPOINT gift_opened_notification");
-        } catch (notificationError) {
-          await client.query("ROLLBACK TO SAVEPOINT gift_opened_notification");
-          console.error("[mesbo] Gift-opened notification skipped:", notificationError instanceof Error ? notificationError.message : notificationError);
+
+      const withCookie = (response: NextResponse) => {
+        if (setCookie) response.headers.append("Set-Cookie", giftAccessCookie("open", id, isSecureRequest(request)));
+        response.headers.set("Cache-Control", "no-store");
+        return response;
+      };
+
+      if (stageOf(gift, canOpen) !== "open") {
+        await client.query("ROLLBACK");
+        return withCookie(NextResponse.json(summary(request, gift, canOpen)));
+      }
+
+      if (!gift.opened_at) {
+        const opened = await client.query("UPDATE gifts SET opened_at = now() WHERE id = $1 AND opened_at IS NULL RETURNING id", [id]);
+        if (opened.rowCount) {
+          // Notifications must never stop the recipient from seeing their gift.
+          await client.query("SAVEPOINT gift_opened_notification");
+          try {
+            await client.query(
+              `INSERT INTO user_notifications (recipient_user_id, order_id, event_type, message)
+               SELECT $1, gifts.order_id, 'gift_opened', $2 FROM gifts WHERE gifts.id = $3`,
+              [gift.customer_id, `${gift.recipient_name} opened your gift for order ${gift.order_number}.`, id],
+            );
+            await client.query(
+              `INSERT INTO user_notifications (recipient_role, order_id, event_type, message)
+               SELECT 'admin', gifts.order_id, 'gift_opened', $1 FROM gifts WHERE gifts.id = $2`,
+              [`The recipient opened the gift on order ${gift.order_number}.`, id],
+            );
+            await client.query("RELEASE SAVEPOINT gift_opened_notification");
+          } catch (notificationError) {
+            await client.query("ROLLBACK TO SAVEPOINT gift_opened_notification");
+            console.error("[mesbo] Gift-opened notification skipped:", notificationError instanceof Error ? notificationError.message : notificationError);
+          }
         }
       }
-    }
-    await client.query("COMMIT");
-    const [replies, items] = await Promise.all([
-      listGiftReplies(getDb(), gift.id).catch(() => []),
-      listGiftItems(getDb(), gift.id).catch(() => []),
-    ]);
-    return NextResponse.json({
-      replyToken: createGiftReplyToken(gift.id),
-      replies,
-      items,
-      senderName: firstName(gift.sender_name),
-      recipient: gift.recipient_name,
-      note: gift.note,
-      mediaType: gift.media_type,
-      mediaName: gift.media_file_name,
-      mediaData: `data:${gift.media_content_type};base64,${gift.media_data_base64}`,
-    });
+      const media = await client.query<{
+        note: string; media_type: "video" | "audio" | null; media_content_type: string | null;
+        media_file_name: string | null; media_data_base64: string | null;
+        song_id: string | null; song_title: string | null; song_artist: string | null; song_lyrics: string | null;
+        song_version: Date | null; song_category: string | null; song_category_symbol: string | null;
+      }>(
+        `SELECT gifts.note, gifts.media_type, gifts.media_content_type, gifts.media_file_name, gifts.media_data_base64,
+                songs.id::text AS song_id, songs.title AS song_title, songs.artist AS song_artist,
+                songs.lyrics AS song_lyrics, songs.audio_updated_at AS song_version,
+                word_cards.word AS song_category, word_cards.symbol AS song_category_symbol
+           FROM gifts
+           LEFT JOIN music_cards songs ON songs.id = gifts.music_card_id
+           LEFT JOIN word_cards ON word_cards.id = songs.word_card_id
+          WHERE gifts.id = $1`,
+        [id],
+      );
+      await client.query("COMMIT");
+      const content = media.rows[0];
+      const [replies, items] = await Promise.all([
+        listGiftReplies(getDb(), id).catch(() => []),
+        listGiftItems(getDb(), id).catch(() => []),
+      ]);
+      return withCookie(NextResponse.json({
+        ...summary(request, { ...gift, opened_at: gift.opened_at || new Date() }, true),
+        senderImage: gift.sender_image && /^data:image\/(jpeg|png|webp);base64,/.test(gift.sender_image) ? gift.sender_image : null,
+        note: content.note,
+        mediaType: content.media_type,
+        mediaName: content.media_file_name || "",
+        mediaData: content.media_type && content.media_data_base64
+          ? `data:${content.media_content_type};base64,${content.media_data_base64}`
+          : "",
+        song: content.song_id ? {
+          id: content.song_id,
+          title: content.song_title || "",
+          artist: content.song_artist || "",
+          lyrics: content.song_lyrics || "",
+          category: content.song_category || "",
+          categorySymbol: content.song_category_symbol || "",
+          audioVersion: content.song_version ? new Date(content.song_version).getTime() : 0,
+        } : null,
+        items,
+        replies,
+        replyToken: createGiftReplyToken(id),
+      }));
     } catch (error) {
-      await client.query("ROLLBACK");
+      await client.query("ROLLBACK").catch(() => undefined);
       throw error;
     } finally {
       client.release();
     }
-  } catch {
-    return NextResponse.json({ error: "The gift could not be unlocked." }, { status: 500 });
+  } catch (error) {
+    console.error("[mesbo] Gift open failed:", error instanceof Error ? error.message : error);
+    return NextResponse.json({ error: "The gift could not be opened. Please try again." }, { status: 500 });
   }
 }

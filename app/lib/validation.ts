@@ -3,6 +3,8 @@
 // server (the API never trusts the browser). Keep both sides using these helpers
 // so the limits always match.
 
+import { isUploadedFile } from "./productMedia";
+
 export type FieldErrors<K extends string = string> = Partial<Record<K, string>>;
 
 export function hasErrors(errors: FieldErrors): boolean {
@@ -24,10 +26,12 @@ export const limits = {
   country: { min: 2, max: 60 },
   accountPassword: { min: 12, max: 128 },
   giftNote: { max: 240 },
-  giftPassword: { min: 4, max: 32 },
   giftMediaBytes: 2 * 1024 * 1024,
   giftMaxDaysAhead: 365,
-  giftReplyNote: { max: 240 },
+  giftReplyNote: { max: 1000 },
+  // A 5-minute voice thank-you; phones record at different bitrates, so allow room.
+  giftReplyMediaBytes: 6 * 1024 * 1024,
+  giftReplyMaxSeconds: 300,
   giftRepliesPerGift: 3,
   productName: { min: 2, max: 90 },
   productCategory: { min: 2, max: 40 },
@@ -215,11 +219,10 @@ export function validateDelivery(values: DeliveryValues): FieldErrors<DeliveryFi
   };
 }
 
-export type GiftFields = "note" | "password" | "unlockAt" | "media";
+export type GiftFields = "note" | "unlockAt" | "media";
 
 export function validateGiftMessage(values: {
   note: string;
-  password: string;
   unlockAt: string;
   media?: { type: string; size: number } | null;
   requireMedia?: boolean;
@@ -240,16 +243,9 @@ export function validateGiftMessage(values: {
     else if (values.media.size > limits.giftMediaBytes) mediaError = "Choose a file smaller than 2 MB. Short clips (about 20–30 seconds) work best.";
   }
 
-  const password = values.password;
-  let passwordError = "";
-  if (!password) passwordError = "Set a password the recipient will enter.";
-  else if (password !== password.trim()) passwordError = "Remove spaces from the start or end of the password.";
-  else if (password.length < limits.giftPassword.min) passwordError = `Use at least ${limits.giftPassword.min} characters.`;
-  else if (password.length > limits.giftPassword.max) passwordError = `Keep the password under ${limits.giftPassword.max} characters.`;
 
   return {
     note: text(values.note).length > limits.giftNote.max ? `Keep the note under ${limits.giftNote.max} characters.` : "",
-    password: passwordError,
     unlockAt: unlockError,
     media: mediaError,
   };
@@ -257,28 +253,26 @@ export function validateGiftMessage(values: {
 
 export type GiftReplyFields = "note" | "media";
 
-/** A recipient's thank-you reply: a video or voice message plus an optional short note. */
+/**
+ * A recipient's thank-you: a written message, a voice message (up to 5 minutes),
+ * or both. A voice message may come with a few written words.
+ */
 export function validateGiftReply(values: {
   note: string;
   media?: { type: string; size: number } | null;
 }): FieldErrors<GiftReplyFields> {
+  const note = text(values.note);
   let mediaError = "";
-  if (!values.media) mediaError = "Record or upload a video or voice message.";
-  else if (!/^(video|audio)\//.test(values.media.type)) mediaError = "Choose a video or audio file (MP4, MOV, MP3, M4A, WAV, OGG, WEBM).";
-  else if (values.media.size <= 0) mediaError = "That file is empty. Choose another one.";
-  else if (values.media.size > limits.giftMediaBytes) mediaError = "Choose a file smaller than 2 MB. Short clips (about 20–30 seconds) work best.";
-  return {
-    note: text(values.note).length > limits.giftReplyNote.max ? `Keep the note under ${limits.giftReplyNote.max} characters.` : "",
-    media: mediaError,
-  };
+  if (values.media) {
+    if (!/^audio\//.test(values.media.type)) mediaError = "Choose a voice recording (MP3, M4A, WAV, OGG, WEBM).";
+    else if (values.media.size <= 0) mediaError = "That recording is empty. Please record it again.";
+    else if (values.media.size > limits.giftReplyMediaBytes) mediaError = "That recording is too large. Keep it under 5 minutes.";
+  }
+  let noteError = "";
+  if (!values.media && !note) noteError = "Write a few words or record your voice.";
+  else if (note.length > limits.giftReplyNote.max) noteError = `Keep your message under ${limits.giftReplyNote.max} characters.`;
+  return { note: noteError, media: mediaError };
 }
-
-export function validateGiftPasswordEntry(value: string): string {
-  if (!value) return "Enter the password from your gift giver.";
-  if (value.length > 200) return "That password is too long.";
-  return "";
-}
-
 // ---------- Admin: products ----------
 
 export type ProductFields =
@@ -294,8 +288,14 @@ export function isHttpUrl(value: string): boolean {
   }
 }
 
+/** A web link, or a photo, GIF or video uploaded in the admin. */
+export const isProductPicture = (value: string) =>
+  isHttpUrl(value) || value.startsWith("data:image/jpeg;base64,") || isUploadedFile(value);
+
 export function validateProduct(values: {
   name: string; category: string; price: string | number; stockQuantity: string | number;
+  /** "kg": price is per kg and stock is in kg (up to 3 decimals). */
+  saleUnit?: "piece" | "kg";
   description: string; image: string; galleryUrls: string[];
   colors: { name: string; hex: string; images?: string[] }[];
   sizes: string[]; tag: string;
@@ -312,8 +312,11 @@ export function validateProduct(values: {
   else if (!/^\d+(\.\d{1,2})?$/.test(priceText) && typeof values.price === "string") priceError = "Use at most two decimal places.";
 
   let stockError = "";
-  if (!stockText) stockError = "Enter how many are in stock (0 or more).";
-  else if (!Number.isInteger(stock) || stock < 0) stockError = "Stock must be a whole number of 0 or more.";
+  const byKg = values.saleUnit === "kg";
+  if (!stockText) stockError = byKg ? "Enter how many kg are in stock (0 or more)." : "Enter how many are in stock (0 or more).";
+  else if (byKg ? !Number.isFinite(stock) || stock < 0 || !/^\d+(\.\d{1,3})?$/.test(stockText) : !Number.isInteger(stock) || stock < 0) {
+    stockError = byKg ? "Stock must be 0 kg or more, to the gram (e.g. 12.5)." : "Stock must be a whole number of 0 or more.";
+  }
   else if (stock > limits.productStockMax) stockError = "That stock quantity is too high.";
 
   const colorNames = new Set<string>();
@@ -324,7 +327,7 @@ export function validateProduct(values: {
     if (name.length > limits.productColorName.max) { colorError = `Keep colour names under ${limits.productColorName.max} characters.`; break; }
     if (colorNames.has(name.toLowerCase())) { colorError = `"${name}" is listed twice. Colour names must be unique.`; break; }
     if (!/^#[0-9a-f]{6}$/i.test(option.hex)) { colorError = `Pick a swatch for ${name}.`; break; }
-    const badImage = (option.images || []).find((image) => !isHttpUrl(image) && !image.startsWith("data:image/jpeg;base64,"));
+    const badImage = (option.images || []).find((image) => !isProductPicture(image));
     if (badImage) { colorError = `Each ${name} image must be a full https:// link or an uploaded photo.`; break; }
     colorNames.add(name.toLowerCase());
   }
@@ -341,7 +344,7 @@ export function validateProduct(values: {
     price: priceError,
     stockQuantity: stockError,
     description: lengthRule(values.description, "description", limits.productDescription, true),
-    image: image && !isHttpUrl(image) && !image.startsWith("data:image/jpeg;base64,")
+    image: image && !isProductPicture(image)
       ? "Enter a full image link starting with https://"
       : "",
     gallery: values.galleryUrls.some((url) => !isHttpUrl(url))
@@ -394,10 +397,3 @@ export function validateAdminUser(values: { name: string; roles: string[] }): Fi
   };
 }
 
-export type GiftReopenFields = "phone" | "password";
-export function validateGiftReopen(values: { phone: string; password: string }): FieldErrors<GiftReopenFields> {
-  return {
-    phone: validatePhone(values.phone, "phone number"),
-    password: validateGiftPasswordEntry(values.password),
-  };
-}

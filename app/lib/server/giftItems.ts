@@ -1,11 +1,11 @@
 import type { Pool, PoolClient } from "pg";
 
-export type GiftItem = { name: string; image: string; quantity: number; options: Record<string, string> };
+export type GiftItem = { name: string; image: string; quantity: number; unit?: "kg"; options: Record<string, string> };
 
 /** The products in the gift's order, so the recipient sees what they're getting. */
 export async function listGiftItems(db: Pool | PoolClient, giftId: string): Promise<GiftItem[]> {
-  const result = await db.query<{ product_name: string; image_reference: string; quantity: number; selected_options: unknown }>(
-    `SELECT items.product_name, items.image_reference, items.quantity, items.selected_options
+  const result = await db.query<{ product_name: string; image_reference: string; quantity: number; sale_unit: string; selected_options: unknown }>(
+    `SELECT items.product_name, items.image_reference, items.quantity, items.sale_unit, items.selected_options
        FROM gifts
        JOIN order_items items ON items.order_id = gifts.order_id
       WHERE gifts.id = $1
@@ -22,6 +22,6 @@ export async function listGiftItems(db: Pool | PoolClient, giftId: string): Prom
     }
     // Only real image addresses: web URLs, site paths or inline images.
     const image = /^(https?:\/\/|\/|data:image\/)/i.test(row.image_reference || "") ? row.image_reference : "";
-    return { name: row.product_name, image, quantity: Number(row.quantity) || 1, options };
+    return { name: row.product_name, image, quantity: Number(row.quantity) || 1, ...(row.sale_unit === "kg" ? { unit: "kg" as const } : {}), options };
   });
 }

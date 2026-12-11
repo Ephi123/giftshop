@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { FormEvent, ReactNode } from "react";
+import type { ComponentPropsWithoutRef, FormEvent, ReactNode } from "react";
 import { hasErrors, passwordStrength } from "../lib/validation";
+import { useT } from "./Preferences";
 import type { FieldErrors } from "../lib/validation";
 
 /**
@@ -61,10 +62,11 @@ export function useFormValidation<V, K extends string>(
 }
 
 export function FieldError({ name, message, idPrefix = "field" }: { name: string; message?: string; idPrefix?: string }) {
+  const t = useT();
   if (!message) return null;
   return (
     <span className="field-error" id={`${idPrefix}-${name}-error`} role="alert">
-      {message}
+      {t(message)}
     </span>
   );
 }
@@ -82,7 +84,26 @@ export function CharacterCount({ value, max }: { value: string; max: number }) {
   );
 }
 
+/** A password field with a button to show or hide what was typed. */
+export function PasswordInput(props: Omit<ComponentPropsWithoutRef<"input">, "type">) {
+  const t = useT();
+  const [visible, setVisible] = useState(false);
+  return (
+    <span className="password-input">
+      <input {...props} type={visible ? "text" : "password"} autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+      <button
+        type="button"
+        aria-label={visible ? t("Hide password") : t("Show password")}
+        onClick={() => setVisible((value) => !value)}
+      >
+        {visible ? t("Hide") : t("Show")}
+      </button>
+    </span>
+  );
+}
+
 export function PasswordStrengthMeter({ value }: { value: string }) {
+  const t = useT();
   const strength = passwordStrength(value);
   if (!value) return null;
   return (
@@ -90,7 +111,7 @@ export function PasswordStrengthMeter({ value }: { value: string }) {
       <span className="password-strength-bars" aria-hidden="true">
         {[1, 2, 3, 4].map((step) => <i key={step} className={step <= strength.score ? "on" : ""} />)}
       </span>
-      {strength.label}
+      {t(strength.label)}
     </span>
   );
 }

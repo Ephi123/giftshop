@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { QRCodeCanvas, QRCodeSVG } from "qrcode.react";
 import { giftShortUrl } from "../lib/giftLink";
+import { useT } from "./Preferences";
 
 /**
  * Printable QR card for a gift message.
@@ -22,6 +23,7 @@ export default function GiftQrCard({
   compact?: boolean;
   onPrint?: () => void;
 }) {
+  const t = useT();
   const [origin, setOrigin] = useState("");
   const canvasHolder = useRef<HTMLDivElement>(null);
 
@@ -44,7 +46,7 @@ export default function GiftQrCard({
 
   return (
     <div className={`gift-qr-card${compact ? " compact" : ""}`}>
-      <p className="gift-qr-kicker">♥ A message for {recipientName || "you"}</p>
+      <p className="gift-qr-kicker">♥ {t("A gift for {name}", { name: recipientName || t("you") })}</p>
       <div className="gift-qr-code">
         <QRCodeSVG
           value={url}
@@ -53,18 +55,18 @@ export default function GiftQrCard({
           marginSize={4}
           bgColor="#ffffff"
           fgColor="#000000"
-          title="Scan with your phone camera to open the gift message"
+          title={t("Scan with your phone camera when your gift arrives")}
         />
       </div>
       <ol className="gift-qr-steps">
-        <li>Open your phone&apos;s <b>camera</b></li>
-        <li>Point it at the code</li>
-        <li>Tap the link that appears</li>
+        <li>{t("Open your phone's camera")}</li>
+        <li>{t("Point it at the code")}</li>
+        <li>{t("Tap the link that appears")}</li>
       </ol>
       <p className="gift-qr-url">{displayUrl}</p>
       {messageCode && (
         <p className="gift-qr-code-line">
-          No QR app? Open <b>{scanUrl}</b> and type <span className="gift-qr-message-code">{messageCode}</span>
+          {t("Your gift code:")} <span className="gift-qr-message-code">{messageCode}</span> · {t("No QR app? Open {url} and type it", { url: scanUrl })}
         </p>
       )}
       {isLocal && (
@@ -73,8 +75,8 @@ export default function GiftQrCard({
         </p>
       )}
       <div className="gift-qr-actions">
-        <button type="button" onClick={download}>Download PNG</button>
-        {onPrint && <button type="button" onClick={onPrint}>Print card</button>}
+        <button type="button" onClick={download}>{t("Download PNG")}</button>
+        {onPrint && <button type="button" onClick={onPrint}>{t("Print card")}</button>}
       </div>
       {/* High-resolution copy used only for the PNG download. */}
       <div ref={canvasHolder} className="gift-qr-hidden" aria-hidden="true">

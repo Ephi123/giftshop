@@ -20,7 +20,7 @@ export async function GET(request: Request) {
 
     const result = await getDb().query(
       `SELECT id::text, order_id::text AS "orderId", event_type AS "eventType",
-              message, created_at AS "createdAt", read_at AS "readAt"
+              message, message_am AS "messageAm", created_at AS "createdAt", read_at AS "readAt"
          FROM user_notifications
         WHERE recipient_user_id = $1 OR recipient_role = ANY($2::account_role[])
         ORDER BY created_at DESC LIMIT 50`,

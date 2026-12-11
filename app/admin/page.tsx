@@ -6,7 +6,21 @@ import { QRCodeSVG } from "qrcode.react";
 import { useSession } from "next-auth/react";
 import SiteHeader from "../components/SiteHeader";
 import GiftQrCard from "../components/GiftQrCard";
-import { CharacterCount, FieldError, FieldHint, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
+import WordCardsAdmin from "./WordCardsAdmin";
+import MusicCardsAdmin from "./MusicCardsAdmin";
+import GiftFitFields from "./GiftFitFields";
+import { checkGiftFit, describeGiftFit, everyone, type GiftFit } from "../lib/giftFinder";
+import PackagesAdmin from "./PackagesAdmin";
+import AdminSales from "./AdminSales";
+import ShippingAdmin from "./ShippingAdmin";
+import HolidaySaleAdmin from "./HolidaySaleAdmin";
+import ProductMedia from "../components/ProductMedia";
+import ProductPictures, { MAX_VIEWS, pictureFileTypes } from "./ProductPictures";
+import { uploadPicture } from "./uploadPicture";
+import { useTurnGif } from "./useTurnGif";
+import { isUploadedFile, isUploadedMedia, isVideoSource } from "../lib/productMedia";
+import OrderTracking from "../components/OrderTracking";
+import { CharacterCount, FieldError, FieldHint, PasswordInput, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
 import {
   firstError,
   hasErrors,
@@ -21,20 +35,28 @@ import {
   formatPrice,
   getProductStock,
   sortProductsByNewest,
+  deliveryMapLink,
 } from "../lib/shop";
 import type { OrderStatus, Product, ProductColor, ShopOrder } from "../lib/shop";
+import { formatQuantity, lineTotal, quantityStep, roundQuantity, soldByKg } from "../lib/units";
 
 type ProductDraft = {
   name: string;
   category: string;
   price: string;
   stockQuantity: string;
+  /** "kg": price is per kg and stock is in kg. */
+  saleUnit: "piece" | "kg";
+  /** Step customers buy in, for kg products: "0.25", "0.5" or "1". */
+  unitStep: string;
   description: string;
   image: string;
   color: string;
   tag: string;
-  gallery: string;
-  galleryUploads: string[];
+  /** Who it is a good gift for. */
+  fit: GiftFit;
+  /** Pictures from other sides. */
+  views: string[];
   colors: ProductColor[];
   sizes: string;
 };
@@ -68,19 +90,19 @@ const emptyDraft: ProductDraft = {
   category: "",
   price: "",
   stockQuantity: "",
+  saleUnit: "piece",
+  unitStep: "1",
   description: "",
   image: "",
   color: "#e8e9df",
   tag: "",
-  gallery: "",
-  galleryUploads: [],
+  fit: everyone,
+  views: [],
   colors: [],
   sizes: "",
 };
 const emptyDeliveryAccount: DeliveryAccountDraft = { name: "", email: "", phone: "", password: "" };
 
-const maxSourceImageBytes = 15 * 1024 * 1024;
-const maxUploadedImageCharacters = 500_000;
 const maxProductImageCharacters = 2_000_000;
 const productsPerPage = 8;
 const usersPerPage = 10;
@@ -92,12 +114,14 @@ function draftFromProduct(product: Product): ProductDraft {
     category: product.category,
     price: String(product.price),
     stockQuantity: String(getProductStock(product)),
+    saleUnit: soldByKg(product) ? "kg" : "piece",
+    unitStep: String(quantityStep(product)),
     description: product.description,
     image: product.image,
     color: product.color,
     tag: product.tag || "",
-    gallery: product.gallery?.filter((image) => !image.startsWith("data:image/")).join("\n") || "",
-    galleryUploads: product.gallery?.filter((image) => image.startsWith("data:image/")) || [],
+    fit: product.fit ?? everyone,
+    views: product.gallery || [],
     colors: product.colors?.map((option) => ({
       ...option,
       ...(option.images ? { images: [...option.images] } : {}),
@@ -116,41 +140,7 @@ function isHttpUrl(value: string) {
 }
 
 function isImageSource(value: string) {
-  return isHttpUrl(value) || /^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(value);
-}
-
-async function compressImage(file: File): Promise<string> {
-  if (!file.type.startsWith("image/")) {
-    throw new Error(`${file.name} is not an image.`);
-  }
-  if (file.size > maxSourceImageBytes) {
-    throw new Error(`${file.name} is larger than 15 MB.`);
-  }
-  if (typeof createImageBitmap !== "function") {
-    throw new Error("This browser doesn't support local image uploads.");
-  }
-  const bitmap = await createImageBitmap(file);
-  try {
-    const scale = Math.min(1, 1400 / Math.max(bitmap.width, bitmap.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Your browser couldn't prepare the selected image.");
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    let image = canvas.toDataURL("image/jpeg", 0.78);
-    if (image.length > maxUploadedImageCharacters) {
-      image = canvas.toDataURL("image/jpeg", 0.58);
-    }
-    if (image.length > maxUploadedImageCharacters) {
-      throw new Error(`${file.name} is too detailed to store in this browser. Choose a smaller image.`);
-    }
-    return image;
-  } finally {
-    bitmap.close();
-  }
+  return isHttpUrl(value) || isUploadedFile(value) || /^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(value);
 }
 
 export default function AdminPage() {
@@ -169,11 +159,18 @@ export default function AdminPage() {
   const [temporaryPassword, setTemporaryPassword] = useState<{ userId: string; value: string } | null>(null);
   const [siteOrigin, setSiteOrigin] = useState("");
   const [orderDrafts, setOrderDrafts] = useState<Record<string, OrderDraft>>({});
-  const [activeTab, setActiveTab] = useState<"products" | "orders" | "delivery" | "users">("orders");
+  const [activeTab, setActiveTab] = useState<"products" | "packages" | "orders" | "delivery" | "users" | "cards" | "music" | "sales" | "shipping" | "holiday-sale">("orders");
   const [productPage, setProductPage] = useState(1);
   const [printingOrderId, setPrintingOrderId] = useState("");
+  // Orders whose live tracking panel is open.
+  const [trackingOpen, setTrackingOpen] = useState<Record<string, boolean>>({});
   const [editingId, setEditingId] = useState("");
   const [draft, setDraft] = useState<ProductDraft>(emptyDraft);
+  const editedProduct = products.find((product) => product.id === editingId);
+  const turnGif = useTurnGif(
+    [draft.image, ...draft.views],
+    editedProduct ? { pictures: [editedProduct.image, ...(editedProduct.gallery || [])], animation: editedProduct.animation } : null,
+  );
   const [uploadingImages, setUploadingImages] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -192,9 +189,10 @@ export default function AdminPage() {
       category: draft.category,
       price: draft.price,
       stockQuantity: draft.stockQuantity,
+      saleUnit: draft.saleUnit,
       description: draft.description,
       image: draft.image,
-      galleryUrls: draft.gallery.split(/\r?\n/).map((image) => image.trim()).filter(Boolean),
+      galleryUrls: draft.views.filter((image) => !isUploadedMedia(image)),
       colors: draft.colors.map((option) => ({ name: option.name, hex: option.hex, images: (option.images || []).map((image) => image.startsWith("data:") ? "data:image/jpeg;base64,x" : image) })),
       sizes: productSizes,
       tag: draft.tag,
@@ -202,7 +200,48 @@ export default function AdminPage() {
     validateProduct,
   );
   const deliveryAccountForm = useFormValidation(deliveryAccount, validateDeliveryAccount);
-  const sortedProducts = useMemo(() => sortProductsByNewest(products), [products]);
+  // Search and filters for each admin list.
+  const [productSearch, setProductSearch] = useState("");
+  const [productCategory, setProductCategory] = useState("");
+  const [productStock, setProductStock] = useState<"all" | "low" | "out">("all");
+  const [orderSearch, setOrderSearch] = useState("");
+  const [orderPayment, setOrderPayment] = useState<"all" | "paid" | "unpaid" | "pending" | "cancelled">("all");
+  const [userSearch, setUserSearch] = useState("");
+  const [userQuery, setUserQuery] = useState(""); // what the users list was last searched for
+  const [userRole, setUserRole] = useState<"" | "customer" | "admin" | "delivery">("");
+  const [driverSearch, setDriverSearch] = useState("");
+  const shownOrders = useMemo(() => {
+    const words = orderSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const digits = orderSearch.replace(/\D/g, "");
+    return orders.slice()
+      .filter((order) => orderFilter === "all" || (order.status === "Delivered") === (orderFilter === "delivered"))
+      .filter((order) => orderPayment === "all" || order.paymentStatus === orderPayment)
+      .filter((order) => {
+        if (!words.length) return true;
+        const text = [
+          order.orderNumber, order.status, order.customer.name, order.customer.email || "", order.customer.phone || "",
+          order.delivery?.recipientName || "", order.delivery?.phone || "", order.delivery?.city || "",
+          order.delivery?.region || "", order.delivery?.addressLine1 || "", order.trackingNumber || "",
+          ...order.items.map((item) => item.name),
+        ].join(" ").toLowerCase();
+        // Phone numbers match however they're typed (0911…, +251 911…).
+        const phones = [order.customer.phone || "", order.delivery?.phone || ""].map((phone) => phone.replace(/\D/g, "")).join(" ");
+        return words.every((word) => text.includes(word)) || (digits.length >= 4 && phones.includes(digits.replace(/^0/, "")));
+      })
+      .sort((a, b) => Date.parse(b.placedAt) - Date.parse(a.placedAt));
+  }, [orders, orderFilter, orderPayment, orderSearch]);
+  const productCategories = useMemo(() => Array.from(new Set(products.map((product) => product.category))).sort(), [products]);
+  const sortedProducts = useMemo(() => {
+    const words = productSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return sortProductsByNewest(products).filter((product) => {
+      const stock = getProductStock(product);
+      if (productCategory && product.category !== productCategory) return false;
+      if (productStock === "low" && !(stock > 0 && stock <= 3)) return false;
+      if (productStock === "out" && stock !== 0) return false;
+      const text = [product.name, product.category, product.description, product.tag || ""].join(" ").toLowerCase();
+      return words.every((word) => text.includes(word));
+    });
+  }, [products, productSearch, productCategory, productStock]);
   const productPageCount = Math.max(1, Math.ceil(sortedProducts.length / productsPerPage));
   const visibleProducts = sortedProducts.slice(
     (productPage - 1) * productsPerPage,
@@ -282,12 +321,36 @@ export default function AdminPage() {
       });
   }, [authStatus, session]);
 
+  // Stay up to date by itself: every 30 s, check for new notifications (driver
+  // accepted, nearly there, arrived, delivered, opened…) and refresh the orders.
+  const newestNotification = notifications[0]?.id;
+  useEffect(() => {
+    if (authStatus !== "authenticated" || !session?.user?.roles.includes("admin")) return;
+    const timer = window.setInterval(async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const response = await fetch("/api/notifications", { cache: "no-store" });
+        const result: unknown = await response.json();
+        if (!response.ok || !Array.isArray(result)) return;
+        const latest = result as AdminNotification[];
+        if (latest[0]?.id === newestNotification) return;
+        setNotifications(latest);
+        const refreshed = await fetch("/api/orders", { cache: "no-store" });
+        const nextOrders: unknown = await refreshed.json();
+        if (refreshed.ok && Array.isArray(nextOrders)) setOrders(nextOrders as ShopOrder[]);
+      } catch {
+        // Try again on the next tick.
+      }
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [authStatus, session?.user?.roles, newestNotification]);
+
   useEffect(() => {
     if (activeTab !== "users" || authStatus !== "authenticated" ||
         !session?.user?.roles.includes("admin")) return;
     let active = true;
     setUsersLoading(true);
-    void fetch(`/api/admin/users?page=${userPage}&pageSize=${usersPerPage}`)
+    void fetch(`/api/admin/users?page=${userPage}&pageSize=${usersPerPage}&q=${encodeURIComponent(userQuery)}&role=${userRole}`)
       .then(async (response) => {
         const result: unknown = await response.json();
         if (!response.ok) {
@@ -319,7 +382,18 @@ export default function AdminPage() {
         if (active) setUsersLoading(false);
       });
     return () => { active = false; };
-  }, [activeTab, authStatus, session?.user?.id, session?.user?.roles, userPage]);
+  }, [activeTab, authStatus, session?.user?.id, session?.user?.roles, userPage, userQuery, userRole]);
+
+  // Search users a moment after typing stops, from the first page.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (userSearch.trim() !== userQuery) {
+        setUserPage(1);
+        setUserQuery(userSearch.trim());
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [userSearch, userQuery]);
 
   useEffect(() => {
     if (userPage > userPageCount) setUserPage(userPageCount);
@@ -345,31 +419,35 @@ export default function AdminPage() {
 
   function handleImageUpload(
     event: ChangeEvent<HTMLInputElement>,
-    target: { type: "gallery" } | { type: "color"; index: number },
+    index: number,
   ) {
     const files = Array.from(event.currentTarget.files || []);
     event.currentTarget.value = "";
     if (files.length === 0) return;
     if (files.length > 8) {
-      setError("Upload up to 8 images at a time.");
+      setError("Upload up to 8 files at a time.");
       return;
     }
-    void addImageFiles(files, target);
+    void addImageFiles(files, { type: "color", index });
   }
 
   async function addImageFiles(
     files: File[],
-    target: { type: "gallery" } | { type: "color"; index: number },
+    target: { type: "main" } | { type: "view" } | { type: "color"; index: number },
   ) {
+    if (target.type === "view" && draft.views.length + files.length > MAX_VIEWS) {
+      const left = MAX_VIEWS - draft.views.length;
+      setError(`You can add ${left} more picture${left === 1 ? "" : "s"} from other sides.`);
+      return;
+    }
     setUploadingImages(true);
     setError("");
     try {
       const images: string[] = [];
-      for (const file of files) images.push(await compressImage(file));
+      for (const file of files) images.push(await uploadPicture(file));
       setDraft((current) => {
-        if (target.type === "gallery") {
-          return { ...current, galleryUploads: [...current.galleryUploads, ...images] };
-        }
+        if (target.type === "main") return { ...current, image: images[0] };
+        if (target.type === "view") return { ...current, views: Array.from(new Set([...current.views, ...images])) };
         return {
           ...current,
           colors: current.colors.map((option, index) =>
@@ -383,7 +461,7 @@ export default function AdminPage() {
       setError(
         uploadError instanceof Error
           ? uploadError.message
-          : "The selected images couldn't be prepared.",
+          : "The selected files couldn't be prepared.",
       );
     } finally {
       setUploadingImages(false);
@@ -418,7 +496,7 @@ export default function AdminPage() {
       return;
     }
     const price = Number(draft.price);
-    const stockQuantity = Number(draft.stockQuantity);
+    const stockQuantity = draft.saleUnit === "kg" ? roundQuantity(Number(draft.stockQuantity)) : Number(draft.stockQuantity);
     const colorsWithImages: ProductColor[] = [];
     const colorNames = new Set<string>();
     for (const option of draft.colors) {
@@ -431,19 +509,19 @@ export default function AdminPage() {
       colorNames.add(normalizedName);
       const images = (option.images || []).map((image) => image.trim()).filter(Boolean);
       if (images.some((image) => !isImageSource(image))) {
-        setError(`Each ${name} image must be an http or https URL or an uploaded photo.`);
+        setError(`Each ${name} image must be an http or https URL or an uploaded photo, GIF or video.`);
         return;
       }
       colorsWithImages.push(images.length ? { name, hex: option.hex, images } : { name, hex: option.hex });
     }
-    const galleryUrls = draft.gallery.split(/\r?\n/).map((image) => image.trim()).filter(Boolean);
-    if (galleryUrls.some((image) => !isHttpUrl(image))) {
-      setError("Each gallery URL must be a complete http or https URL.");
+    if (!draft.image) {
+      setError("Add a main picture for the product.");
       return;
     }
-    const gallery = [...galleryUrls, ...draft.galleryUploads];
+    const gallery = draft.views.filter((image) => image !== draft.image);
     const inlineImages = [
-      ...draft.galleryUploads,
+      draft.image,
+      ...gallery,
       ...colorsWithImages.flatMap((option) => option.images || []),
     ].filter((image) => image.startsWith("data:image/"));
     if (inlineImages.reduce((total, image) => total + image.length, 0) > maxProductImageCharacters) {
@@ -460,18 +538,25 @@ export default function AdminPage() {
       category: draft.category.trim(),
       price,
       stockQuantity,
+      ...(draft.saleUnit === "kg" ? { saleUnit: "kg" as const, unitStep: Number(draft.unitStep) } : {}),
       description: draft.description.trim(),
-      image:
-        draft.image.trim() ||
-        "https://images.unsplash.com/photo-1513201099705-a9746e1e201f?auto=format&fit=crop&w=800&q=85",
+      image: draft.image,
       color: draft.color,
       ...(draft.tag.trim() ? { tag: draft.tag.trim() } : {}),
+      fit: draft.fit,
       ...(gallery.length ? { gallery } : {}),
       ...(colorsWithImages.length ? { colors: colorsWithImages } : {}),
       ...(sizes.length ? { sizes } : {}),
     };
+    const checkedFit = checkGiftFit(draft.fit);
+    if ("error" in checkedFit) {
+      setError(checkedFit.error);
+      return;
+    }
     setSavingProduct(true);
     try {
+      const animation = await turnGif.save();
+      if (animation) product.animation = animation;
       const response = await fetch("/api/products", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -803,8 +888,14 @@ export default function AdminPage() {
           <div className="admin-tabs" role="tablist" aria-label="Admin sections">
             <button type="button" className={activeTab === "orders" ? "selected" : ""} onClick={() => setActiveTab("orders")} role="tab" aria-selected={activeTab === "orders"}>Orders <span>{orders.length}</span></button>
             <button type="button" className={activeTab === "products" ? "selected" : ""} onClick={() => setActiveTab("products")} role="tab" aria-selected={activeTab === "products"}>Products <span>{products.length}</span></button>
+            <button type="button" className={activeTab === "packages" ? "selected" : ""} onClick={() => setActiveTab("packages")} role="tab" aria-selected={activeTab === "packages"}>Packages</button>
             <button type="button" className={activeTab === "delivery" ? "selected" : ""} onClick={() => setActiveTab("delivery")} role="tab" aria-selected={activeTab === "delivery"}>Delivery people <span>{deliveryPeople.filter((person) => !person.active).length}</span></button>
             <button type="button" className={activeTab === "users" ? "selected" : ""} onClick={() => { setUserPage(1); setActiveTab("users"); }} role="tab" aria-selected={activeTab === "users"}>Users <span>{usersTotal}</span></button>
+            <button type="button" className={activeTab === "sales" ? "selected" : ""} onClick={() => setActiveTab("sales")} role="tab" aria-selected={activeTab === "sales"}>Sales</button>
+            <button type="button" className={activeTab === "shipping" ? "selected" : ""} onClick={() => setActiveTab("shipping")} role="tab" aria-selected={activeTab === "shipping"}>Shipping</button>
+            <button type="button" className={activeTab === "holiday-sale" ? "selected" : ""} onClick={() => setActiveTab("holiday-sale")} role="tab" aria-selected={activeTab === "holiday-sale"}>Holiday sale</button>
+            <button type="button" className={activeTab === "cards" ? "selected" : ""} onClick={() => setActiveTab("cards")} role="tab" aria-selected={activeTab === "cards"}>Word cards</button>
+            <button type="button" className={activeTab === "music" ? "selected" : ""} onClick={() => setActiveTab("music")} role="tab" aria-selected={activeTab === "music"}>Music cards</button>
           </div>
           {activeTab === "products" && <button type="button" className="button button-dark" onClick={startNewProduct}>Add a product <span>+</span></button>}
         </div>
@@ -815,16 +906,37 @@ export default function AdminPage() {
         {activeTab === "products" ? (
           <div className="admin-products-layout">
             <div className="admin-product-list">
+              <div className="admin-search" role="search">
+                <input type="search" value={productSearch} onChange={(event) => { setProductSearch(event.target.value); setProductPage(1); }} placeholder="Search products by name, category or tag" aria-label="Search products" />
+                <select value={productCategory} onChange={(event) => { setProductCategory(event.target.value); setProductPage(1); }} aria-label="Category">
+                  <option value="">All categories</option>
+                  {productCategories.map((category) => <option value={category} key={category}>{category}</option>)}
+                </select>
+                <select value={productStock} onChange={(event) => { setProductStock(event.target.value as typeof productStock); setProductPage(1); }} aria-label="Stock">
+                  <option value="all">Any stock</option>
+                  <option value="low">Low stock (1–3)</option>
+                  <option value="out">Sold out</option>
+                </select>
+                {(productSearch || productCategory || productStock !== "all") && (
+                  <>
+                    <small>{sortedProducts.length} of {products.length}</small>
+                    <button type="button" className="text-button" onClick={() => { setProductSearch(""); setProductCategory(""); setProductStock("all"); setProductPage(1); }}>Clear</button>
+                  </>
+                )}
+              </div>
+              {products.length > 0 && sortedProducts.length === 0 && <p className="word-card-empty">No products match. Try another word or filter.</p>}
               {visibleProducts.map((product) => (
                 <article className="admin-product-row" key={product.id}>
-                  <img src={product.image} alt="" />
+                  <ProductMedia src={product.image} alt="" />
                   <div className="admin-product-info">
                     <span>{product.category}</span>
                     <h3>{product.name}</h3>
                     <p>{product.description}</p>
-                    <small className={getProductStock(product) === 0 ? "admin-stock-count sold-out" : "admin-stock-count"}>
-                      {getProductStock(product) === 0 ? "Sold out" : `${getProductStock(product)} in stock`}
+                    <small className={getProductStock(product) <= 0 ? "admin-stock-count sold-out" : "admin-stock-count"}>
+                      {getProductStock(product) <= 0 ? "Sold out" : `${formatQuantity(getProductStock(product), product.saleUnit)} in stock`}
+                      {soldByKg(product) && <> · {formatPrice(product.price)} per kg · sold in steps of {formatQuantity(quantityStep(product), "kg")}</>}
                     </small>
+                    <small className="gift-fit-line">{product.fit ? `Good for: ${describeGiftFit(product.fit)}` : "Good for: not set yet"}</small>
                   </div>
                   <b>{formatPrice(product.price)}</b>
                   <div className="admin-row-actions">
@@ -885,13 +997,30 @@ export default function AdminPage() {
                   <FieldError idPrefix="product" name="category" message={productForm.errors.category} />
                   <datalist id="product-categories">{Array.from(new Set(products.map((product) => product.category))).map((category) => <option value={category} key={category} />)}</datalist>
                 </label>
-                <label className="field-label">Price (ETB, birr)
+                <label className="field-label">{draft.saleUnit === "kg" ? "Price per kg (ETB, birr)" : "Price (ETB, birr)"}
                   <input type="number" inputMode="decimal" min="0.01" step="0.01" value={draft.price} onChange={(event) => setDraft({ ...draft, price: event.target.value })} {...productForm.field("price", "product")} />
                   <FieldError idPrefix="product" name="price" message={productForm.errors.price} />
                 </label>
               </div>
-              <label className="field-label">Quantity in stock
-                <input type="number" inputMode="numeric" min="0" step="1" value={draft.stockQuantity} onChange={(event) => setDraft({ ...draft, stockQuantity: event.target.value })} {...productForm.field("stockQuantity", "product")} />
+              <fieldset className="sold-by-field">
+                <legend>Sold by</legend>
+                <div className="sold-by-options">
+                  <label><input type="radio" name="sale-unit" checked={draft.saleUnit === "piece"} onChange={() => setDraft({ ...draft, saleUnit: "piece", unitStep: "1" })} /> The piece</label>
+                  <label><input type="radio" name="sale-unit" checked={draft.saleUnit === "kg"} onChange={() => setDraft({ ...draft, saleUnit: "kg" })} /> The kilogram <small>(tef, shiro, berbere…)</small></label>
+                </div>
+                {draft.saleUnit === "kg" && (
+                  <label className="field-label">Customers buy in steps of
+                    <select value={draft.unitStep} onChange={(event) => setDraft({ ...draft, unitStep: event.target.value })}>
+                      <option value="0.25">250 g (0.25 kg)</option>
+                      <option value="0.5">500 g (0.5 kg)</option>
+                      <option value="1">1 kg</option>
+                    </select>
+                    <FieldHint>The price above is per kg. A customer buying 2.5 kg pays 2.5 × that price.</FieldHint>
+                  </label>
+                )}
+              </fieldset>
+              <label className="field-label">{draft.saleUnit === "kg" ? "Kilograms in stock" : "Quantity in stock"}
+                <input type="number" inputMode={draft.saleUnit === "kg" ? "decimal" : "numeric"} min="0" step={draft.saleUnit === "kg" ? "0.001" : "1"} value={draft.stockQuantity} onChange={(event) => setDraft({ ...draft, stockQuantity: event.target.value })} {...productForm.field("stockQuantity", "product")} />
                 <FieldError idPrefix="product" name="stockQuantity" message={productForm.errors.stockQuantity} />
               </label>
               <label className="field-label">Description
@@ -899,30 +1028,15 @@ export default function AdminPage() {
                 <CharacterCount value={draft.description} max={limits.productDescription.max} />
                 <FieldError idPrefix="product" name="description" message={productForm.errors.description} />
               </label>
-              <label className="field-label">Image URL <span>OPTIONAL</span>
-                <input type="url" value={draft.image} onChange={(event) => setDraft({ ...draft, image: event.target.value })} placeholder="https://…" {...productForm.field("image", "product")} />
-                {productForm.errors.image ? <FieldError idPrefix="product" name="image" message={productForm.errors.image} /> : <FieldHint>Leave empty to use the first gallery photo.</FieldHint>}
-              </label>
-              <label className="field-label">Gallery image URLs <span>ONE PER LINE</span>
-                <textarea value={draft.gallery} onChange={(event) => setDraft({ ...draft, gallery: event.target.value })} rows={2} placeholder="https://example.com/photo-2.jpg" {...productForm.field("gallery", "product")} />
-                <FieldError idPrefix="product" name="gallery" message={productForm.errors.gallery} />
-              </label>
-              <label className="field-label">Upload gallery photos from your device
-                <input type="file" accept="image/*" multiple disabled={uploadingImages} onChange={(event) => handleImageUpload(event, { type: "gallery" })} />
-              </label>
-              {draft.galleryUploads.length > 0 && (
-                <div className="admin-image-previews">
-                  {draft.galleryUploads.map((image, index) => (
-                    <div className="admin-image-preview" key={`${index}-${image.length}`}>
-                      <img src={image} alt={`Uploaded product photo ${index + 1}`} />
-                      <button type="button" disabled={uploadingImages} onClick={() => setDraft({
-                        ...draft,
-                        galleryUploads: draft.galleryUploads.filter((_, imageIndex) => imageIndex !== index),
-                      })}>Remove</button>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <ProductPictures
+                main={draft.image}
+                views={draft.views}
+                busy={uploadingImages || savingProduct}
+                turnGif={turnGif}
+                onChange={({ main, views }) => setDraft((current) => ({ ...current, image: main, views }))}
+                onFiles={(files, slot) => void addImageFiles(files, slot === "main" ? { type: "main" } : { type: "view" })}
+              />
+              <FieldError idPrefix="product" name="image" message={productForm.errors.image || productForm.errors.gallery} />
               <div className="admin-color-options">
                 <div className="admin-color-options-heading">
                   <div><b>Color options</b><span>Choose a swatch and add photos for each color.</span></div>
@@ -947,31 +1061,31 @@ export default function AdminPage() {
                     </div>
                     <label className="field-label">{option.name || `Color ${index + 1}`} gallery URLs <span>ONE PER LINE</span>
                       <textarea
-                        value={(option.images || []).filter((image) => !image.startsWith("data:image/")).join("\n")}
+                        value={(option.images || []).filter((image) => !isUploadedMedia(image)).join("\n")}
                         onChange={(event) => {
                           const urls = event.target.value.split(/\r?\n/).map((image) => image.trim()).filter(Boolean);
-                          const uploads = (option.images || []).filter((image) => image.startsWith("data:image/"));
+                          const uploads = (option.images || []).filter(isUploadedMedia);
                           updateColor(index, { images: [...urls, ...uploads] });
                         }}
                         rows={2}
                         placeholder="https://example.com/forest-color.jpg"
                       />
                     </label>
-                    <label className="field-label">Upload {option.name || "color"} photos from your device
+                    <label className="field-label">Upload {option.name || "color"} photos, GIFs or short videos
                       <input
                         type="file"
-                        accept="image/*"
+                        accept={pictureFileTypes}
                         multiple
                         disabled={uploadingImages || !option.name.trim()}
-                        onChange={(event) => handleImageUpload(event, { type: "color", index })}
+                        onChange={(event) => handleImageUpload(event, index)}
                       />
                     </label>
-                    {(option.images || []).some((image) => image.startsWith("data:image/")) && (
+                    {(option.images || []).some(isUploadedMedia) && (
                       <div className="admin-image-previews">
                         {(option.images || []).map((image, imageIndex) =>
-                          image.startsWith("data:image/") ? (
+                          isUploadedMedia(image) ? (
                             <div className="admin-image-preview" key={`${imageIndex}-${image.length}`}>
-                              <img src={image} alt={`${option.name} variant photo`} />
+                              <ProductMedia src={image} alt={`${option.name} variant ${isVideoSource(image) ? "video" : "photo"}`} video="loop" />
                               <button type="button" disabled={uploadingImages} onClick={() => removeColorImage(index, imageIndex)}>Remove</button>
                             </div>
                           ) : null,
@@ -995,21 +1109,44 @@ export default function AdminPage() {
                   <FieldError idPrefix="product" name="tag" message={productForm.errors.tag} />
                 </label>
               </div>
+              <GiftFitFields fit={draft.fit} onChange={(fit) => setDraft((current) => ({ ...current, fit }))} />
               {error && <p className="form-error" role="alert">{error}</p>}
-              <SubmitButton busy={uploadingImages || savingProduct} busyLabel={uploadingImages ? "Preparing images…" : "Saving…"} arrow="↗">{editingId ? "Save changes" : "Add to catalog"}</SubmitButton>
+              <SubmitButton busy={uploadingImages || savingProduct} busyLabel={uploadingImages ? "Uploading…" : "Saving…"} arrow="↗">{editingId ? "Save changes" : "Add to catalog"}</SubmitButton>
               {editingId && <button type="button" className="text-button cancel-edit" disabled={uploadingImages} onClick={() => { setEditingId(""); setDraft(emptyDraft); productForm.reset(); setError(""); }}>Cancel editing</button>}
             </form>
           </div>
+        ) : activeTab === "cards" ? (
+          <WordCardsAdmin />
+        ) : activeTab === "packages" ? (
+          <PackagesAdmin products={products} />
+        ) : activeTab === "music" ? (
+          <MusicCardsAdmin />
+        ) : activeTab === "sales" ? (
+          <AdminSales />
+        ) : activeTab === "shipping" ? (
+          <ShippingAdmin />
+        ) : activeTab === "holiday-sale" ? (
+          <HolidaySaleAdmin />
         ) : activeTab === "users" ? (
           <section className="admin-users" aria-label="User accounts">
             <div className="admin-users-heading">
               <div><p className="eyebrow">Account directory</p><h2>Users and access</h2><p>Review account details and manage each person’s name and roles.</p></div>
-              <span>{usersTotal} total {usersTotal === 1 ? "account" : "accounts"}</span>
+              <span>{usersTotal} {userQuery || userRole ? "found" : "total"} {usersTotal === 1 ? "account" : "accounts"}</span>
+            </div>
+            <div className="admin-search" role="search">
+              <input type="search" value={userSearch} onChange={(event) => setUserSearch(event.target.value)} placeholder="Search users by name, email or phone" aria-label="Search users" />
+              <select value={userRole} onChange={(event) => { setUserPage(1); setUserRole(event.target.value as typeof userRole); }} aria-label="Role">
+                <option value="">Any role</option>
+                <option value="customer">Customers</option>
+                <option value="delivery">Delivery people</option>
+                <option value="admin">Admins</option>
+              </select>
+              {(userSearch || userRole) && <button type="button" className="text-button" onClick={() => { setUserSearch(""); setUserQuery(""); setUserRole(""); setUserPage(1); }}>Clear</button>}
             </div>
             {usersLoading ? (
               <p className="admin-users-loading">Loading user accounts…</p>
             ) : users.length === 0 ? (
-              <div className="orders-empty"><h3>No user accounts found.</h3></div>
+              <div className="orders-empty"><h3>{userQuery || userRole ? "No users match this search." : "No user accounts found."}</h3></div>
             ) : (
               <div className="admin-users-list">
                 {users.map((user) => {
@@ -1165,7 +1302,7 @@ export default function AdminPage() {
                   <FieldError idPrefix="driver" name="phone" message={deliveryAccountForm.errors.phone} />
                 </label>
                 <label className="field-label">Temporary password
-                  <input type="password" value={deliveryAccount.password} onChange={(event) => setDeliveryAccount({ ...deliveryAccount, password: event.target.value })} autoComplete="new-password" {...deliveryAccountForm.field("password", "driver")} />
+                  <PasswordInput value={deliveryAccount.password} onChange={(event) => setDeliveryAccount({ ...deliveryAccount, password: event.target.value })} autoComplete="new-password" {...deliveryAccountForm.field("password", "driver")} />
                   <PasswordStrengthMeter value={deliveryAccount.password} />
                   <FieldError idPrefix="driver" name="password" message={deliveryAccountForm.errors.password} />
                 </label>
@@ -1175,7 +1312,17 @@ export default function AdminPage() {
             </form>
             {deliveryPeople.length === 0 ? (
               <div className="orders-empty"><h3>No delivery applications yet.</h3><p>Verified customers can apply from the delivery portal.</p><a className="button button-outline" href="/delivery">Open delivery portal <span>↗</span></a></div>
-            ) : deliveryPeople.map((person) => (
+            ) : <>
+              <div className="admin-search" role="search">
+                <input type="search" value={driverSearch} onChange={(event) => setDriverSearch(event.target.value)} placeholder="Search delivery people by name or phone" aria-label="Search delivery people" />
+                {driverSearch && <button type="button" className="text-button" onClick={() => setDriverSearch("")}>Clear</button>}
+              </div>
+              {deliveryPeople.filter((person) => {
+                const words = driverSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
+                const digits = driverSearch.replace(/\D/g, "").replace(/^0/, "");
+                const text = `${person.name} ${person.phone} ${person.active ? "approved active" : "awaiting approval"}`.toLowerCase();
+                return words.every((word) => text.includes(word)) || (digits.length >= 3 && person.phone.replace(/\D/g, "").includes(digits));
+              }).map((person) => (
               <article className="admin-driver-row" key={person.id}>
                 <div><p>{person.active ? "APPROVED" : "AWAITING APPROVAL"}</p><h3>{person.name}</h3><span>{person.phone}</span></div>
                 <button type="button" className={`button ${person.active ? "button-outline" : "button-dark"}`} onClick={() => void setDeliveryApproval(person, !person.active)}>
@@ -1183,6 +1330,7 @@ export default function AdminPage() {
                 </button>
               </article>
             ))}
+            </>}
           </div>
         ) : (
           <>
@@ -1207,14 +1355,29 @@ export default function AdminPage() {
               </button>
             ))}
           </div>
+          <div className="admin-search" role="search">
+            <input type="search" value={orderSearch} onChange={(event) => setOrderSearch(event.target.value)} placeholder="Search orders: number, customer, recipient, phone, city or product" aria-label="Search orders" />
+            <select value={orderPayment} onChange={(event) => setOrderPayment(event.target.value as typeof orderPayment)} aria-label="Payment">
+              <option value="all">Any payment</option>
+              <option value="paid">Paid</option>
+              <option value="unpaid">Pay on delivery</option>
+              <option value="pending">Waiting for payment</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+            {(orderSearch || orderPayment !== "all") && (
+              <>
+                <small>{shownOrders.length} found</small>
+                <button type="button" className="text-button" onClick={() => { setOrderSearch(""); setOrderPayment("all"); }}>Clear</button>
+              </>
+            )}
+          </div>
           <div className="admin-orders">
+            {orders.length > 0 && shownOrders.length === 0 && <p className="word-card-empty">No orders match. Try another word, or choose &ldquo;All&rdquo; above.</p>}
             {orders.length === 0 ? (
               <div className="orders-empty"><span>♡</span><h3>No orders yet.</h3><p>Customer orders will appear here with delivery controls and a tracking QR.</p><a className="button button-dark" href="/">Go to the shop <span>↗</span></a></div>
-            ) : orders.slice()
-              .filter((order) => orderFilter === "all" || (order.status === "Delivered") === (orderFilter === "delivered"))
-              .sort((a, b) => Date.parse(b.placedAt) - Date.parse(a.placedAt)).map((order) => {
+            ) : shownOrders.map((order) => {
               const changes = getOrderDraft(order);
-              const total = order.items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+              const total = Math.round((order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), 0) + (order.shippingFee ?? 0)) * 100) / 100;
               return (
                 <article className="admin-order-card" key={order.id}>
                   <div className="admin-order-main">
@@ -1242,10 +1405,29 @@ export default function AdminPage() {
                           {order.delivery.city}, {order.delivery.region}{order.delivery.postalCode ? ` ${order.delivery.postalCode}` : ""}<br />
                           {order.delivery.country}
                         </address>
+                        {deliveryMapLink(order.delivery) && (
+                          <a className="map-link" href={deliveryMapLink(order.delivery)!} target="_blank" rel="noreferrer">📍 Pinned location on map</a>
+                        )}
+                        {order.delivery.locationConfirmedAt && <span className="route-confirmed-badge">✓ Location confirmed by recipient</span>}
+                      </div>
+                    )}
+                    {order.paymentStatus !== "cancelled" && (
+                      <div className="admin-tracking">
+                        <button
+                          type="button"
+                          className="location-button"
+                          aria-expanded={Boolean(trackingOpen[order.id])}
+                          onClick={() => setTrackingOpen((current) => ({ ...current, [order.id]: !current[order.id] }))}
+                        >
+                          {trackingOpen[order.id] ? "Hide tracking" : order.status === "Shipped" && order.deliveryAcceptedAt ? "🛰 Track live" : "🛰 Tracking timeline"}
+                        </button>
+                        {trackingOpen[order.id] && <OrderTracking orderId={order.id} />}
                       </div>
                     )}
                     <div className="admin-order-lines">
-                      {order.items.map((item, index) => <div key={`${order.id}-${item.id}-${index}`}><span>{item.name} × {item.quantity}{item.options && Object.entries(item.options).map(([name, value]) => <small className="order-option" key={name}>{name}: {value}</small>)}</span><b>{formatPrice(item.price * item.quantity)}</b></div>)}
+                      {order.items.map((item, index) => <div key={`${order.id}-${item.id}-${index}`}><span>{item.contents ? "🧺 " : ""}{item.name} × {formatQuantity(item.quantity, item.unit)}{item.contents && <small className="order-option order-package-contents">{item.contents.map((content) => `${formatQuantity(content.quantity, content.unit)} ${content.name}`).join(" · ")}</small>}{item.options && Object.entries(item.options).map(([name, value]) => <small className="order-option" key={name}>{name}: {value}</small>)}</span><b>{formatPrice(lineTotal(item.price, item.quantity))}</b></div>)}
+                      {order.sale && <div><span>{order.sale.name} sale</span><b>{order.sale.percent}% off, included</b></div>}
+                      {order.shippingFee !== undefined && <div><span>Shipping{order.shippingKm !== undefined ? ` · ${order.shippingKm} km` : ""}</span><b>{formatPrice(order.shippingFee)}</b></div>}
                       <div className="admin-order-total"><span>Total</span><b>{formatPrice(total)}</b></div>
                     </div>
                     {order.status === "Delivered" ? (
@@ -1276,14 +1458,14 @@ export default function AdminPage() {
                         <GiftQrCard
                           giftId={order.giftId}
                           recipientName={order.delivery?.recipientName.split(" ")[0]}
-                          messageCode={order.giftMessageCode}
                           compact
                           onPrint={() => { setPrintingOrderId(order.id); window.setTimeout(() => window.print(), 100); }}
                         />
                         <small className={`gift-open-state${order.giftOpenedAt ? " opened" : ""}`}>{order.giftOpenedAt ? `♥ Opened ${new Date(order.giftOpenedAt).toLocaleDateString()}` : "Not opened yet"}</small>
                         {order.giftReplyCount ? <small className="gift-open-state opened">✉ Thank-you sent ({order.giftReplyCount})</small> : null}
-                        <small className={`gift-open-state${order.giftRecipientNotifiedAt ? " opened" : ""}`}>{order.giftRecipientNotifiedAt ? `✆ Recipient texted ${new Date(order.giftRecipientNotifiedAt).toLocaleDateString()}` : "Recipient not texted"}</small>
-                        <span className="admin-qr-note">Print and attach to the parcel.</span>
+                        <small className={`gift-open-state${order.giftRecipientNotifiedAt ? " opened" : ""}`}>{order.giftRecipientNotifiedAt ? `✆ Recipient texted ${new Date(order.giftRecipientNotifiedAt).toLocaleDateString()}` : "Recipient not texted yet (sent when the driver accepts)"}</small>
+                        <small className={`gift-open-state${order.deliveryAcceptedAt ? " opened" : ""}`}>{order.deliveryAcceptedAt ? `🚚 Driver accepted ${new Date(order.deliveryAcceptedAt).toLocaleDateString()}` : order.deliveryPersonId ? "Waiting for the driver to accept" : "No driver assigned yet"}</small>
+                        <span className="admin-qr-note">Print and attach to the parcel. When the recipient scans it after delivery, we text them a code to open the message.</span>
                       </>
                     ) : (
                       <>

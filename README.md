@@ -25,6 +25,14 @@ Open `http://localhost:3000`.
   `database/migrations/` once, in order. Migration
   `006-gift-opened-and-order-notifications.sql` adds gift "opened" tracking
   and the new notification types.
+- **Shipping fee.** Set the initial price, the price per kilometre and the shop's
+  location in Admin → Shipping. Until then shipping is free.
+- **Holiday sale.** In Admin → Holiday sale choose the categories, the products to leave
+  out, the percent off, the dates, the wish and the template (the look). "Tell customers" sends a notification to every
+  customer, and an email if email is set up.
+- **Email.** Sale emails need `SMTP_USER`, `SMTP_PASSWORD` and `NEXT_PUBLIC_SITE_URL`
+  (the public address, for the links). With Gmail, use an app password from
+  https://myaccount.google.com/apppasswords. See `.env.example` for other mailboxes.
 - **Prices are in Ethiopian Birr.** Enter product prices in ETB in the admin.
   Buyers in Ethiopia see and pay ETB; buyers abroad see and pay the US dollar
   equivalent (see Payments below).
@@ -49,7 +57,12 @@ Open `http://localhost:3000`.
 - `SMS_PROVIDER=mock` sends no SMS and exposes development codes only outside
   production. For real phone verification and delivery codes, set
   `SMS_PROVIDER=afromessage` and configure the AfroMessage endpoint, token, and
-  sender values.
+  sender values. `AFROMESSAGE_SENDER` must be a sender name AfroMessage has
+  approved for your account, and `AFROMESSAGE_IDENTIFIER_ID` is the identifier
+  (short code) id from the dashboard; leave either empty to use the account
+  default. Before switching, check the token with
+  `node scripts/test-sms.mjs 0912345678`, which sends one SMS and prints
+  AfroMessage's full reply. Failed sends are logged as `[mesbo] SMS to … failed`.
 - Phone sign-up and Google sign-in both require a verified phone before
   checkout. Codes are HMAC-hashed in PostgreSQL, expire after ten minutes, and
   have attempt and resend limits.
@@ -68,7 +81,8 @@ Open `http://localhost:3000`.
   gift. No payment processor is connected; configure one before accepting
   payments or treating an order as paid.
 - Product and gift image/audio/video data is currently stored inline in
-  PostgreSQL. Gift messages are limited to roughly 2 MB and protected by a
+  PostgreSQL. GIFs and videos of products are rows in `product_media`, served by
+  `/api/product-media/…`. Gift messages are limited to roughly 2 MB and protected by a
   password hash, scheduled unlock time, recipient phone match, account
   verification, and password-attempt limits. Use private object storage
   instead of database blobs before production scale.
@@ -224,3 +238,39 @@ international `+251…` and are stored in E.164 form.
   Unpaid orders are held for 2 hours ("Pay now" in My orders), then cancelled
   and their stock returned.
 - Apply `database/migrations/010-chapa-payments-and-nbe-rates.sql`.
+
+## Help me choose a gift
+
+In **Admin → Products** and **Admin → Packages**, "Who is it a good gift for?" says which
+people each gift suits: sex, ages, who they are to the customer, occasions and what they
+love. Anything left alone means everyone; a package that isn't
+filled in is judged by the products in it. A package that matches the answers is always among
+the suggestions. **✨ Help me choose** on the shop asks the customer
+about the person and suggests up to 4 gifts. Wrong sex, age or relation, sold-out gifts and
+gifts over the budget are always left out. With `GEMINI_API_KEY` set, Google Gemini picks
+among up to 30 of the best matches and writes the reasons; the window tells the customer
+their answers are sent to Google. Each person can ask Gemini 8 times in 10 minutes (120 for
+all visitors together); after that, without a key or when Gemini fails, the built-in
+matching answers. Answers are not saved.
+
+## Music cards and song suggestions
+
+Admins add songs in **Admin → Music cards**: the file, title, artist, lyrics and the
+words for the gift note, grouped by the word cards as categories. By default only a
+clip is kept (at most half the song, the part the admin chooses; MP3 or WAV); "Keep
+the whole song" stores the file as uploaded. **Sync the lyrics with the song** records
+when each line starts, so the recipient's page highlights the lyrics as they're sung.
+
+When the customer adds a message at checkout, a pop-up offers a song for the
+recipient, and **✨ Suggest songs for my note** recommends up to 3 songs for what
+they wrote:
+
+- With `GEMINI_API_KEY` set (free key from Google AI Studio), Google Gemini reads the
+  note and picks songs with a short reason in English and Amharic. The page tells the
+  customer their note is sent to Google. Each customer can ask Gemini 8 times in 10
+  minutes. `GEMINI_MODEL` changes the model (default `gemini-flash-lite-latest`).
+- Without a key, when Gemini fails or after the limit, a built-in matcher finds
+  feeling words in the note (Amharic and English: ፍቅር, ናፍቆት, love, miss you,
+  congratulations, holidays, blessings…) and words shared with the songs.
+
+Only add songs you have the right to share.

@@ -1,3 +1,389 @@
+# Changes — Music cards: songs with lyrics to send with a gift
+
+- **✨ Songs that fit the note:** as soon as the customer finishes the gift note (or picks a word card), a pop-up asks "Send {name} a song that fits your note?" and shows up to 3 songs, with "See all songs" and "No, thanks". A "Suggest songs for my note" button under the note asks again after changes. Up to 3 songs that fit it, each with a short reason in English and Amharic. With GEMINI_API_KEY set, Google Gemini picks them (the pop-up says the note is sent to Google); without a key, or if Gemini fails, a built-in matcher that knows feeling words in both languages answers instead.
+- **"Help me choose" a gift:** the customer says who the gift is for (who they are, sex, age),
+  the occasion, what they love and the budget, and gets up to 4 gifts and packages with the
+  reason, in English or Amharic. Admin → Products and Admin → Packages have "Who is it a good
+  gift for?" (sex, all ages or from an age to an age, relation, occasions, interests). Gifts
+  that don't suit the person are left out by rule; Google Gemini picks among the rest when
+  `GEMINI_API_KEY` is set, otherwise the built-in matching does. Migration `025-gift-fit.sql`
+  (applied by the app itself).
+- **Holiday sale, set by the admin:** Admin → Holiday sale takes a holiday (one tap for the
+  coming ones), a percent off, the first and last day, and the categories on sale. Products
+  can be left out, and ready-made packages can be on sale too; all are picked from lists with a search. The shop then shows the usual price crossed out, "20% off" and a line
+  at the top. Prices go back by themselves. If prices change while a bag is open, the order
+  asks the customer to check the new total first. Orders remember the sale. Migration
+  `023-holiday-sale.sql` (applied by the app itself).
+- **Holiday sale slides on the main page:** at the top of the shop while a sale is on. With
+  one category on sale each slide is a product; with several, each slide is a category with
+  pictures of up to 4 of its products. They move by themselves and can be swiped.
+- **The sale in tilet, with a holiday wish:** the slides, the card in the account and the
+  products on sale have a woven Ethiopian border (green, gold and red). The admin can add a
+  wish such as "Merry Christmas! / መልካም የገና በዓል!" (filled in for each holiday); customers see
+  it with the slides, in their account, in the notification and in the email.
+- **Sale templates:** the admin chooses the look of the sale from template cards (Tilet,
+  Genna night, Adey Abeba, Timket blue, Moon and stars, Valentine), each with its own woven
+  border and colours. Picking a holiday suggests one. "My own" lets the admin
+  make a theme for any other holiday: one of six borders and three colours. The slides, the account card, the
+  products on sale and the email all follow it.
+- **"On sale" filter for customers:** a button next to price and sort shows only what is on
+  sale. It works together with the categories, the price and the search.
+- **Telling customers about the sale:** it shows at the top of the customer's account, and
+  "Tell customers" sends a notification and an email in Amharic and English, once per sale.
+  Emails have a "Stop sale emails" link. They need `SMTP_USER` and `SMTP_PASSWORD`. Migration
+  `024-sale-announcements.sql` (applied by the app itself).
+- **One main picture and up to three other sides:** the product form has a big box for the
+  main picture and boxes for side, back and close-up, each with "Main" (make it the main picture) and ×.
+  A main picture is now required (before, a stock photo was used). Customers tap the
+  small pictures on the product page to look at each side.
+- **A GIF from the photos, made by itself:** with two or more photos, the product form joins
+  them (main, side, back, close-up) into a GIF and shows a preview. Customers can choose
+  it on the product page: the small picture marked "GIF". It is remade when the photos
+  change. Products saved earlier get theirs the next time they are saved. Migration
+  `022-product-turn-gif.sql` (applied by the app itself).
+- **GIFs and short videos of products:** Admin → Products uploads them next to photos
+  (videos up to 30 seconds and 15 MB in MP4, MOV or WebM; GIFs up to 8 MB). Videos play silently while on screen, and with
+  sound when opened on the product page. They are stored as files of their own, so the
+  product list stays small. Migration `021-product-gifs-and-videos.sql`
+  (applied by the app itself).
+- **Shipping fee, set by the admin:** Admin → Shipping has an initial price, a price per
+  kilometre and a map pin for the shop. Each order pays initial price + price per km ×
+  the straight-line distance to the customer's pin. The checkout shows gifts, shipping
+  (with the km) and the total, and Chapa charges the total. With a price per km, the pin
+  is no longer optional. Both prices start at 0 (free shipping) until an admin sets them.
+  Orders keep the fee they were placed with. Migration `020-shipping-fee.sql` (applied
+  by the app itself).
+- **Easier to read on phones:** small text is larger on every page (nothing under 11px,
+  and typing boxes are 16px so iPhones do not zoom in). Gifts show one per row with a
+  bigger photo and + button, and "More to make them smile" does too. Delivery updates,
+  Admin tabs and the Sales page now fit narrow phones. Computers look the same; narrow windows use the menu button.
+- **Turn-by-turn steps on the delivery map:** in full screen, a green panel shows the
+  next turn ("In 200 m · Turn right onto Bole Road") and the one right after it. The
+  steps, distance and time update as the driver moves, and a new route is asked for only
+  when they leave the road. Written steps only: Navigate still opens Google Maps for
+  spoken directions and traffic.
+- **Full screen map for deliveries:** "⛶ Full screen map" on each delivery (and
+  "⛶ Full screen" on the map) covers the whole phone with the route, the distance and
+  time, and big Navigate, Call and Follow me buttons. Follow me keeps the driver in the
+  middle until they drag the map. Close it with ✕, the phone's Back button or Escape. A
+  short loss of signal no longer removes the route.
+- **One password change, not two:** after a delivery person replaces the temporary
+  password an admin gave them, they go straight to their deliveries. Before, they
+  stayed on the page and saw an empty password form again. Delivery accounts also
+  land on their deliveries when they sign in, not on the customer order page.
+- **Show / Hide on every password field:** sign in, sign up, reset, change password,
+  and the temporary password in Admin → Delivery.
+- **Admin → Music cards:** add songs (MP3 or WAV, up to 25 MB) with title, artist,
+  lyrics and words for the gift note.
+- **Only a clip is kept, at most half the song:** the admin picks the start and end
+  (or "First half", "Middle", "Second half") and plays the part before saving. The
+  server cuts it and stores only that clip; the rest is never saved or played, and
+  asking for more than half keeps half. MP3s are cut frame by frame at their original
+  quality (tags and the full-length header removed); WAVs get a short fade-in and
+  fade-out; the player fades the last seconds of every clip. Other formats (M4A, AAC…)
+  must be converted to MP3 to be trimmed. Admin shows each clip, e.g. "Clip 0:30–2:10
+  of 3:20".
+- **Or keep the whole song:** a "Keep the whole song (no trimming)" tick box stores the
+  file exactly as uploaded, in any audio format (MP3, M4A, AAC, OGG, WEBM, FLAC, WAV),
+  for songs the shop owns or is licensed to share in full. Admin shows "Whole song". The word cards (ፍቅር,
+  ናፍቆት, …) are the categories; "Use the card's words" copies a category's note.
+  Play, edit, replace the file, reorder, hide or delete. A song already sent with a
+  gift can't be deleted, only hidden, so its recipients can still play it.
+- **Shop:** a "Send a song with your gift" section with category chips (የፍቅር, የናፍቆት,
+  …), a player per song, its lyrics and "Send this song", which opens checkout at
+  the message step with the song chosen and its words on the note.
+- **Checkout:** opening "Add a message" pops up "🎶 Do you want to send a song to
+  {name}?". "Yes" opens the song picker (categories, a player and lyrics per song,
+  "Choose"); "No, thanks" goes on to the message. The message window shows the chosen
+  song with Change / Remove, or "Add a song for {name}". With a song, recording a
+  video or voice note is optional; a gift can carry a recording, a song, or both.
+- **Recipient:** after opening, the gift page plays the song with its lyrics following
+  along: the line being sung is highlighted and kept in the middle, and tapping a line
+  plays from there. It starts by itself when the gift has no recording.
+- **Admin → Music cards → Sync the lyrics with the song:** play the saved song and tap
+  (or press Space) as each line starts; the times are saved in the lyrics as
+  "[0:12.40] a line". Lyrics that aren't synced are spread over the song by line length.
+- **My orders** shows the song sent with each gift.
+- Database: `music_cards` table; `gifts.music_card_id`; a gift's recording columns may
+  be empty when it has a song (`database/migrations/017-music-cards.sql`, applied by
+  the app itself on start-up). Songs are stored in the database and stream with
+  byte ranges so phones can seek.
+- Only add songs and lyrics you have the right to share.
+# Changes — The home page picture shows the best sellers
+
+- The "A little something that says a lot" picture is now a slideshow of the 4
+  best-selling gifts of the last 30 days (90 days, then all time when there are too
+  few sales; topped up with the newest gifts). Only products on sale and in stock.
+- Each slide shows "★ Best seller this month" (or "this season" / "Best seller" /
+  "New in"), the gift's name and price, and links to the product. It changes every
+  5 s, pauses on hover or focus, has dots to pick a slide, and stays still for
+  visitors who prefer reduced motion. The old wrapped-gift photo shows until it loads.
+- `/api/products/bestsellers` shares only the order, never how many were sold, and
+  can be cached for 5 minutes.
+
+# Changes — Search and filters for customers and admins
+
+- **Shop:** a search box above the categories finds gifts by name, description,
+  category or label, in English or Amharic whichever language is shown ("roses" and
+  "ጽጌረዳ" find the same gifts). Plus a price filter (under 1,000 / 1,000–2,500 /
+  2,500–5,000 / over 5,000 birr, shown in the buyer's currency) and sorting (newest,
+  price low→high, high→low). They combine with the category chips; "Show all gifts"
+  clears everything when nothing matches.
+- **Admin → Products:** search by name, category, description or tag; filter by
+  category and by stock (low stock 1–3, sold out).
+- **Admin → Orders:** search by order number, customer (name, email, phone),
+  recipient (name, phone), city or address, product or tracking number; filter by
+  payment (paid, pay on delivery, waiting, cancelled). Works with Open/Delivered/All.
+- **Admin → Users:** search by name, email or phone (any format: 0911…, +251 911…)
+  and filter by role; searched on the server, so it covers every page.
+- **Admin → Delivery people:** search by name or phone.
+
+# Changes — Admin sales dashboard
+
+- **Admin → Sales** (new tab), for the last 30 days, 90 days, 12 months or all time:
+  - Tiles: products sold, orders, sales in birr, best category, best holiday, and
+    how many products are sold out right now.
+  - **Products sold per day** (per week past ~3 months), with orders and sales on hover.
+  - **Holidays that sell most** (all time): products sold in the 7 days up to
+    Enkutatash, Meskel, Genna, Timket, Valentine's Day, Adwa, Fasika, Eid al-Fitr
+    and Eid al-Adha, with how that compares to a usual week (e.g. "2.1× usual") and
+    each year's figure on hover. A holiday shows once its week has passed since the
+    first sale.
+  - **Categories that sell most**, with their share.
+  - Every chart has "Show as table"; colours work in light and dark mode.
+- Sales = paid orders plus orders placed to pay on delivery; unpaid online orders
+  and cancelled ones are left out. Days are Addis Ababa days.
+- Holiday dates: Ethiopian holidays by their Gregorian dates (moving a day in
+  Ethiopian leap years), Fasika calculated, Eid dates listed for 2023–2030 in
+  `app/lib/holidays.ts` (add later years there).
+
+# Changes — Automatic delivery updates and live tracking
+
+- **Assigning a driver** (Admin → order → Delivery person) texts them "new delivery
+  for you" with a link, and notifies them and the customer in the app.
+- **Driver accepts** → as before, plus the sender gets an SMS with a link to track
+  the delivery live.
+- **The delivery screen shares the driver's live location** by itself while they
+  have an accepted delivery on the way (every ~10 s, or after 40 m), and keeps the
+  screen awake where the browser allows. A bar shows that it's sharing, or why not.
+- **Automatic "nearly there" and "arrived"** from that position and the recipient's
+  map pin: within ~1 km the customer and admins are notified and the recipient is
+  texted to get ready; within ~150 m (with GPS precise to 200 m) it's "arrived".
+  Each happens once. Orders without a map pin skip these two steps.
+- **Live tracking for customers and admins** (My orders; Admin → "Track live"):
+  every step with its time (placed, paid, assigned, picked up, location confirmed,
+  nearly there, arrived, delivered, message opened, thank-you) and, while on the way,
+  a map with the driver's dot and the distance. It refreshes by itself. Customers
+  see the driver's first name; admins also see the phone number.
+- **Notifications arrive by themselves**: the bell (customers, admins and drivers)
+  checks every 30 s and shows a pop-up for anything new; "Turn on delivery alerts"
+  in the profile menu also shows phone/computer alerts while the site is open.
+  Admin's order list refreshes when something new happens; the driver's list
+  checks for new assignments every 30 s.
+- Fixed: the "gift has arrived" SMS still told recipients to type a gift code.
+- **Database:** `database/migrations/016-live-delivery-tracking.sql` (applied
+  automatically on start-up).
+
+# Changes — Admins make the word cards; anyone can use their words
+
+- **Admin → Word cards** (new tab): add, edit, hide/show, reorder (↑ ↓) and delete
+  the cards in "Say it the Ethiopian way". Each card has a title word, how it
+  sounds, the words for the gift note, their English meaning, the feeling and who
+  it's for (English and Amharic), a colour band and a symbol or emoji. A live
+  preview shows the card as customers will see it.
+- **The shop shows the admin's cards.** Tapping one still puts its words on the gift
+  note. The checkout's note field also has "Or use words from a card:" chips, so
+  anyone writing a note can use a card's words and still change them.
+- The six original cards are added the first time the table is created; deleting
+  one keeps it deleted. If the cards can't be loaded, the shop shows the six.
+- **Database:** `database/migrations/015-word-cards.sql` adds the `word_cards`
+  table. The app applies it itself on start-up.
+
+# Changes — New photo for "A little note from you"
+
+- The story section shows a wrapped bouquet of pink roses, with no people in it
+  (Unsplash, photo-1523693916903-027d144a2b7d, Unsplash License).
+- A real QR tag, black on white in both themes, sits on the photo with
+  "📱 Scan to hear me / ቃኝተው ይስሙኝ". It leads to the site's scan page.
+
+# Changes — Driver accepts the order; the QR scan texts the code that opens the gift
+
+- **The "on its way" SMS goes out when the delivery person accepts the order**, not
+  at payment. Admin still assigns the driver; the driver taps **Accept delivery**
+  on the delivery screen. That marks the order shipped, tells the sender and the
+  shop, and texts the recipient: "a gift from {sender} is on its way to you! Please
+  confirm or change the delivery location: <link>". Reassigning the order to another
+  driver means they have to accept it again.
+- **The SMS link only lets the recipient confirm or change the location.** It no
+  longer opens the gift, and the SMS no longer contains a gift code.
+- **At delivery, the QR asks for a code we text right then.** After the order is
+  delivered, scanning the QR shows "Your gift has arrived! 🎉" and "Text me the
+  code". We text a 6-digit code to the phone the gift was addressed to (valid 10
+  minutes, 5 tries, at most 3 codes per 15 minutes, 45 s between them). Entering it
+  opens the video or voice message, out of the mesob.
+- **After that first opening, the QR is the key.** Scanning it again, on any phone,
+  plays the message without a code. The mesob animation plays only the first time;
+  later scans go straight to the message, with the sender's photo and name above it,
+  and start playing (if the browser blocks autoplay with sound, one tap on play).
+- **The QR card never prints a code.**
+- **Database:** `database/migrations/014-driver-accepts-and-gift-open-codes.sql` adds
+  `orders.delivery_accepted_at` and the `gift_open_codes` table. The app applies it
+  itself on start-up.
+
+# Changes — The gift code opens the gift; it rises out of a mesob; text or voice thanks
+
+- **The SMS link only says a gift is coming.** `/m/<code>` remembers the gift code
+  in a cookie for that gift and opens a page in Amharic and English with emoji:
+  "ስጦታ እየመጣልዎ ነው! / A gift is on its way to you". The recipient confirms or
+  corrects the delivery location there. No sign-up and no text code are needed.
+- **After delivery, the code opens it.** When the delivery person marks the order
+  delivered, scanning the QR on the parcel asks for the gift code from the SMS.
+  Before delivery the gift can't be opened. A browser that already gave the code
+  just taps "ስጦታዬን ልክፈት · Open my gift". 10 wrong codes per hour per gift at most.
+- **The gift rises out of a mesob (መሶብ).** A woven basket sways in, its pointed
+  lid lifts away, and the gift photo rises out with the sender's profile picture
+  and name. The page then shows "From {sender}, with love", the photos, the note
+  and the video or voice message.
+- **Thank you in writing or by voice.** The recipient writes up to 1,000
+  characters, or records up to 5 minutes of voice (32 kbps, up to 6 MB). Video
+  thank-yous are no longer offered; old ones still play.
+- **No gift password any more.** Checkout no longer asks for one; the gift code
+  replaces it. The phone-and-password re-entry route is gone.
+- **The QR card prints the gift code only when no SMS was sent**, so the parcel
+  alone can't open the gift. Admin says which case applies.
+- **Fix:** the location API compared the order status with "Delivered", but the
+  database stores "delivered", so a delivered gift's location could still be changed.
+- **Database:** `database/migrations/013-gift-code-and-text-thanks.sql` lets a
+  thank-you have no recording (text only). The app applies it itself on start-up.
+# Changes — Recipient confirms the location; delivery map leads the driver there
+
+- **New SMS.** When the sender allows it, the recipient gets a text with their
+  gift code and a direct link, `/m/<code>`: "Please confirm where we should
+  deliver it … When it arrives, scan the QR code on the parcel to open your
+  message."
+- **Recipient confirms or corrects the spot.** On the gift page, after
+  confirming their phone with a text code, the recipient sees "Where should we
+  bring it?". It shows the sender's pin and address. They can confirm it, or
+  fix it with the map (search, current location, drag the pin) or the address
+  boxes. The name and phone can't be changed there, because the phone is how
+  the recipient is recognised. Changes are locked once the gift is delivered.
+  The sender, the admins and the assigned driver get a notification
+  ("… confirmed / changed the delivery location for order …").
+- **Map that leads the driver.** On the delivery screen, each order has
+  "📍 Map & route" and "➤ Navigate":
+  - **Map & route** shows the recipient's pin and the driver's live position,
+    with the road route, distance and travel time. It re-routes as they move.
+  - **Navigate** opens turn-by-turn directions in Google Maps on the phone.
+  - The screen says whether the recipient confirmed the spot or it's still the
+    sender's pin.
+- **Confirmed badge** on the Admin and My orders screens.
+- **Database.** `order_deliveries.location_confirmed_at` and a new
+  notification type. Run `database/migrations/012-recipient-confirms-location.sql`,
+  or let the app add them itself.
+- **Routing service.** Road routes come from the public OSRM demo server, which
+  is meant for light use. For a busy delivery team, use a paid routing service
+  (the URL is in `app/components/DeliveryRouteMap.tsx`).
+- **Only for gifts with a message.** Only orders with a gift message (and the
+  SMS allowed) have a gift code, so only their recipients can confirm the
+  location. Other orders use the sender's pin.
+
+# Changes — Gift catalogue with categories
+
+- **46 new gifts in 11 categories:** Flowers, Coffee & ceremony, Treats,
+  Habesha clothing, Jewelry, For him, Beauty & self-care, For the home,
+  Little keepsakes, For kids and Gift hampers. They include a full coffee
+  ceremony set, a clay jebena, sini cups, Yirgacheffe and Sidamo coffee,
+  an embroidered Habesha kemis (S–XL), Enkutatash flowers and a holiday feast
+  crate for Genna, Fasika or Eid. Prices are in birr. Cakes and hampers are
+  tagged "Addis Ababa only".
+- **One place to edit:** `scripts/gift-catalog.mjs` holds the whole catalogue
+  in English and Amharic. Run `node scripts/gift-catalog.mjs` and it writes
+  `database/seed-gift-catalog.sql` and `app/lib/i18n/am-catalog.ts`. Load the
+  SQL with `psql -f database/seed-gift-catalog.sql`. It is safe to run again
+  and doesn't change products that already exist, so edits made in Admin are
+  kept.
+- **Amharic product names and descriptions** now show in the shop, the bag,
+  the product page, My orders and the recipient's gift page. Products added
+  later in Admin show in English.
+- **Shop:** category chips follow a fixed gift order, and the shop shows 12
+  gifts at a time with a "Show more gifts" button.
+- **Photos:** all from Unsplash, free under the Unsplash License. Every link
+  was checked, and the traditional-clothing and coffee-ceremony photos were
+  checked by eye.
+
+# Changes — Delivery location on a map
+
+- **Pin the recipient's location.** Checkout has a map (OpenStreetMap,
+  starting over Addis Ababa). The customer zooms in and taps the exact spot,
+  drags the pin to adjust it, or uses "Use my current location". The pin is
+  optional, and the written address is still required.
+- **Search the map.** A search box above the map finds places by name in
+  English or Amharic ("Edna Mall", "መስቀል አደባባይ"), looking in Ethiopia
+  first. Picking a result zooms there and drops the pin, which the customer
+  then drags to the exact door. Searches run on Enter or the Search button,
+  not on every keystroke, as OpenStreetMap's rules ask.
+- **Address filled in for them.** After a pin is dropped, OpenStreetMap's
+  address lookup fills the street/landmark, sub-city and city boxes. It only
+  fills boxes the customer left empty; the city is replaced only while it
+  still shows the default "Addis Ababa".
+- **Where the pin shows.** The delivery screen, the Admin orders list and the
+  customer's My orders show a "📍 location" link. It opens the spot in Google
+  Maps on the phone, with directions available.
+- **Database.** `order_deliveries.latitude` / `longitude` (both or neither).
+  Run `database/migrations/011-delivery-map-pin.sql`, or let the app add them
+  on its next start.
+- **Map in dark mode.** The map tiles are darkened to match the dark theme.
+- **Third-party services.** Map tiles and the address lookup use
+  OpenStreetMap's free public servers, which are meant for light use. For a
+  busy shop, switch to a paid tile and geocoding provider (the URLs are in
+  `app/components/LocationPicker.tsx`).
+- New dependency: `leaflet` (with `@types/leaflet`).
+
+# Changes — Ethiopian feelings and Habesha photo
+
+- **"Say it the Ethiopian way".** A new home-page section between the shop and
+  the gift-message story, with six feeling cards: ፍቅር (love), ምስጋና
+  (gratitude), እንኳን ደስ አለዎት (congratulations), ናፍቆት (missing someone),
+  መልካም በዓል (holidays) and ምርቃት (blessing). Each shows the Amharic word, when
+  to use it and a short Amharic note. Clicking a card puts that note on the gift
+  message. If the bag has items, it opens checkout straight at the message
+  step. If the bag is empty, it asks the customer to pick a gift first. The
+  feelings live in `app/lib/feelings.ts`. Each card has a woven border band
+  inspired by tibeb, and the band keeps its colours in dark mode.
+- **Habesha friends photo.** The story section now shows a group of Ethiopian
+  friends in Addis Ababa. Photo by Imani Manyara on Unsplash
+  (https://unsplash.com/photos/GjpQMy_gFDM), under the Unsplash License.
+- `tKey("...")` (in `app/lib/i18n`) marks English text that is translated later
+  with `t(variable)`, so `scripts/check-translations.mjs` still finds it.
+
+# Changes — Dark theme and Amharic
+
+- **Dark theme.** A sun/moon switch in the header (and the mobile menu, and
+  the payment, gift and scanner pages). It follows the device's light/dark
+  setting until the visitor picks one, which is remembered in the browser.
+  A script in `<head>` applies it before the page paints, so there's no flash.
+- **How the dark colours are made.** `app/theme-dark.css` is generated from
+  `globals.css` by `node scripts/build-dark-theme.mjs`: every rule that sets a
+  colour gets a dark twin with the lightness flipped and the hue kept. QR
+  codes and the Ethiopian flag stripes are left as they are. **Run the script
+  again after changing colours in `globals.css`.**
+- **Amharic (አማርኛ).** An EN / አማ switch next to the theme switch. The choice
+  is kept in the `mesbo-lang` cookie, so pages, titles and `<html lang>` are
+  rendered in Amharic from the server. Covers the shop, product page, bag and
+  checkout, payment result, sign-in and account pages, My orders, the gift
+  message pages, the thank-you reply and the scanner. Admin and delivery
+  screens stay in English.
+- **How translation works.** Text goes through `t("English text")`; the
+  Amharic is in `app/lib/i18n/am.ts`, keyed by the English. Missing entries
+  fall back to English. Form errors, server errors and My orders
+  notifications are translated where they're shown (templated ones through
+  `amPatterns`). `node scripts/check-translations.mjs` lists text that has no
+  Amharic yet.
+- Noto Sans/Serif Ethiopic are loaded for Amharic letters; Latin text keeps
+  DM Sans and DM Serif Display.
+- Fix: the automatic schema upgrade in `db.ts` contained stray lines from a
+  SQL comment, so it failed and new orders couldn't be saved.
+
 # Changes — Chapa payments in ETB or USD (NBE rate)
 
 - **Chapa hosted checkout.** With `CHAPA_SECRET_KEY` set, placing an order
@@ -113,6 +499,22 @@ and an older code-only account setting a password (18 checks passed).
 
 # Changes — video recording and thank-you replies
 
+## Packages: Asbeza, Valentine and the customer's own
+
+- **Admin → Packages:** mix products into a package with one price (e.g. Asbeza: 5 kg tef, 2 kg shiro, 500 g berbere; Valentine: roses, candle, chocolate). The editor shows what the items cost separately and offers 5% off. Reorder, hide, show and delete; orders keep their own list of contents.
+- **Budget (Asbeza-style):** when the admin allows it, a customer types a budget (e.g. 3,000 birr) and the amounts scale to fit it, in each product's steps and at the package's discount; any budget left is spent a step at a time. Too small a budget shows the minimum. The shop and the server use the same calculation.
+- **Make your own package:** customers mix products, set amounts with − / +, name it ("For Mom") and add it to the bag. It costs what its items cost.
+- **Orders:** a package is one line priced per package, with its contents listed in My orders, Admin orders and the delivery screen. Its products' stock is checked and taken (and given back if an online payment is never completed). The server prices every package again.
+- **Sales:** packages appear as their own "Packages" row in sales by category.
+- **Database:** migration 019 (`packages`, `package_items`, and `package_id` / `package_contents` on order items) runs automatically.
+## Products sold by the kilogram (tef, shiro, berbere…)
+
+- **Admin → Products:** a new "Sold by" choice, the piece or the kilogram. For kg products the price is per kg, stock is in kg (to the gram, e.g. 12.5), and the admin picks the step customers buy in: 250 g, 500 g or 1 kg.
+- **Shop:** kg prices show "per kg". The product page has a weight picker (quick choices such as 500 g, 1 kg, 2 kg, 5 kg, plus − / +) and shows "120 birr per kg × 2.5 kg = 300 birr".
+- **Bag, checkout, My orders, Admin orders, delivery screen and the gift reveal** show the weight (e.g. 2.5 kg) and the line price is price × kg, rounded to the cent.
+- **Server checks:** amounts must be whole pieces or multiples of the product's step; stock is checked in kg; the order total is computed on the server.
+- **Sales figures:** a kg line counts as one product sold.
+- **Database:** migration 018 (decimal quantities, `sale_unit`, `unit_step`) runs automatically, now also before product lists load.
 ## Gifter: record a video
 - The gift composer now has **Record a video** next to **Record a voice note**
   and the file upload. Video opens a live camera preview first (with Flip

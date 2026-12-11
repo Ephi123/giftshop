@@ -5,12 +5,11 @@ import { requireRoles } from "../../lib/server/access";
 import { isGiftRecord } from "../../lib/gifts";
 import { formatGiftCode } from "../../lib/giftCode";
 import { newGiftCode } from "../../lib/server/giftCode";
-import { chapaConfigured } from "../../lib/server/chapa";
+import { chapaConfigured, chapaMinimum } from "../../lib/server/chapa";
 import { pricingFor } from "../../lib/server/pricing";
 import {
   addOrderPlacedNotification,
   cancelPendingOrder,
-  notifyGiftRecipient,
   releaseStalePendingOrders,
   siteOrigin,
   startChapaPayment,
@@ -20,14 +19,121 @@ import { ensureSchema, getDb } from "../../lib/server/db";
 import { normalizePhone } from "../../lib/server/accounts";
 import { firstError, hasErrors, limits, validateDelivery, validateGiftMessage } from "../../lib/validation";
 import type { GiftReply, ShopOrder } from "../../lib/shop";
+import { formatQuantity, isStoredQuantity, isValidQuantity, lineTotal, quantityStep, roundQuantity, soldByKg } from "../../lib/units";
+import { itemsTotal, packageLimits, scaleToBudget, type PackageContent, type ShopPackage } from "../../lib/packages";
+import { loadPackages } from "../../lib/server/packages";
+import { formatMoney } from "../../lib/money";
+import { percentOff, putOnSale } from "../../lib/holidaySale";
+import { loadActiveSale } from "../../lib/server/holidaySale";
+import { quoteShipping } from "../../lib/shipping";
+import { loadShippingRates } from "../../lib/server/shipping";
 
 const scrypt = promisify(scryptCallback);
 
 type OrderRequest = {
   items?: unknown;
+  packages?: unknown;
   delivery?: unknown;
   gift?: unknown;
+  /** The shipping fee (birr) the customer saw; the order is refused if it changed. */
+  shippingFee?: unknown;
+  /** What the customer saw the gifts cost (birr); the order is refused if prices changed. */
+  subtotal?: unknown;
 };
+
+// A package in the bag: an admin package (optionally scaled to a budget in birr), or
+// the customer's own named mix. The server prices both from current product prices.
+type RequestedPackage =
+  | { kind: "package"; packageId: string; budget?: number; quantity: number }
+  | { kind: "custom"; name: string; items: { productId: string; quantity: number }[]; quantity: number };
+
+type ResolvedPackage = { packageId: string | null; name: string; image: string; price: number; contents: PackageContent[]; quantity: number };
+
+type LockedProduct = { id: string; category_id: string; name: string; price: number; stock_quantity: number; is_active: boolean; regularPrice?: number; sale_unit: "piece" | "kg"; unit_step: number; image: string | null };
+
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function parsePackages(value: unknown): RequestedPackage[] | null {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > packageLimits.perOrder) return null;
+  const packages: RequestedPackage[] = [];
+  for (const raw of value) {
+    if (typeof raw !== "object" || raw === null) return null;
+    const entry = raw as Record<string, unknown>;
+    const quantity = entry.quantity;
+    if (typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1 || quantity > 20) return null;
+    if (entry.kind === "package") {
+      if (typeof entry.packageId !== "string" || !uuidPattern.test(entry.packageId)) return null;
+      const budget = entry.budget;
+      if (budget !== undefined && (typeof budget !== "number" || !Number.isFinite(budget) || budget <= 0 || budget > 1_000_000)) return null;
+      packages.push({ kind: "package", packageId: entry.packageId, ...(typeof budget === "number" ? { budget } : {}), quantity });
+    } else if (entry.kind === "custom") {
+      const name = typeof entry.name === "string" ? entry.name.replace(/\s+/g, " ").trim() : "";
+      if (!name || name.length > packageLimits.customName) return null;
+      if (!Array.isArray(entry.items) || entry.items.length === 0 || entry.items.length > packageLimits.items) return null;
+      const items: { productId: string; quantity: number }[] = [];
+      for (const rawItem of entry.items) {
+        const item = (typeof rawItem === "object" && rawItem !== null ? rawItem : {}) as Record<string, unknown>;
+        if (typeof item.productId !== "string" || !uuidPattern.test(item.productId) || !isStoredQuantity(item.quantity)) return null;
+        if (items.some((existing) => existing.productId === item.productId)) return null;
+        items.push({ productId: item.productId, quantity: item.quantity });
+      }
+      packages.push({ kind: "custom", name, items, quantity });
+    } else {
+      return null;
+    }
+  }
+  return packages;
+}
+
+/** Prices a requested package from the locked products, or says why it can't be ordered. */
+function resolvePackage(request: RequestedPackage, packageById: Map<string, ShopPackage>, products: Map<string, LockedProduct>): ResolvedPackage | { error: string; status: number } {
+  const contentOf = (product: LockedProduct, quantity: number): PackageContent => ({
+    productId: product.id, name: product.name, quantity, ...(product.sale_unit === "kg" ? { unit: "kg" as const } : {}),
+  });
+  if (request.kind === "package") {
+    const pkg = packageById.get(request.packageId);
+    if (!pkg || !pkg.items.length) return { error: "A package in your bag is no longer available.", status: 409 };
+    const lines: { product: LockedProduct; quantity: number }[] = [];
+    for (const line of pkg.items) {
+      const product = products.get(line.productId);
+      if (!product || !product.is_active) return { error: `${pkg.name} is no longer available: ${line.name} isn't on sale.`, status: 409 };
+      lines.push({ product, quantity: line.quantity });
+    }
+    let quantities = lines.map((line) => line.quantity);
+    let price = pkg.price;
+    if (request.budget !== undefined) {
+      if (!pkg.allowBudget) return { error: `${pkg.name} can't be scaled to a budget.`, status: 400 };
+      const scaled = scaleToBudget(
+        lines.map(({ product, quantity }) => ({ price: product.price, quantity, unit: product.sale_unit === "kg" ? "kg" as const : undefined, unitStep: product.unit_step })),
+        pkg.price,
+        request.budget,
+      );
+      if (!scaled.ok) return { error: `The smallest ${pkg.name} costs ${formatMoney(scaled.minimum, "ETB")}.`, status: 400 };
+      quantities = scaled.quantities;
+      price = scaled.price;
+    }
+    return {
+      packageId: pkg.id, name: pkg.name, image: pkg.image || lines[0].product.image || "", price,
+      contents: lines.map(({ product }, index) => contentOf(product, quantities[index])), quantity: request.quantity,
+    };
+  }
+  const lines: { product: LockedProduct; quantity: number }[] = [];
+  for (const item of request.items) {
+    const product = products.get(item.productId);
+    if (!product || !product.is_active) return { error: `A product in "${request.name}" is no longer available.`, status: 409 };
+    const sold = { saleUnit: product.sale_unit === "kg" ? "kg" as const : "piece" as const, unitStep: product.unit_step };
+    if (!isValidQuantity(item.quantity, sold)) {
+      return { error: soldByKg(sold) ? `Choose ${product.name} in steps of ${formatQuantity(quantityStep(sold), "kg")}.` : `Choose a whole number of ${product.name}.`, status: 400 };
+    }
+    lines.push({ product, quantity: item.quantity });
+  }
+  return {
+    packageId: null, name: request.name, image: lines[0].product.image || "",
+    price: itemsTotal(lines.map(({ product, quantity }) => ({ price: product.price, quantity }))),
+    contents: lines.map(({ product, quantity }) => contentOf(product, quantity)), quantity: request.quantity,
+  };
+}
 
 type RequestedItem = {
   productId: string;
@@ -44,15 +150,20 @@ type DeliveryInput = {
   region: string;
   postalCode: string;
   country: string;
+  latitude: number | null;
+  longitude: number | null;
 };
+
+const isCoordinate = (value: unknown, limit: number): value is number =>
+  typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= limit;
 
 function isStringRecord(value: unknown): value is Record<string, string> {
   return typeof value === "object" && value !== null && !Array.isArray(value) &&
     Object.values(value).every((item) => typeof item === "string");
 }
 
-function parseItems(value: unknown): RequestedItem[] | null {
-  if (!Array.isArray(value) || value.length === 0 || value.length > 50) return null;
+function parseItems(value: unknown, allowEmpty = false): RequestedItem[] | null {
+  if (!Array.isArray(value) || value.length > 50 || (value.length === 0 && !allowEmpty)) return null;
   const items: RequestedItem[] = [];
   for (const item of value) {
     if (typeof item !== "object" || item === null) return null;
@@ -60,9 +171,8 @@ function parseItems(value: unknown): RequestedItem[] | null {
     if (
       typeof record.productId !== "string" ||
       !/^[0-9a-f-]{36}$/i.test(record.productId) ||
-      typeof record.quantity !== "number" ||
-      !Number.isInteger(record.quantity) ||
-      record.quantity < 1 ||
+      !isStoredQuantity(record.quantity) ||
+      record.quantity > 100_000 ||
       !isStringRecord(record.options)
     ) {
       return null;
@@ -81,16 +191,26 @@ function parseDelivery(value: unknown): { delivery: DeliveryInput } | { error: s
     return { error: "Add the recipient's delivery details." };
   }
   const record = value as Record<string, unknown>;
-  const keys: (keyof DeliveryInput)[] = [
+  const keys = [
     "recipientName", "phone", "addressLine1", "addressLine2",
     "city", "region", "postalCode", "country",
-  ];
-  const delivery = Object.fromEntries(
-    keys.map((key) => [key, typeof record[key] === "string" ? String(record[key]).trim() : ""]),
-  ) as DeliveryInput;
+  ] as const;
+  const delivery = {
+    ...Object.fromEntries(keys.map((key) => [key, typeof record[key] === "string" ? String(record[key]).trim() : ""])),
+    latitude: null,
+    longitude: null,
+  } as DeliveryInput;
   const errors = validateDelivery(delivery);
   if (hasErrors(errors)) return { error: firstError(errors) };
   delivery.phone = normalizePhone(delivery.phone);
+  // The map pin is optional; it is kept only when both coordinates are valid.
+  if (record.latitude != null || record.longitude != null) {
+    if (!isCoordinate(record.latitude, 90) || !isCoordinate(record.longitude, 180)) {
+      return { error: "The map pin isn't valid. Move it or remove it and try again." };
+    }
+    delivery.latitude = Math.round(record.latitude * 1e6) / 1e6;
+    delivery.longitude = Math.round(record.longitude * 1e6) / 1e6;
+  }
   return { delivery };
 }
 
@@ -129,10 +249,12 @@ export async function GET(request: Request) {
     const orderResult = await getDb().query(
       `SELECT orders.id::text, orders.order_number, orders.status, orders.placed_at,
               orders.payment_status, orders.currency, orders.amount_due::float8 AS amount_due,
-              orders.subtotal::float8 AS subtotal, orders.exchange_rate::float8 AS exchange_rate,
+              orders.subtotal::float8 AS subtotal, orders.shipping_fee::float8 AS shipping_fee,
+              orders.sale_name, orders.sale_percent,
+              orders.shipping_km::float8 AS shipping_km, orders.exchange_rate::float8 AS exchange_rate,
               to_char(orders.exchange_rate_date, 'YYYY-MM-DD') AS exchange_rate_date, orders.paid_at,
               orders.tracking_number, orders.customer_id::text, users.display_name,
-              orders.delivery_person_id::text AS delivery_person_id,
+              orders.delivery_person_id::text AS delivery_person_id, orders.delivery_accepted_at,
               profiles.email, profiles.phone_e164,
               COALESCE((
                 SELECT auth_identities.provider::text
@@ -144,9 +266,12 @@ export async function GET(request: Request) {
               deliveries.recipient_name, deliveries.phone AS recipient_phone,
               deliveries.address_line_1, deliveries.address_line_2, deliveries.city,
               deliveries.region, deliveries.postal_code, deliveries.country,
+              deliveries.latitude, deliveries.longitude, deliveries.location_confirmed_at,
               gifts.id::text AS gift_id, gifts.recipient_name AS gift_recipient_name,
               gifts.note AS gift_note, gifts.unlock_at AS gift_unlock_at,
               gifts.media_type AS gift_media_type, gifts.media_file_name AS gift_media_name,
+              gift_songs.id::text AS gift_song_id, gift_songs.title AS gift_song_title,
+              gift_songs.artist AS gift_song_artist, gift_songs.audio_updated_at AS gift_song_version,
               gifts.opened_at AS gift_opened_at, gifts.message_code AS gift_message_code,
               gifts.recipient_notified_at AS gift_recipient_notified_at
          FROM orders
@@ -154,6 +279,7 @@ export async function GET(request: Request) {
          JOIN customer_profiles profiles ON profiles.user_id = orders.customer_id
          LEFT JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
          LEFT JOIN gifts ON gifts.order_id = orders.id
+         LEFT JOIN music_cards gift_songs ON gift_songs.id = gifts.music_card_id
          ${filter}
         ORDER BY orders.placed_at DESC`,
       isAdmin ? [] : [session.user.id],
@@ -163,7 +289,7 @@ export async function GET(request: Request) {
     const orderIds = orderResult.rows.map((row) => row.id);
     const itemResult = await getDb().query(
       `SELECT order_id::text, product_id::text AS id, product_name AS name,
-              unit_price::float8 AS price, quantity, image_reference AS image,
+              unit_price::float8 AS price, quantity::float8 AS quantity, sale_unit, image_reference AS image, package_contents,
               selected_options AS options
          FROM order_items WHERE order_id = ANY($1::uuid[]) ORDER BY created_at`,
       [orderIds],
@@ -176,6 +302,8 @@ export async function GET(request: Request) {
         name: item.name,
         price: Number(item.price),
         quantity: Number(item.quantity),
+        ...(item.sale_unit === "kg" ? { unit: "kg" as const } : {}),
+        ...(Array.isArray(item.package_contents) ? { contents: item.package_contents as PackageContent[] } : {}),
         image: item.image,
         options: item.options,
       });
@@ -200,6 +328,14 @@ export async function GET(request: Request) {
         });
         repliesByGift.set(reply.gift_id, current);
       }
+      // A written thank-you is read as soon as the sender sees it here (recordings
+      // count as seen when played). This answer still shows them as new.
+      if (!isAdmin) {
+        await getDb().query(
+          "UPDATE gift_replies SET seen_at = now() WHERE gift_id = ANY($1::uuid[]) AND media_type IS NULL AND seen_at IS NULL",
+          [giftIds],
+        ).catch(() => undefined);
+      }
     }
     const orders: ShopOrder[] = orderResult.rows.map((row) => ({
       id: row.id,
@@ -222,6 +358,10 @@ export async function GET(request: Request) {
           region: row.region,
           postalCode: row.postal_code,
           country: row.country,
+          ...(row.latitude != null && row.longitude != null
+            ? { latitude: Number(row.latitude), longitude: Number(row.longitude) }
+            : {}),
+          ...(row.location_confirmed_at ? { locationConfirmedAt: new Date(row.location_confirmed_at).toISOString() } : {}),
         },
       } : {}),
       ...(row.gift_id ? { giftId: row.gift_id } : {}),
@@ -235,18 +375,30 @@ export async function GET(request: Request) {
           recipient: row.gift_recipient_name,
           note: row.gift_note,
           unlockAt: new Date(row.gift_unlock_at).toISOString(),
-          mediaType: row.gift_media_type,
-          mediaName: row.gift_media_name,
+          mediaType: row.gift_media_type || null,
+          mediaName: row.gift_media_name || "",
+          ...(row.gift_song_id ? {
+            song: {
+              id: row.gift_song_id,
+              title: row.gift_song_title,
+              artist: row.gift_song_artist || "",
+              audioVersion: new Date(row.gift_song_version).getTime(),
+            },
+          } : {}),
           replies: repliesByGift.get(row.gift_id) || [],
         },
       } : {}),
       ...(row.delivery_person_id ? { deliveryPersonId: row.delivery_person_id } : {}),
+      ...(row.delivery_accepted_at ? { deliveryAcceptedAt: new Date(row.delivery_accepted_at).toISOString() } : {}),
       items: itemsByOrder.get(row.id) || [],
       status: `${row.status[0].toUpperCase()}${row.status.slice(1)}` as ShopOrder["status"],
       trackingNumber: row.tracking_number || "",
       paymentStatus: row.payment_status,
       currency: row.currency === "USD" ? "USD" : "ETB",
       amountDue: Number(row.amount_due ?? row.subtotal),
+      ...(Number(row.shipping_fee) > 0 ? { shippingFee: Number(row.shipping_fee) } : {}),
+      ...(row.sale_name && row.sale_percent ? { sale: { name: row.sale_name, percent: Number(row.sale_percent) } } : {}),
+      ...(row.shipping_km != null ? { shippingKm: Number(row.shipping_km) } : {}),
       ...(row.exchange_rate ? { exchangeRate: Number(row.exchange_rate) } : {}),
       ...(row.exchange_rate_date ? { exchangeRateDate: row.exchange_rate_date } : {}),
       ...(row.paid_at ? { paidAt: new Date(row.paid_at).toISOString() } : {}),
@@ -274,8 +426,9 @@ export async function POST(request: Request) {
   } catch {
     return NextResponse.json({ error: "Order details must be valid JSON." }, { status: 400 });
   }
-  const items = parseItems(body.items);
-  if (!items) {
+  const packageRequests = parsePackages(body.packages);
+  const items = parseItems(body.items ?? [], Boolean(packageRequests?.length));
+  if (!items || !packageRequests || (!items.length && !packageRequests.length)) {
     return NextResponse.json({ error: "Your bag is empty or contains an invalid item." }, { status: 400 });
   }
   const parsedDelivery = parseDelivery(body.delivery);
@@ -293,7 +446,6 @@ export async function POST(request: Request) {
   if (gift) {
     const giftErrors = validateGiftMessage({
       note: gift.note,
-      password: gift.password,
       unlockAt: gift.unlockAt,
       requireMedia: false,
     });
@@ -302,15 +454,23 @@ export async function POST(request: Request) {
     }
     gift.note = gift.note.trim();
     gift.mediaName = gift.mediaName.replace(/[^\p{L}\p{N} ._()-]/gu, "_").slice(0, 120) || "gift-message";
+    if (gift.songId !== undefined && !/^[0-9a-f-]{36}$/i.test(gift.songId)) {
+      return NextResponse.json({ error: "The chosen song is no longer available." }, { status: 400 });
+    }
   }
-  const giftContentType = gift?.mediaData.match(/^data:((?:video|audio)\/[a-z0-9.+-]+);base64,/i)?.[1];
-  if (gift && !giftContentType?.toLowerCase().startsWith(`${gift.mediaType}/`)) {
+  // A gift carries a recording, a song, or both.
+  const giftHasMedia = Boolean(gift?.mediaData);
+  if (gift && !giftHasMedia && !gift.songId) {
+    return NextResponse.json({ error: "Add a video or voice note, or choose a song." }, { status: 400 });
+  }
+  const giftContentType = giftHasMedia ? gift?.mediaData.match(/^data:((?:video|audio)\/[a-z0-9.+-]+);base64,/i)?.[1] : undefined;
+  if (gift && giftHasMedia && (!gift.mediaType || !giftContentType?.toLowerCase().startsWith(`${gift.mediaType}/`))) {
     return NextResponse.json({ error: "The attached gift media format is invalid." }, { status: 400 });
   }
 
   const quantities = new Map<string, number>();
   for (const item of items) {
-    quantities.set(item.productId, (quantities.get(item.productId) || 0) + item.quantity);
+    quantities.set(item.productId, roundQuantity((quantities.get(item.productId) || 0) + item.quantity));
   }
   await ensureSchema();
   const origin = siteOrigin(request);
@@ -318,38 +478,81 @@ export async function POST(request: Request) {
   void releaseStalePendingOrders(origin).catch(() => undefined);
   const payOnline = chapaConfigured();
   const pricing = await pricingFor(request.headers);
+  let shipping;
+  try {
+    shipping = quoteShipping(
+      await loadShippingRates(),
+      delivery.latitude !== null && delivery.longitude !== null ? { latitude: delivery.latitude, longitude: delivery.longitude } : null,
+    );
+  } catch {
+    return NextResponse.json({ error: "Your order couldn't be saved. Please try again in a moment." }, { status: 500 });
+  }
+  if (!shipping) {
+    return NextResponse.json({ error: "Pin the delivery spot on the map so we can work out the shipping fee." }, { status: 400 });
+  }
+  // Never charge a fee the customer didn't see (an admin may have just changed it).
+  if (shipping.fee !== (body.shippingFee ?? 0)) {
+    return NextResponse.json(
+      { error: `The shipping fee is now ${formatMoney(shipping.fee, "ETB")}. Check the new total and try again.` },
+      { status: 409 },
+    );
+  }
   const client = await getDb().connect();
   let orderId = "";
   let giftId: string | undefined;
   let giftCode: string | undefined;
   let orderNumber = "";
-  let subtotalEtb = 0;
+  let totalEtb = 0;
   try {
     await client.query("BEGIN");
+    // A holiday sale takes its percent off the products and packages it covers.
+    const sale = await loadActiveSale(client);
+    // Admin packages in the bag, and every product they or the customer's own packages hold.
+    const wantedPackages = [...new Set(packageRequests.flatMap((request) => (request.kind === "package" ? [request.packageId] : [])))];
+    const packageById = new Map((wantedPackages.length ? await loadPackages(client, { ids: wantedPackages, sale }) : []).map((pkg) => [pkg.id, pkg]));
+    const lockIds = new Set(quantities.keys());
+    for (const request of packageRequests) {
+      const ids = request.kind === "package" ? (packageById.get(request.packageId)?.items || []).map((item) => item.productId) : request.items.map((item) => item.productId);
+      ids.forEach((id) => lockIds.add(id));
+    }
     const productResult = await client.query(
-      `SELECT products.id::text, products.name, products.price::float8 AS price,
-              products.stock_quantity, products.is_active,
+      `SELECT products.id::text, products.category_id::text, products.name, products.price::float8 AS price,
+              products.stock_quantity::float8 AS stock_quantity, products.is_active,
+              products.sale_unit, products.unit_step::float8 AS unit_step,
               (SELECT image_url FROM product_images
                 WHERE product_id = products.id AND color_option_id IS NULL
                 ORDER BY is_primary DESC, position LIMIT 1) AS image
          FROM products
         WHERE products.id = ANY($1::uuid[])
         FOR UPDATE`,
-      [[...quantities.keys()]],
+      [[...lockIds]],
     );
-    const products = new Map(productResult.rows.map((product) => [product.id, product]));
+    const products = new Map(productResult.rows.map((product) => [product.id, putOnSale(product as LockedProduct, percentOff(sale, product.id, product.category_id))]));
+    // Price each package; its contents count against stock like any other item.
+    const packages: ResolvedPackage[] = [];
+    for (const request of packageRequests) {
+      const resolved = resolvePackage(request, packageById, products);
+      if ("error" in resolved) {
+        await client.query("ROLLBACK");
+        return NextResponse.json({ error: resolved.error }, { status: resolved.status });
+      }
+      packages.push(resolved);
+      for (const content of resolved.contents) {
+        quantities.set(content.productId, roundQuantity((quantities.get(content.productId) || 0) + content.quantity * resolved.quantity));
+      }
+    }
     for (const [productId, quantity] of quantities) {
       const product = products.get(productId);
       if (!product || !product.is_active) {
         await client.query("ROLLBACK");
         return NextResponse.json({ error: "A gift in your bag is no longer available." }, { status: 409 });
       }
-      if (quantity > product.stock_quantity) {
+      if (quantity > product.stock_quantity + 1e-9) {
         await client.query("ROLLBACK");
         return NextResponse.json(
-          { error: product.stock_quantity === 0
+          { error: product.stock_quantity <= 0
             ? `${product.name} has sold out.`
-            : `Only ${product.stock_quantity} ${product.name} remain in stock.` },
+            : `Only ${formatQuantity(product.stock_quantity, product.sale_unit)} ${product.name} remain in stock.` },
           { status: 409 },
         );
       }
@@ -358,6 +561,17 @@ export async function POST(request: Request) {
     for (const item of items) {
       const product = products.get(item.productId);
       if (!product) continue;
+      // Whole pieces, or multiples of the product's kg step (e.g. 0.5 kg).
+      const sold = { saleUnit: product.sale_unit, unitStep: product.unit_step };
+      if (!isValidQuantity(item.quantity, sold)) {
+        await client.query("ROLLBACK");
+        return NextResponse.json(
+          { error: soldByKg(sold)
+            ? `Choose ${product.name} in steps of ${formatQuantity(quantityStep(sold), "kg")}.`
+            : `Choose a whole number of ${product.name}.` },
+          { status: 400 },
+        );
+      }
       if (item.options.Color) {
         const color = await client.query(
           "SELECT 1 FROM product_color_options WHERE product_id = $1 AND name = $2",
@@ -380,36 +594,56 @@ export async function POST(request: Request) {
       }
     }
 
-    const subtotal = items.reduce((sum, item) => {
+    const subtotalSum = items.reduce((sum, item) => {
       const product = products.get(item.productId);
-      return sum + (product ? Number(product.price) * item.quantity : 0);
+      return sum + (product ? lineTotal(Number(product.price), item.quantity) : 0);
     }, 0);
-    subtotalEtb = subtotal;
+    const packagesSum = packages.reduce((sum, pkg) => sum + lineTotal(pkg.price, pkg.quantity), 0);
+    const subtotal = Math.round((subtotalSum + packagesSum) * 100) / 100;
+    // Never charge prices the customer didn't see (a sale may have just started or ended).
+    if (typeof body.subtotal === "number" && Math.abs(body.subtotal - subtotal) > 0.004) {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ error: "The prices in your bag have changed. Check the new total and try again." }, { status: 409 });
+    }
+    const bought: ({ regularPrice?: number } | undefined)[] = [
+      ...[...items, ...packageRequests.flatMap((request) => (request.kind === "custom" ? request.items : []))].map((item) => products.get(item.productId)),
+      ...wantedPackages.map((id) => packageById.get(id)),
+    ];
+    const orderSale = sale && bought.some((item) => item?.regularPrice) ? sale : null;
+    totalEtb = Math.round((subtotal + shipping.fee) * 100) / 100;
+    if (payOnline && convertFromEtb(totalEtb, pricing) < chapaMinimum) {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ error: `The smallest online payment is ${formatMoney(chapaMinimum, pricing.currency)}. Add another gift and try again.` }, { status: 400 });
+    }
     orderId = randomUUID();
     giftId = gift ? randomUUID() : undefined;
     orderNumber = `MB-${Date.now().toString().slice(-8)}-${randomBytes(2).toString("hex").toUpperCase()}`;
     await client.query(
       `INSERT INTO orders (id, customer_id, order_number, status, subtotal, currency, amount_due,
-                           exchange_rate, exchange_rate_date, buyer_country, payment_status)
-       VALUES ($1, $2, $3, 'placed', $4, $5, $6, $7, $8, $9, $10)`,
+                           exchange_rate, exchange_rate_date, buyer_country, payment_status, shipping_fee, shipping_km,
+                           sale_name, sale_percent)
+       VALUES ($1, $2, $3, 'placed', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
       [
         orderId, session.user.id, orderNumber, subtotal,
         payOnline ? pricing.currency : "ETB",
-        payOnline ? convertFromEtb(subtotal, pricing) : subtotal,
+        payOnline ? convertFromEtb(totalEtb, pricing) : totalEtb,
         payOnline ? pricing.etbPerUsd : null,
         payOnline ? pricing.rateDate : null,
         pricing.country,
         payOnline ? "pending" : "unpaid",
+        shipping.fee, shipping.km,
+        orderSale?.name ?? null, orderSale?.percent ?? null,
       ],
     );
     await client.query(
       `INSERT INTO order_deliveries
-         (order_id, recipient_name, phone, address_line_1, address_line_2, city, region, postal_code, country)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+         (order_id, recipient_name, phone, address_line_1, address_line_2, city, region, postal_code, country,
+          latitude, longitude)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
       [
         orderId, delivery.recipientName, delivery.phone, delivery.addressLine1,
         delivery.addressLine2, delivery.city, delivery.region, delivery.postalCode,
-        delivery.country,
+        delivery.country, delivery.latitude, delivery.longitude,
       ],
     );
     for (const item of items) {
@@ -417,12 +651,21 @@ export async function POST(request: Request) {
       if (!product) continue;
       await client.query(
         `INSERT INTO order_items
-           (order_id, product_id, product_name, unit_price, quantity, image_reference, selected_options)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+           (order_id, product_id, product_name, unit_price, quantity, image_reference, selected_options, sale_unit)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
         [
           orderId, item.productId, product.name, product.price, item.quantity,
-          product.image || "", JSON.stringify(item.options),
+          product.image || "", JSON.stringify(item.options), product.sale_unit === "kg" ? "kg" : "piece",
         ],
+      );
+    }
+    // A package is one line priced per package, with its contents listed.
+    for (const pkg of packages) {
+      await client.query(
+        `INSERT INTO order_items
+           (order_id, product_id, product_name, unit_price, quantity, image_reference, selected_options, sale_unit, package_id, package_contents)
+         VALUES ($1, NULL, $2, $3, $4, $5, '{}', 'piece', $6, $7)`,
+        [orderId, pkg.name, pkg.price, pkg.quantity, pkg.image, pkg.packageId, JSON.stringify(pkg.contents)],
       );
     }
     for (const [productId, quantity] of quantities) {
@@ -432,10 +675,18 @@ export async function POST(request: Request) {
       );
     }
     if (gift && giftId) {
-      const passwordHash = await hashGiftPassword(gift.password);
-      const mediaBase64 = gift.mediaData.split(",", 2)[1] || "";
-      const mediaSize = Buffer.from(mediaBase64, "base64").length;
-      if (!mediaSize || mediaSize > limits.giftMediaBytes) throw new Error("Attached media data is invalid.");
+      // The gift opens with its gift code now; the old password column gets an unguessable value.
+      const passwordHash = await hashGiftPassword(randomBytes(24).toString("base64url"));
+      const mediaBase64 = giftHasMedia ? gift.mediaData.split(",", 2)[1] || "" : "";
+      const mediaSize = giftHasMedia ? Buffer.from(mediaBase64, "base64").length : 0;
+      if (giftHasMedia && (!mediaSize || mediaSize > limits.giftMediaBytes)) throw new Error("Attached media data is invalid.");
+      if (gift.songId) {
+        const song = await client.query("SELECT 1 FROM music_cards WHERE id = $1 AND is_active", [gift.songId]);
+        if (!song.rowCount) {
+          await client.query("ROLLBACK");
+          return NextResponse.json({ error: "The chosen song is no longer available. Choose another one." }, { status: 409 });
+        }
+      }
       // A fresh code is checked first; 32^8 codes make a clash very unlikely.
       for (let attempt = 0; attempt < 5 && !giftCode; attempt += 1) {
         const candidate = newGiftCode();
@@ -446,12 +697,15 @@ export async function POST(request: Request) {
       await client.query(
         `INSERT INTO gifts
            (id, order_id, recipient_name, note, password_hash, unlock_at, media_type, media_content_type,
-            media_file_name, media_storage_key, media_data_base64, media_size_bytes, message_code, notify_recipient)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+            media_file_name, media_storage_key, media_data_base64, media_size_bytes, message_code, notify_recipient,
+            music_card_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
         [
-          giftId, orderId, delivery.recipientName, gift.note, passwordHash,
-          gift.unlockAt, gift.mediaType, giftContentType, gift.mediaName, `postgres:${giftId}`,
-          mediaBase64, mediaSize, giftCode, gift.notifyRecipient !== false,
+          giftId, orderId, delivery.recipientName, gift.note, passwordHash, gift.unlockAt,
+          giftHasMedia ? gift.mediaType : null, giftHasMedia ? giftContentType : null,
+          giftHasMedia ? gift.mediaName : null, giftHasMedia ? `postgres:${giftId}` : null,
+          giftHasMedia ? mediaBase64 : null, giftHasMedia ? mediaSize : null,
+          giftCode, gift.notifyRecipient !== false, gift.songId || null,
         ],
       );
     }
@@ -471,7 +725,7 @@ export async function POST(request: Request) {
     try {
       const checkoutUrl = await startChapaPayment(orderId, pricing, origin);
       return NextResponse.json(
-        { id: orderId, orderNumber, giftId, paymentRequired: true, checkoutUrl, currency: pricing.currency, amountDue: convertFromEtb(Number(subtotalEtb), pricing) },
+        { id: orderId, orderNumber, giftId, paymentRequired: true, checkoutUrl, currency: pricing.currency, amountDue: convertFromEtb(totalEtb, pricing) },
         { status: 201 },
       );
     } catch (paymentError) {
@@ -484,10 +738,10 @@ export async function POST(request: Request) {
     }
   }
 
-  // No online payment configured: the order stands as placed, unpaid.
-  const recipientNotified = gift && gift.notifyRecipient !== false ? await notifyGiftRecipient(orderId, origin) : false;
+  // No online payment configured: the order stands as placed, unpaid. The recipient is
+  // texted later, when a delivery person accepts the order.
   return NextResponse.json(
-    { id: orderId, orderNumber, giftId, paymentRequired: false, ...(giftCode ? { messageCode: formatGiftCode(giftCode), recipientNotified } : {}) },
+    { id: orderId, orderNumber, giftId, paymentRequired: false, ...(giftCode ? { messageCode: formatGiftCode(giftCode) } : {}) },
     { status: 201 },
   );
 }
