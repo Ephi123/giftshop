@@ -126,6 +126,9 @@ export type ShopOrder = {
   /** What the buyer pays in, and how much (prices and items are in ETB). */
   currency?: "ETB" | "USD";
   amountDue?: number;
+  /** Shipping in birr, included in amountDue, and the km it was charged for. */
+  shippingFee?: number;
+  shippingKm?: number;
   exchangeRate?: number;
   exchangeRateDate?: string;
   paidAt?: string;

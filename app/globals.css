@@ -1987,3 +1987,15 @@ html[data-theme="dark"] .viz-root { --viz-surface: #1b201c; --viz-ink: #efefef; 
   .category-row, .admin-tabs { flex-wrap: wrap; }
   .admin-toolbar > .button { flex: none; }
 }
+
+/* Shipping fee: checkout lines, order lines and Admin → Shipping. Colours are inherited. */
+.checkout-order-total.checkout-order-part { margin: 0; padding: 5px 0; border-top: 0; }
+.checkout-order-part b { font-size: var(--fs-13); font-weight: 500; text-align: right; }
+.gift-attach-heading ~ .checkout-order-part { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.gift-attach-heading ~ .checkout-order-part ~ .checkout-order-part { margin-top: 0; padding-top: 5px; border-top: 0; }
+.checkout-order-part + .checkout-order-total:not(.checkout-order-part) { margin-top: 7px; }
+.cart-summary > p.cart-shipping-note { margin-bottom: 0; }
+.customer-order-shipping { padding-bottom: 9px; }
+.shipping-editor { max-width: 620px; margin-top: 20px; }
+.shipping-examples { margin: 4px 0 8px; font-size: var(--fs-13); line-height: 1.7; }
+.shipping-note { margin: 0 0 14px; opacity: .75; font-size: var(--fs-12); line-height: 1.5; }

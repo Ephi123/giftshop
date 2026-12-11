@@ -1,6 +1,26 @@
 import { Pool } from "pg";
 import { DEFAULT_WORD_CARDS } from "../wordCards";
 
+// Shipping fee: initial price + price per km from the shop (migration 020).
+const SHIPPING_SQL = `
+CREATE TABLE IF NOT EXISTS shipping_settings (
+  -- One row only.
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  initial_price numeric(12, 2) NOT NULL DEFAULT 0 CHECK (initial_price >= 0),
+  price_per_km numeric(12, 2) NOT NULL DEFAULT 0 CHECK (price_per_km >= 0),
+  -- The shop: distances are measured from here.
+  latitude double precision CHECK (latitude BETWEEN -90 AND 90),
+  longitude double precision CHECK (longitude BETWEEN -180 AND 180),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CHECK ((latitude IS NULL) = (longitude IS NULL)),
+  CHECK (price_per_km = 0 OR latitude IS NOT NULL)
+);
+-- In birr, like subtotal. amount_due covers subtotal + shipping_fee in the buyer's currency.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_fee numeric(12, 2) NOT NULL DEFAULT 0 CHECK (shipping_fee >= 0);
+-- Straight-line distance charged for; empty when the distance didn't matter.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_km numeric(8, 1);
+`;
+
 // Songs admins add; each may sit under a word card as its category (migration 017).
 // Packages (migration 019).
 const PACKAGES_SQL = `
@@ -82,9 +102,13 @@ const GIFT_CONTENT_CHECK = `(media_type IS NOT NULL AND media_content_type IS NO
   OR (media_type IS NULL AND media_content_type IS NULL AND media_file_name IS NULL
      AND media_data_base64 IS NULL AND media_size_bytes IS NULL AND music_card_id IS NOT NULL)`;
 
+// Raise this with every schema change, so a dev server that is already running applies it too.
+const SCHEMA_VERSION = 20;
+
 const globalForPool = globalThis as typeof globalThis & {
   mesboPool?: Pool;
   mesboSchemaReady?: Promise<void>;
+  mesboSchemaVersion?: number;
 };
 
 export function getDb(): Pool {
@@ -107,7 +131,8 @@ export function getDb(): Pool {
  * so an installation that skipped that file keeps working. Safe to run repeatedly.
  */
 export function ensureSchema(): Promise<void> {
-  if (!globalForPool.mesboSchemaReady) {
+  if (!globalForPool.mesboSchemaReady || globalForPool.mesboSchemaVersion !== SCHEMA_VERSION) {
+    globalForPool.mesboSchemaVersion = SCHEMA_VERSION;
     globalForPool.mesboSchemaReady = (async () => {
       const client = await getDb().connect();
       try {
@@ -293,6 +318,8 @@ export function ensureSchema(): Promise<void> {
       await client.query(SOLD_BY_KG_SQL);
       // Admin packages and customers' own packages (migration 019).
       await client.query(PACKAGES_SQL);
+      // Shipping prices and the fee each order paid (migration 020).
+      await client.query(SHIPPING_SQL);
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK").catch(() => undefined);

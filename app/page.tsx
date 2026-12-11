@@ -32,6 +32,7 @@ import {
 import type { CartState, CustomerAccount, DeliveryAddress, DeliveryTextField, Product } from "./lib/shop";
 import LocationPicker, { type FoundAddress, type MapPoint } from "./components/LocationPicker";
 import { formatQuantity, lineTotal, quantityStep, roundQuantity, soldByKg } from "./lib/units";
+import { isShippingRates, quoteShipping, shippingNeedsPin, type ShippingRates } from "./lib/shipping";
 import PackagesSection from "./components/PackagesSection";
 import { packageCartStorageKey, packageOrderRequest, readPackageCart, savePackageCart, type PackageCartEntry } from "./lib/packages";
 const emptyDelivery: DeliveryAddress = {
@@ -125,6 +126,8 @@ export default function Home() {
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [mediaPreview, setMediaPreview] = useState("");
   const [notifyRecipient, setNotifyRecipient] = useState(true);
+  // The admin's shipping prices; null until loaded.
+  const [shippingRates, setShippingRates] = useState<ShippingRates | null>(null);
   const deliveryForm = useFormValidation(delivery, validateDelivery);
   // A song picked from the music cards; with one, the recording is optional.
   const [selectedSong, setSelectedSong] = useState<MusicCard | null>(null);
@@ -330,7 +333,25 @@ export default function Home() {
     (sum, item) => sum + lineTotal(item.product.price, item.line.quantity),
     0,
   ) + packageCart.reduce((sum, entry) => sum + lineTotal(entry.price, entry.quantity), 0)) * 100) / 100;
+  const deliveryPin: MapPoint | null = typeof delivery.latitude === "number" && typeof delivery.longitude === "number"
+    ? { latitude: delivery.latitude, longitude: delivery.longitude }
+    : null;
+  // null while the prices load or the delivery spot still has to be pinned.
+  const shipping = shippingRates ? quoteShipping(shippingRates, deliveryPin) : null;
+  const pinNeeded = shippingRates !== null && shippingNeedsPin(shippingRates);
+  const orderTotal = Math.round((cartTotal + (shipping?.fee ?? 0)) * 100) / 100;
   const bagEmpty = cartItems.length === 0 && packageCart.length === 0;
+
+  function loadShippingRates() {
+    void fetch("/api/shipping", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((rates: unknown) => { if (isShippingRates(rates)) setShippingRates(rates); })
+      .catch(() => undefined);
+  }
+  // Fresh prices each time the bag or the checkout opens.
+  useEffect(() => {
+    if (cartOpen || checkoutOpen) loadShippingRates();
+  }, [cartOpen, checkoutOpen]);
 
   function persistPackageCart(next: PackageCartEntry[]) {
     setPackageCart(next);
@@ -484,6 +505,16 @@ export default function Home() {
       setCheckoutError(t("Please fix the highlighted details."));
       return;
     }
+    if (!shipping) {
+      if (pinNeeded) {
+        setCheckoutError(t("Pin the delivery spot on the map so we can work out the shipping fee."));
+        document.getElementById("delivery-pin")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      } else {
+        setCheckoutError(t("The shipping fee couldn't be loaded. Please try again."));
+        loadShippingRates();
+      }
+      return;
+    }
     if (checkoutGift && Date.parse(checkoutGift.unlockAt) < Date.now() - 60_000) {
       setCheckoutError(t("Your message's unlock time has passed. Remove it and attach it again with a new time."));
       return;
@@ -509,9 +540,14 @@ export default function Home() {
             Object.entries(delivery).map(([key, value]) => [key, typeof value === "string" ? value.trim() : value]),
           ),
           ...(checkoutGift ? { gift: checkoutGift } : {}),
+          shippingFee: shipping?.fee ?? 0,
         }),
       });
-      if (!response.ok) throw new Error(t(await readApiError(response, "Your order couldn't be placed.")));
+      if (!response.ok) {
+        // The prices may have changed while the checkout was open.
+        loadShippingRates();
+        throw new Error(t(await readApiError(response, "Your order couldn't be placed.")));
+      }
       const order = await response.json() as { id: string; orderNumber: string; giftId?: string; recipientNotified?: boolean; paymentRequired?: boolean; checkoutUrl?: string };
       let cartCleared = true;
       try {
@@ -653,10 +689,6 @@ export default function Home() {
     resetComposerFields();
     setCheckoutError("");
   }
-
-  const deliveryPin: MapPoint | null = typeof delivery.latitude === "number" && typeof delivery.longitude === "number"
-    ? { latitude: delivery.latitude, longitude: delivery.longitude }
-    : null;
 
   // Fill in only the address boxes the customer left empty (or still at their defaults).
   function fillAddressFromMap(found: FoundAddress) {
@@ -999,7 +1031,7 @@ export default function Home() {
                     </div>
                   ))}
                 </div>
-                <div className="cart-summary"><div><span>{t("Subtotal")}</span><b>{price(cartTotal)}</b></div><p>{customer ? t("Add their delivery details before placing your order.") : t("Create an account and verify your phone before checkout.")}</p><button type="button" className="button button-dark checkout-button" onClick={beginCheckout}>{customer ? t("Add delivery details") : t("Sign in to checkout")} <span>↗</span></button><small>{pricing.onlinePayment ? (pricing.currency === "USD" ? t("Pay securely with Chapa in US dollars") : t("Pay securely with Chapa in birr")) : t("Online payment isn\u2019t connected yet")}</small></div>
+                <div className="cart-summary"><div><span>{t("Subtotal")}</span><b>{price(cartTotal)}</b></div>{shippingRates !== null && (shippingRates.initialPrice > 0 || shippingRates.pricePerKm > 0) && <p className="cart-shipping-note">{shippingRates.pricePerKm > 0 ? t("Shipping is added at checkout: {initial} + {perKm} per km.", { initial: price(shippingRates.initialPrice), perKm: price(shippingRates.pricePerKm) }) : t("Shipping is added at checkout: {initial}.", { initial: price(shippingRates.initialPrice) })}</p>}<p>{customer ? t("Add their delivery details before placing your order.") : t("Create an account and verify your phone before checkout.")}</p><button type="button" className="button button-dark checkout-button" onClick={beginCheckout}>{customer ? t("Add delivery details") : t("Sign in to checkout")} <span>↗</span></button><small>{pricing.onlinePayment ? (pricing.currency === "USD" ? t("Pay securely with Chapa in US dollars") : t("Pay securely with Chapa in birr")) : t("Online payment isn\u2019t connected yet")}</small></div>
               </>
             )}
           </aside>
@@ -1032,9 +1064,9 @@ export default function Home() {
                     ? <FieldError idPrefix="delivery" name="phone" message={deliveryForm.errors.phone} />
                     : <FieldHint>{checkoutGift ? t("They'll get the delivery code and gift link on this number.") : t("They'll get the delivery code on this number.")}</FieldHint>}
                 </label>
-                <div className="field-label full-width location-field">
-                  <span className="location-label">{t("Pin their location on the map")} <span>{t("OPTIONAL")}</span></span>
-                  <FieldHint>{t("Helps the delivery person find the exact door. We'll fill in the address below where we can.")}</FieldHint>
+                <div className="field-label full-width location-field" id="delivery-pin">
+                  <span className="location-label">{t("Pin their location on the map")}{!pinNeeded && <> <span>{t("OPTIONAL")}</span></>}</span>
+                  <FieldHint>{pinNeeded ? t("We use it to work out the shipping fee and to find the exact door. We'll fill in the address below where we can.") : t("Helps the delivery person find the exact door. We'll fill in the address below where we can.")}</FieldHint>
                   <LocationPicker
                     value={deliveryPin}
                     onChange={(point) => setDelivery((current) => ({ ...current, latitude: point?.latitude ?? null, longitude: point?.longitude ?? null }))}
@@ -1087,17 +1119,22 @@ export default function Home() {
                 </button>
               )}
 
-              <div className="checkout-order-total"><span>{cartCount === 1 ? t("1 item") : t("{count} items", { count: cartCount })} · {pricing.onlinePayment ? t("to pay") : t("subtotal")}</span><b>{price(cartTotal)}</b></div>
+              <div className="checkout-order-total checkout-order-part"><span>{cartCount === 1 ? t("1 item") : t("{count} items", { count: cartCount })}</span><b>{price(cartTotal)}</b></div>
+              <div className="checkout-order-total checkout-order-part" aria-live="polite">
+                <span>{t("Shipping")}{shipping?.km != null ? ` · ${t("{km} km", { km: shipping.km })}` : ""}</span>
+                <b>{shipping ? (shipping.fee > 0 ? price(shipping.fee) : t("Free")) : pinNeeded ? t("Pin the spot on the map") : t("Loading…")}</b>
+              </div>
+              <div className="checkout-order-total"><span>{pricing.onlinePayment ? t("Total to pay") : t("Total")}</span><b>{shipping ? price(orderTotal) : "—"}</b></div>
               {pricing.currency === "USD" && (
                 <p className="checkout-currency-note">
-                  {t("You're shopping from outside Ethiopia, so you pay in US dollars.")} {rateNote} {t("That is {amount}.", { amount: formatPrice(cartTotal) })}
+                  {t("You're shopping from outside Ethiopia, so you pay in US dollars.")} {rateNote} {t("That is {amount}.", { amount: formatPrice(orderTotal) })}
                 </p>
               )}
               {pricing.rateUnavailable && (
                 <p className="checkout-currency-note">{t("We couldn't load today's US dollar rate, so this order is priced in birr.")}</p>
               )}
               {checkoutError && <p className="form-error form-error-banner" role="alert">{checkoutError}</p>}
-              <SubmitButton busy={placingOrder} busyLabel={pricing.onlinePayment ? t("Opening secure payment…") : t("Placing your order…")} className="button button-dark place-order-button" arrow="↗">{pricing.onlinePayment ? t("Pay {amount} with Chapa", { amount: price(cartTotal) }) : t("Place order")}</SubmitButton>
+              <SubmitButton busy={placingOrder} busyLabel={pricing.onlinePayment ? t("Opening secure payment…") : t("Placing your order…")} className="button button-dark place-order-button" arrow="↗">{pricing.onlinePayment ? (shipping ? t("Pay {amount} with Chapa", { amount: price(orderTotal) }) : t("Pay with Chapa")) : t("Place order")}</SubmitButton>
               <p className="privacy-note">{pricing.onlinePayment
                 ? pricing.currency === "USD"
                   ? t("You'll finish paying on Chapa's secure page by card. Your order is confirmed once the payment goes through.")

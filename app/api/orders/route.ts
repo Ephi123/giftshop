@@ -23,6 +23,8 @@ import { formatQuantity, isStoredQuantity, isValidQuantity, lineTotal, quantityS
 import { itemsTotal, packageLimits, scaleToBudget, type PackageContent, type ShopPackage } from "../../lib/packages";
 import { loadPackages } from "../../lib/server/packages";
 import { formatMoney } from "../../lib/money";
+import { quoteShipping } from "../../lib/shipping";
+import { loadShippingRates } from "../../lib/server/shipping";
 
 const scrypt = promisify(scryptCallback);
 
@@ -31,6 +33,8 @@ type OrderRequest = {
   packages?: unknown;
   delivery?: unknown;
   gift?: unknown;
+  /** The shipping fee (birr) the customer saw; the order is refused if it changed. */
+  shippingFee?: unknown;
 };
 
 // A package in the bag: an admin package (optionally scaled to a budget in birr), or
@@ -241,7 +245,8 @@ export async function GET(request: Request) {
     const orderResult = await getDb().query(
       `SELECT orders.id::text, orders.order_number, orders.status, orders.placed_at,
               orders.payment_status, orders.currency, orders.amount_due::float8 AS amount_due,
-              orders.subtotal::float8 AS subtotal, orders.exchange_rate::float8 AS exchange_rate,
+              orders.subtotal::float8 AS subtotal, orders.shipping_fee::float8 AS shipping_fee,
+              orders.shipping_km::float8 AS shipping_km, orders.exchange_rate::float8 AS exchange_rate,
               to_char(orders.exchange_rate_date, 'YYYY-MM-DD') AS exchange_rate_date, orders.paid_at,
               orders.tracking_number, orders.customer_id::text, users.display_name,
               orders.delivery_person_id::text AS delivery_person_id, orders.delivery_accepted_at,
@@ -386,6 +391,8 @@ export async function GET(request: Request) {
       paymentStatus: row.payment_status,
       currency: row.currency === "USD" ? "USD" : "ETB",
       amountDue: Number(row.amount_due ?? row.subtotal),
+      ...(Number(row.shipping_fee) > 0 ? { shippingFee: Number(row.shipping_fee) } : {}),
+      ...(row.shipping_km != null ? { shippingKm: Number(row.shipping_km) } : {}),
       ...(row.exchange_rate ? { exchangeRate: Number(row.exchange_rate) } : {}),
       ...(row.exchange_rate_date ? { exchangeRateDate: row.exchange_rate_date } : {}),
       ...(row.paid_at ? { paidAt: new Date(row.paid_at).toISOString() } : {}),
@@ -465,12 +472,31 @@ export async function POST(request: Request) {
   void releaseStalePendingOrders(origin).catch(() => undefined);
   const payOnline = chapaConfigured();
   const pricing = await pricingFor(request.headers);
+  let shipping;
+  try {
+    shipping = quoteShipping(
+      await loadShippingRates(),
+      delivery.latitude !== null && delivery.longitude !== null ? { latitude: delivery.latitude, longitude: delivery.longitude } : null,
+    );
+  } catch {
+    return NextResponse.json({ error: "Your order couldn't be saved. Please try again in a moment." }, { status: 500 });
+  }
+  if (!shipping) {
+    return NextResponse.json({ error: "Pin the delivery spot on the map so we can work out the shipping fee." }, { status: 400 });
+  }
+  // Never charge a fee the customer didn't see (an admin may have just changed it).
+  if (shipping.fee !== (body.shippingFee ?? 0)) {
+    return NextResponse.json(
+      { error: `The shipping fee is now ${formatMoney(shipping.fee, "ETB")}. Check the new total and try again.` },
+      { status: 409 },
+    );
+  }
   const client = await getDb().connect();
   let orderId = "";
   let giftId: string | undefined;
   let giftCode: string | undefined;
   let orderNumber = "";
-  let subtotalEtb = 0;
+  let totalEtb = 0;
   try {
     await client.query("BEGIN");
     // Admin packages in the bag, and every product they or the customer's own packages hold.
@@ -566,22 +592,23 @@ export async function POST(request: Request) {
     }, 0);
     const packagesSum = packages.reduce((sum, pkg) => sum + lineTotal(pkg.price, pkg.quantity), 0);
     const subtotal = Math.round((subtotalSum + packagesSum) * 100) / 100;
-    subtotalEtb = subtotal;
+    totalEtb = Math.round((subtotal + shipping.fee) * 100) / 100;
     orderId = randomUUID();
     giftId = gift ? randomUUID() : undefined;
     orderNumber = `MB-${Date.now().toString().slice(-8)}-${randomBytes(2).toString("hex").toUpperCase()}`;
     await client.query(
       `INSERT INTO orders (id, customer_id, order_number, status, subtotal, currency, amount_due,
-                           exchange_rate, exchange_rate_date, buyer_country, payment_status)
-       VALUES ($1, $2, $3, 'placed', $4, $5, $6, $7, $8, $9, $10)`,
+                           exchange_rate, exchange_rate_date, buyer_country, payment_status, shipping_fee, shipping_km)
+       VALUES ($1, $2, $3, 'placed', $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
       [
         orderId, session.user.id, orderNumber, subtotal,
         payOnline ? pricing.currency : "ETB",
-        payOnline ? convertFromEtb(subtotal, pricing) : subtotal,
+        payOnline ? convertFromEtb(totalEtb, pricing) : totalEtb,
         payOnline ? pricing.etbPerUsd : null,
         payOnline ? pricing.rateDate : null,
         pricing.country,
         payOnline ? "pending" : "unpaid",
+        shipping.fee, shipping.km,
       ],
     );
     await client.query(
@@ -674,7 +701,7 @@ export async function POST(request: Request) {
     try {
       const checkoutUrl = await startChapaPayment(orderId, pricing, origin);
       return NextResponse.json(
-        { id: orderId, orderNumber, giftId, paymentRequired: true, checkoutUrl, currency: pricing.currency, amountDue: convertFromEtb(Number(subtotalEtb), pricing) },
+        { id: orderId, orderNumber, giftId, paymentRequired: true, checkoutUrl, currency: pricing.currency, amountDue: convertFromEtb(totalEtb, pricing) },
         { status: 201 },
       );
     } catch (paymentError) {

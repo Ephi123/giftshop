@@ -25,6 +25,8 @@ Open `http://localhost:3000`.
   `database/migrations/` once, in order. Migration
   `006-gift-opened-and-order-notifications.sql` adds gift "opened" tracking
   and the new notification types.
+- **Shipping fee.** Set the initial price, the price per kilometre and the shop's
+  location in Admin → Shipping. Until then shipping is free.
 - **Prices are in Ethiopian Birr.** Enter product prices in ETB in the admin.
   Buyers in Ethiopia see and pay ETB; buyers abroad see and pay the US dollar
   equivalent (see Payments below).

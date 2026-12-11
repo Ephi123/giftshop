@@ -76,7 +76,8 @@ export async function cancelPendingOrder(orderId: string) {
 type OrderForPayment = {
   id: string;
   order_number: string;
-  subtotal: string;
+  /** Birr: gifts plus the shipping fee. */
+  total: string;
   payment_status: string;
   display_name: string;
   email: string | null;
@@ -86,7 +87,7 @@ type OrderForPayment = {
 /** Starts a Chapa payment for an order in the buyer's currency and returns the checkout URL. */
 export async function startChapaPayment(orderId: string, pricing: Pricing, origin: string): Promise<string> {
   const result = await getDb().query<OrderForPayment>(
-    `SELECT orders.id::text, orders.order_number, orders.subtotal::text, orders.payment_status,
+    `SELECT orders.id::text, orders.order_number, (orders.subtotal + orders.shipping_fee)::text AS total, orders.payment_status,
             users.display_name, profiles.email, profiles.phone_e164
        FROM orders
        JOIN app_users users ON users.id = orders.customer_id
@@ -98,7 +99,7 @@ export async function startChapaPayment(orderId: string, pricing: Pricing, origi
   if (!order) throw new Error("Order not found.");
   if (order.payment_status !== "pending") throw new Error("This order isn't waiting for payment.");
 
-  const amount = convertFromEtb(Number(order.subtotal), pricing);
+  const amount = convertFromEtb(Number(order.total), pricing);
   if (!(amount > 0)) throw new Error("Nothing to pay for this order.");
   const txRef = `MESBO-${order.order_number}-${randomBytes(3).toString("hex").toUpperCase()}`.slice(0, 50);
   await getDb().query(

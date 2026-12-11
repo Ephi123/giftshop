@@ -10,7 +10,7 @@ import { musicAudioUrl } from "../lib/musicCards";
 import { usePreferences } from "../components/Preferences";
 import { FieldError, FieldHint, PasswordInput, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
 import { customerStorageKey, deliveryMapLink } from "../lib/shop";
-import { formatForBuyer, formatMoney } from "../lib/money";
+import { convertFromEtb, formatForBuyer, formatMoney } from "../lib/money";
 import {
   limits,
   validateConfirmation,
@@ -1018,9 +1018,15 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                   )}
                   {order.status === "Delivered" && <p className="delivered-banner">✓ {t("Delivered and confirmed by {name} with their phone code.", { name: order.delivery?.recipientName || t("the recipient") })}</p>}
                   {order.trackingNumber && <p className="tracking-info">{t("Carrier tracking:")} <b>{order.trackingNumber}</b></p>}
+                  {order.shippingFee !== undefined && (
+                    <div className="customer-order-total customer-order-shipping">
+                      <span>{t("Shipping")}{order.shippingKm !== undefined ? ` · ${t("{km} km", { km: order.shippingKm })}` : ""}</span>
+                      <b>{formatMoney(convertFromEtb(order.shippingFee, { currency: order.currency || "ETB", etbPerUsd: order.exchangeRate ?? null }), order.currency || "ETB")}</b>
+                    </div>
+                  )}
                   <div className="customer-order-total">
                     <span>{t("Order total")}{order.paymentStatus ? <small className={`payment-pill payment-${order.paymentStatus}`}>{t(paymentLabels[order.paymentStatus] || order.paymentStatus)}</small> : null}</span>
-                    <b>{formatMoney(order.amountDue ?? order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), 0), order.currency || "ETB")}</b>
+                    <b>{formatMoney(order.amountDue ?? order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), order.shippingFee ?? 0), order.currency || "ETB")}</b>
                   </div>
                   {order.currency === "USD" && order.exchangeRate && (
                     <p className="order-rate-note">{t("Charged in US dollars at the National Bank of Ethiopia rate of {rate} per USD{date}.", { rate: formatMoney(order.exchangeRate, "ETB"), date: order.exchangeRateDate ? ` (${order.exchangeRateDate})` : "" })}</p>
