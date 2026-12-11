@@ -5,6 +5,11 @@
   and typing boxes are 16px so iPhones do not zoom in). Gifts show one per row with a
   bigger photo and + button, and "More to make them smile" does too. Delivery updates,
   Admin tabs and the Sales page now fit narrow phones. Computers look the same; narrow windows use the menu button.
+- **Turn-by-turn steps on the delivery map:** in full screen, a green panel shows the
+  next turn ("In 200 m · Turn right onto Bole Road") and the one right after it. The
+  steps, distance and time update as the driver moves, and a new route is asked for only
+  when they leave the road. Written steps only: Navigate still opens Google Maps for
+  spoken directions and traffic.
 - **Full screen map for deliveries:** "⛶ Full screen map" on each delivery (and
   "⛶ Full screen" on the map) covers the whole phone with the route, the distance and
   time, and big Navigate, Call and Follow me buttons. Follow me keeps the driver in the

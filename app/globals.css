@@ -1940,6 +1940,22 @@ html[data-theme="dark"] .viz-root { --viz-surface: #1b201c; --viz-ink: #efefef; 
 .route-map-full .location-actions > * { display: flex; flex: 1; align-items: center; justify-content: center; min-height: 48px; padding: 8px 6px; font-size: var(--fs-14); text-align: center; white-space: nowrap; }
 .route-map-full .location-actions a { text-decoration: none; }
 .route-map-full .location-actions a.route-navigate, html[data-theme="dark"] .route-map-full .location-actions a.route-navigate { border-color: #2f6fd6; background: #2f6fd6; color: #fff; }
+/* The next turn, readable at a glance on a phone holder. */
+.route-map-turn { display: flex; align-items: center; gap: 14px; padding: 11px 14px; border-radius: 10px; background: #1f5a3c; color: #fff; }
+.route-map-turn-icon { flex: none; width: 38px; font: 600 36px/1 var(--sans); text-align: center; }
+.route-map-turn > div { min-width: 0; }
+.route-map-turn .route-map-turn-icon, .customer-delivery-address .route-map-turn b, .customer-delivery-address .route-map-turn p, .customer-delivery-address .route-map-turn small { color: #fff !important; letter-spacing: 0; }
+.customer-delivery-address .route-map-turn b { display: block; margin: 0; font-size: 21px; line-height: 1.2; }
+.customer-delivery-address .route-map-turn p { margin: 1px 0 0; font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; }
+.customer-delivery-address .route-map-turn small { display: block; margin-top: 3px; font-size: var(--fs-13); opacity: .85; }
+/* Phone held sideways: directions on the left, map on the right. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .route-map-full { display: grid; grid-template-columns: minmax(250px, 36%) 1fr; grid-template-rows: repeat(6, auto) 1fr; gap: 8px 12px; padding-right: 0; }
+  .route-map-full > * { grid-column: 1; }
+  .route-map-full .route-map-frame { grid-column: 2; grid-row: 1 / -1; margin: -10px 0 -12px; }
+  .route-map-full .route-map-source { display: none; }
+  .route-map-full .location-actions { flex-wrap: wrap; }
+}
 
 /* Phones: every box you type in is 16px, or iPhones zoom the page when it is tapped. */
 @media (max-width: 650px) {

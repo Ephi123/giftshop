@@ -4,10 +4,13 @@ import "leaflet/dist/leaflet.css";
 import { useEffect, useRef, useState } from "react";
 import type { LatLngTuple, Map as LeafletMap, Marker, Polyline } from "leaflet";
 import type { MapPoint } from "./LocationPicker";
+import { nextTurn, progressOn, readRoute } from "../lib/directions";
+import type { OsrmRoute, RoadRoute } from "../lib/directions";
 
 // For delivery people: the recipient's pinned spot, their own live position, and
 // the road route between them. Routing uses the public OSRM demo server (fine for
-// light use); turn-by-turn navigation is handed to the phone's maps app.
+// light use). Written steps are shown here; spoken navigation is handed to the
+// phone's maps app.
 
 type Props = {
   destination: MapPoint;
@@ -19,9 +22,12 @@ type Props = {
   startFull?: boolean;
 };
 
-type RouteInfo = { meters: number; seconds: number; byRoad: boolean };
+type RouteInfo = { meters: number; seconds: number; byRoad: boolean; next: ReturnType<typeof nextTurn> };
 
+// Without a road route, try again after this much movement. With one, only ask for
+// a new route once the driver has clearly left it.
 const RE_ROUTE_AFTER_METERS = 150;
+const OFF_ROUTE_METERS = 60;
 
 function distanceMeters(a: MapPoint, b: MapPoint): number {
   const rad = Math.PI / 180;
@@ -31,14 +37,13 @@ function distanceMeters(a: MapPoint, b: MapPoint): number {
   return 2 * 6_371_000 * Math.asin(Math.sqrt(h));
 }
 
-async function roadRoute(from: MapPoint, to: MapPoint, signal: AbortSignal): Promise<{ line: LatLngTuple[]; meters: number; seconds: number } | null> {
-  const url = `https://router.project-osrm.org/route/v1/driving/${from.longitude},${from.latitude};${to.longitude},${to.latitude}?overview=full&geometries=geojson`;
+async function roadRoute(from: MapPoint, to: MapPoint, signal: AbortSignal): Promise<RoadRoute | null> {
+  const url = `https://router.project-osrm.org/route/v1/driving/${from.longitude},${from.latitude};${to.longitude},${to.latitude}?overview=full&geometries=geojson&steps=true`;
   const response = await fetch(url, { signal });
   if (!response.ok) return null;
-  const data = await response.json() as { routes?: { distance: number; duration: number; geometry: { coordinates: [number, number][] } }[] };
+  const data = await response.json() as { routes?: OsrmRoute[] };
   const route = data.routes?.[0];
-  if (!route) return null;
-  return { line: route.geometry.coordinates.map(([lon, lat]) => [lat, lon]), meters: route.distance, seconds: route.duration };
+  return route ? readRoute(route) : null;
 }
 
 export function directionsLink(destination: MapPoint): string {
@@ -61,6 +66,9 @@ export default function DeliveryRouteMap({ destination, recipientName, confirmed
   const watch = useRef<number | null>(null);
   const routedFrom = useRef<MapPoint | null>(null);
   const request = useRef<AbortController | null>(null);
+  const routing = useRef(false);
+  const road = useRef<RoadRoute | null>(null);
+  const progress = useRef(0);
   const [tracking, setTracking] = useState(false);
   const [route, setRoute] = useState<RouteInfo | null>(null);
   const [message, setMessage] = useState("");
@@ -193,8 +201,27 @@ export default function DeliveryRouteMap({ destination, recipientName, confirmed
       : { color: "#2f6fd6", weight: 3, opacity: .7, dashArray: "6 8" }).addTo(map.current);
   }
 
+  /** Moves the driver along the route; returns how far from it they are. */
+  function followRoad(here: MapPoint): number {
+    const current = road.current;
+    if (!current) return Infinity;
+    const { at, offRoute } = progressOn(current, here, progress.current);
+    if (offRoute <= OFF_ROUTE_METERS) {
+      progress.current = at;
+      const left = Math.max(0, current.meters - at);
+      setRoute({
+        meters: left,
+        seconds: current.meters ? current.seconds * (left / current.meters) : 0,
+        byRoad: true,
+        next: nextTurn(current, at),
+      });
+    }
+    return offRoute;
+  }
+
   async function updateRoute(from: MapPoint, fit: boolean) {
     routedFrom.current = from;
+    routing.current = true;
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
@@ -204,12 +231,17 @@ export default function DeliveryRouteMap({ destination, recipientName, confirmed
       if (controller.signal.aborted) return;
       if (found) {
         drawLine(found.line, true);
-        setRoute({ meters: found.meters, seconds: found.seconds, byRoad: true });
+        road.current = found;
+        progress.current = 0;
+        setRoute({ meters: found.meters, seconds: found.seconds, byRoad: true, next: nextTurn(found, 0) });
       } else throw new Error("no route");
     } catch {
       if (controller.signal.aborted) return;
       drawLine(straight, false);
-      setRoute({ meters: distanceMeters(from, destination), seconds: 0, byRoad: false });
+      road.current = null;
+      setRoute({ meters: distanceMeters(from, destination), seconds: 0, byRoad: false, next: null });
+    } finally {
+      if (request.current === controller) routing.current = false;
     }
     if (fit && map.current && line.current) map.current.fitBounds(line.current.getBounds(), { padding: [36, 36] });
   }
@@ -238,8 +270,13 @@ export default function DeliveryRouteMap({ destination, recipientName, confirmed
           }).addTo(map.current);
         }
         if (followingRef.current) map.current.panTo([here.latitude, here.longitude]);
-        // Re-route only after real movement, to stay gentle on the routing server.
-        if (first || !routedFrom.current || distanceMeters(routedFrom.current, here) > RE_ROUTE_AFTER_METERS) {
+        const offRoute = followRoad(here);
+        // Ask for a route only when it's needed, to stay gentle on the routing server.
+        const moved = routedFrom.current ? distanceMeters(routedFrom.current, here) : Infinity;
+        const needed = road.current
+          ? offRoute > Math.max(OFF_ROUTE_METERS, Math.min(position.coords.accuracy, 150)) && moved > 40
+          : moved > RE_ROUTE_AFTER_METERS;
+        if (first || (needed && !routing.current)) {
           void updateRoute(here, first && !followingRef.current);
           first = false;
         }
@@ -265,6 +302,9 @@ export default function DeliveryRouteMap({ destination, recipientName, confirmed
     line.current?.remove();
     line.current = null;
     routedFrom.current = null;
+    road.current = null;
+    routing.current = false;
+    progress.current = 0;
     setTracking(false);
     setRoute(null);
     setMessage("");
@@ -272,6 +312,7 @@ export default function DeliveryRouteMap({ destination, recipientName, confirmed
   }
 
   const arrived = route !== null && route.meters < 60;
+  const next = route?.next;
 
   return (
     <div ref={wrapper} className={`route-map${full ? " route-map-full" : ""}`} role={full ? "dialog" : undefined} aria-modal={full || undefined} aria-label={full ? `Map to ${recipientName}` : undefined}>
@@ -279,6 +320,16 @@ export default function DeliveryRouteMap({ destination, recipientName, confirmed
         <div className="route-map-top">
           <div><b>{recipientName}</b>{address && <span>{address}</span>}</div>
           <button type="button" className="location-button" onClick={closeFull}>✕ Close</button>
+        </div>
+      )}
+      {full && next && !arrived && (
+        <div className="route-map-turn">
+          <span className="route-map-turn-icon" aria-hidden="true">{next.turn.icon}</span>
+          <div>
+            <b>{next.meters < 25 ? "Now" : `In ${formatDistance(next.meters)}`}</b>
+            <p aria-live="polite">{next.turn.text}</p>
+            {next.then && <small>Then: {next.then.text}</small>}
+          </div>
         </div>
       )}
       <p className={`route-map-source${confirmed ? " confirmed" : ""}`}>
