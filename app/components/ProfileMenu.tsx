@@ -4,19 +4,20 @@ import { useEffect, useRef, useState } from "react";
 import { signOut, useSession } from "next-auth/react";
 import { usePreferences } from "./Preferences";
 
-export default function ProfileMenu() {
+/** onNewReplies: how many thank-you replies the customer hasn't heard or read yet. */
+export default function ProfileMenu({ onNewReplies }: { onNewReplies?: (count: number) => void }) {
   const { data: session, status } = useSession();
   const { t, lang } = usePreferences();
   const user = session?.user;
   const [unreadCount, setUnreadCount] = useState(0);
   const [notificationError, setNotificationError] = useState(false);
   // The newest notification, shown as a pop-up when it arrives.
-  const [toast, setToast] = useState<{ id: string; message: string } | null>(null);
+  const [toast, setToast] = useState<{ id: string; message: string; link: string } | null>(null);
   const [alerts, setAlerts] = useState<NotificationPermission | "unsupported">("unsupported");
   const lastUnread = useRef<number | null>(null);
   const roles = user?.roles || [];
-  const hasBell = roles.includes("customer") || roles.includes("admin") || roles.includes("delivery");
-  const bellLink = roles.includes("admin") ? "/admin" : roles.includes("delivery") && !roles.includes("customer") ? "/delivery" : "/account/orders";
+  const hasBell = roles.includes("customer") || roles.includes("admin") || roles.includes("delivery") || roles.includes("service_owner");
+  const bellLink = roles.includes("admin") ? "/admin" : roles.includes("customer") ? "/account/orders" : roles.includes("service_owner") ? "/service-owner" : "/delivery";
 
   useEffect(() => {
     setAlerts(typeof window !== "undefined" && "Notification" in window ? Notification.permission : "unsupported");
@@ -34,14 +35,17 @@ export default function ProfileMenu() {
       const response = await fetch("/api/notifications", { cache: "no-store" });
       const list: unknown = await response.json();
       if (!response.ok || !Array.isArray(list)) return;
-      const newest = (list as { id: string; message: string; messageAm: string | null; readAt: string | null }[]).find((item) => !item.readAt);
+      const newest = (list as { id: string; message: string; messageAm: string | null; eventType?: string; readAt: string | null }[]).find((item) => !item.readAt);
       if (!newest || !active) return;
       const message = (lang === "am" && newest.messageAm) || newest.message;
-      setToast({ id: newest.id, message });
+      const link = newest.eventType === "gift_replied" && roles.includes("customer") ? "/account/messages"
+        : (newest.eventType === "service_booked" || newest.eventType === "service_gift_arrived") && roles.includes("service_owner") ? "/service-owner"
+          : bellLink;
+      setToast({ id: newest.id, message, link });
       if ("Notification" in window && Notification.permission === "granted" && document.visibilityState !== "visible") {
         try {
           const alert = new Notification("Mesbo", { body: message, tag: newest.id, icon: "/favicon.ico" });
-          alert.onclick = () => { window.focus(); window.location.assign(bellLink); };
+          alert.onclick = () => { window.focus(); window.location.assign(link); };
         } catch {
           // Some phones only allow alerts from an installed app; the pop-up still shows.
         }
@@ -64,6 +68,7 @@ export default function ProfileMenu() {
         if (lastUnread.current !== null && count > lastUnread.current) void showNewest().catch(() => undefined);
         lastUnread.current = count;
         setUnreadCount(count);
+        onNewReplies?.("newReplies" in result && typeof result.newReplies === "number" ? result.newReplies : 0);
         setNotificationError(false);
       } catch {
         if (active) setNotificationError(true);
@@ -118,7 +123,7 @@ export default function ProfileMenu() {
       {toast && (
         <div className="notification-toast" role="status" aria-live="polite">
           <span aria-hidden="true">🔔</span>
-          <a href={bellLink} onClick={() => setToast(null)}>{t(toast.message)}</a>
+          <a href={toast.link} onClick={() => setToast(null)}>{t(toast.message)}</a>
           <button type="button" aria-label={t("Close")} onClick={() => setToast(null)}>×</button>
         </div>
       )}
@@ -158,6 +163,8 @@ export default function ProfileMenu() {
               <span>{t("Order tracking & notifications")}</span>
             </a>
           )}
+          {user.roles.includes("service_owner") && <a href="/service-owner">{t("My services")}</a>}
+          {user.roles.includes("customer") && <a href="/account/messages">{t("Gift messages")}</a>}
           {alerts === "default" && (
             <button type="button" className="profile-menu-alerts" onClick={() => void turnOnAlerts()}>
               🔔 {t("Turn on delivery alerts")}

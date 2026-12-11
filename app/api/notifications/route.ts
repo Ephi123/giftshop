@@ -3,19 +3,25 @@ import { requireRoles } from "../../lib/server/access";
 import { getDb } from "../../lib/server/db";
 
 export async function GET(request: Request) {
-  const access = await requireRoles("customer", "admin", "delivery");
+  const access = await requireRoles("customer", "admin", "delivery", "service_owner");
   if (!access.ok) return access.response;
   const { session } = access;
   try {
     if (new URL(request.url).searchParams.get("summary") === "1") {
-      const result = await getDb().query<{ unreadCount: string }>(
-        `SELECT count(*)::text AS "unreadCount"
+      const result = await getDb().query<{ unreadCount: number; newReplies: number }>(
+        `SELECT count(*)::int AS "unreadCount",
+                (SELECT count(*)::int
+                   FROM gift_replies replies
+                   JOIN gifts ON gifts.id = replies.gift_id
+                   JOIN orders ON orders.id = gifts.order_id
+                  WHERE orders.customer_id = $1 AND orders.payment_status <> 'cancelled'
+                    AND replies.seen_at IS NULL) AS "newReplies"
            FROM user_notifications
           WHERE read_at IS NULL
             AND (recipient_user_id = $1 OR recipient_role = ANY($2::account_role[]))`,
         [session.user.id, session.user.roles],
       );
-      return NextResponse.json({ unreadCount: Number(result.rows[0]?.unreadCount || 0) });
+      return NextResponse.json(result.rows[0]);
     }
 
     const result = await getDb().query(
@@ -34,7 +40,7 @@ export async function GET(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const access = await requireRoles("customer", "admin", "delivery");
+  const access = await requireRoles("customer", "admin", "delivery", "service_owner");
   if (!access.ok) return access.response;
   const { session } = access;
   let body: unknown;

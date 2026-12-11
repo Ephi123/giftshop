@@ -37,15 +37,18 @@ export async function POST(
     const order = await client.query<{
       status: string; customer_id: string; order_number: string;
       sender_phone: string | null; recipient_name: string; recipient_phone: string; gift_id: string | null;
+      business_name: string | null; owner_id: string | null; service_name: string | null;
     }>(
       `SELECT orders.status, orders.customer_id::text, orders.order_number,
               senders.phone_e164 AS sender_phone, deliveries.recipient_name,
-              deliveries.phone AS recipient_phone, gifts.id::text AS gift_id
+              deliveries.phone AS recipient_phone, gifts.id::text AS gift_id,
+              bookings.business_name, bookings.owner_id::text, bookings.service_name
          FROM orders
          JOIN delivery_profiles profiles ON profiles.user_id = orders.delivery_person_id
          JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
          JOIN customer_profiles senders ON senders.user_id = orders.customer_id
          LEFT JOIN gifts ON gifts.order_id = orders.id
+         LEFT JOIN service_bookings bookings ON bookings.order_id = orders.id
         WHERE orders.id = $1 AND orders.delivery_person_id = $2
           AND profiles.active = true AND orders.status = 'shipped'
         FOR UPDATE OF orders`,
@@ -85,7 +88,9 @@ export async function POST(
        VALUES ($1, $2, 'delivered', 'Recipient confirmed delivery by phone code.', $3)`,
       [id, current.status, session.user.id],
     );
-    const message = `Order ${current.order_number} has been delivered and confirmed by the recipient.`;
+    const message = current.business_name
+      ? `Order ${current.order_number} was brought to ${current.business_name}. ${current.recipient_name} gets it at the service.`
+      : `Order ${current.order_number} has been delivered and confirmed by the recipient.`;
     await client.query(
       `INSERT INTO user_notifications (recipient_user_id, order_id, event_type, message)
        VALUES ($1, $2, 'delivery_completed', $3)`,
@@ -96,6 +101,13 @@ export async function POST(
        VALUES ('admin', $1, 'delivery_completed', $2)`,
       [id, message],
     );
+    if (current.owner_id) {
+      await client.query(
+        `INSERT INTO user_notifications (recipient_user_id, order_id, event_type, message)
+         VALUES ($1, $2, 'service_gift_arrived', $3)`,
+        [current.owner_id, id, `The flower or products for ${current.recipient_name} (${current.service_name}) have arrived. Keep them for the service and hand them over with the card.`],
+      );
+    }
     await client.query("COMMIT");
 
     // Text messages go out after the delivery is saved; an SMS failure must not undo it.
@@ -104,10 +116,13 @@ export async function POST(
     if (current.sender_phone) {
       messages.push(sendSms(
         current.sender_phone,
-        `Mesbo: your gift (order ${current.order_number}) was delivered to ${current.recipient_name} and confirmed by them.`,
+        current.business_name
+          ? `Mesbo: your order ${current.order_number} arrived at ${current.business_name}. ${current.recipient_name} gets it at the service.`
+          : `Mesbo: your gift (order ${current.order_number}) was delivered to ${current.recipient_name} and confirmed by them.`,
       ));
     }
-    if (current.gift_id) {
+    // At a service the QR card is handed over later, with the flower.
+    if (current.gift_id && !current.business_name) {
       messages.push(sendSms(
         current.recipient_phone,
         `Mesbo: your gift has arrived! Scan the QR code on the parcel, or open ${origin}/gift/${current.gift_id}. We'll text you a code to open the message.`,

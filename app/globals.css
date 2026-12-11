@@ -1192,9 +1192,9 @@ html[data-theme="dark"] .category-chip:is(:hover, .active) { color: white; }
 .nav-drawer-footer { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 14px; font-size: var(--fs-13); }
 .nav-drawer-footer a { color: #52694e; text-decoration: underline; }
 
-@media (max-width: 1080px) {
-  .nav-cta { display: none; }
-}
+/* The menu can hold up to six links. */
+@media (max-width: 1360px) { .nav-links a { padding: 9px 11px; } }
+@media (max-width: 1240px) { .nav-cta { display: none; } }
 @media (max-width: 1080px) {
   .nav-bar { grid-template-columns: auto 1fr auto; gap: 8px; height: 64px; }
   .nav-burger { display: block; }
@@ -2233,3 +2233,32 @@ main:has(.gift-finder) .toast { top: 14px; bottom: auto; }
   .gift-finder-banner { flex-wrap: wrap; gap: 10px 12px; }
   .gift-finder-banner-go { flex-basis: 100%; padding-left: 38px; }
 }
+
+/* Admin → Holiday sale: the saved sale with Edit and Delete. */
+.saved-sale .sale-card-percent { display: inline-block; margin: 0 0 14px; padding: 6px 14px; }
+.saved-sale dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; margin: 0 0 18px; font-size: var(--fs-13); line-height: 1.5; }
+.saved-sale dt { color: #62665d; }
+.saved-sale dd { margin: 0; color: #343d35; overflow-wrap: anywhere; }
+.saved-sale .form-pair { gap: 10px; }
+.sale-delete { background: #a8352a; color: #fff; }
+.sale-delete:hover { background: #8f2b21; }
+.sale-cancel { width: 100%; margin-top: 10px; justify-content: center; }
+
+/* Gift messages: replies from loved ones and the sender's own recordings. */
+.gift-message-list { display: grid; gap: 18px; }
+.gift-message-card { display: grid; gap: 18px; min-width: 0; padding: 20px; border: 1px solid #ecdcd3; border-radius: 12px; background: linear-gradient(135deg, #fdf8f3, #f6f3ea); }
+.gift-message-card > div { min-width: 0; }
+.gift-message-card h2 { margin: 0; color: #343d35; font: 400 26px/1.15 var(--serif); overflow-wrap: anywhere; }
+.gift-message-card header small { color: #62665d; font-size: var(--fs-12); line-height: 1.5; }
+.gift-message-card h3 { margin: 0 0 8px; color: #8a5a45; font-size: var(--fs-13); font-weight: 600; }
+.gift-message-waiting { margin: 0; color: #62665d; font-size: var(--fs-13); }
+.gift-message-card > .text-button { justify-self: start; }
+.account-notification > a { color: #52694e; font-size: var(--fs-12); text-decoration: underline; }
+@media (max-width: 660px) { .account-notification > a { grid-column: 2; } }
+.gift-message-total { margin: 0; color: #62665d; font-size: var(--fs-13); }
+.gift-message-total b { color: #a4452f; }
+
+/* How many gift replies are new, in the menus. */
+.nav-count { display: inline-grid; min-width: 18px; height: 18px; place-items: center; margin-left: 6px; padding: 0 5px; border-radius: 9px; background: #a8352a; color: #fff; font: 700 11px/1 var(--sans); letter-spacing: 0; }
+.nav-burger { position: relative; }
+.nav-burger .nav-count { position: absolute; top: 1px; right: 0; display: grid; width: auto; height: 18px; margin: 0; border-radius: 9px; background: #a8352a; color: #fff; }

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { ensureSchema, getDb } from "../../../lib/server/db";
 import { checkGiftOpenCode, giftAccessCookie, hasGiftAccess, isSecureRequest, maskPhone } from "../../../lib/server/giftAccess";
 import { createGiftReplyToken, listGiftReplies } from "../../../lib/server/giftReplies";
+import { giftOrderStatusSql } from "../../../lib/server/services";
 import { listGiftItems } from "../../../lib/server/giftItems";
 
 // The recipient's gift page.
@@ -20,7 +21,9 @@ type GiftRow = {
   recipient_phone: string;
   unlock_at: Date;
   opened_at: Date | null;
+  /** "delivered" once the gift is in the recipient's hands (with a service: when that is done). */
   order_status: string;
+  for_service: boolean;
   order_number: string;
   customer_id: string;
   sender_name: string;
@@ -43,7 +46,7 @@ async function loadGift(id: string): Promise<GiftRow | undefined> {
   const result = await getDb().query<GiftRow>(
     `SELECT gifts.id::text, gifts.recipient_name, deliveries.phone AS recipient_phone,
             gifts.unlock_at, gifts.opened_at,
-            orders.status::text AS order_status, orders.order_number, orders.customer_id::text AS customer_id,
+            ${giftOrderStatusSql} AS order_status, EXISTS (SELECT 1 FROM service_bookings WHERE order_id = orders.id) AS for_service, orders.order_number, orders.customer_id::text AS customer_id,
             senders.display_name AS sender_name, senders.profile_image AS sender_image
        FROM gifts
        JOIN orders ON orders.id = gifts.order_id
@@ -67,7 +70,8 @@ function summary(request: Request, gift: GiftRow, canOpen: boolean) {
     id: gift.id,
     stage,
     canOpen,
-    canConfirmLocation: canOpen || hasGiftAccess(request, "location", gift.id),
+    canConfirmLocation: !gift.for_service && (canOpen || hasGiftAccess(request, "location", gift.id)),
+    forService: gift.for_service,
     recipient: firstName(gift.recipient_name),
     senderName: firstName(gift.sender_name),
     unlockAt: new Date(gift.unlock_at).toISOString(),

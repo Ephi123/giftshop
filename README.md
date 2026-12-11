@@ -29,7 +29,7 @@ Open `http://localhost:3000`.
   location in Admin → Shipping. Until then shipping is free.
 - **Holiday sale.** In Admin → Holiday sale choose the categories, the products to leave
   out, the percent off, the dates, the wish and the template (the look). "Tell customers" sends a notification to every
-  customer, and an email if email is set up.
+  customer, and an email if email is set up. "Edit sale" and "Delete sale" change or remove it.
 - **Email.** Sale emails need `SMTP_USER`, `SMTP_PASSWORD` and `NEXT_PUBLIC_SITE_URL`
   (the public address, for the links). With Gmail, use an app password from
   https://myaccount.google.com/apppasswords. See `.env.example` for other mailboxes.

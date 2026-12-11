@@ -38,6 +38,7 @@ function statusOf(sale: HolidaySale, today: string) {
 export default function HolidaySaleAdmin() {
   const [data, setData] = useState<HolidaySaleAdminData | null>(null);
   const [draft, setDraft] = useState<Draft>(emptyDraft);
+  const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -69,7 +70,6 @@ export default function HolidaySaleAdmin() {
   const inChosen = new Set(catalog.filter((category) => draft.categoryIds.includes(category.id)).flatMap((category) => category.products.map((product) => product.id)));
   const checked = validateHolidaySale({ ...draft, percent: Number(draft.percent), excludedProductIds: draft.excludedProductIds.filter((id) => inChosen.has(id)) });
   const percent = Number.isInteger(Number(draft.percent)) ? Math.min(saleLimits.percent, Math.max(0, Number(draft.percent))) : 0;
-  const unsaved = !sale || "error" in checked || (Object.keys(checked.sale) as (keyof HolidaySale)[]).some((field) => JSON.stringify(checked.sale[field]) !== JSON.stringify(sale[field]));
 
   function chooseHoliday({ key, date }: (typeof upcoming)[number]) {
     const start = daysBefore(date, HOLIDAY_WINDOW_DAYS - 1);
@@ -104,11 +104,33 @@ export default function HolidaySaleAdmin() {
       const loaded = await load();
       setData(loaded);
       if (loaded.sale) setDraft({ ...loaded.sale, percent: String(loaded.sale.percent) });
+      setEditing(false);
       setNotice("Holiday sale saved.");
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The holiday sale could not be saved.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  function stopEditing() {
+    if (sale) setDraft({ ...sale, percent: String(sale.percent) });
+    setEditing(false);
+    setError("");
+  }
+
+  async function remove() {
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/holiday-sale", { method: "DELETE" });
+      if (!response.ok) throw new Error(await readApiError(response, "The holiday sale could not be deleted."));
+      setData(await load());
+      setDraft(emptyDraft);
+      setNotice("Holiday sale deleted. Customers see the usual prices.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The holiday sale could not be deleted.");
     }
   }
 
@@ -126,7 +148,11 @@ export default function HolidaySaleAdmin() {
       {notice && <p className="admin-notice" role="status">{notice}</p>}
       {!data && !error && <p className="word-card-empty">Loading the holiday sale…</p>}
 
-      {data && (
+      {data && sale && !editing && (
+        <SavedSale sale={sale} catalog={catalog} status={statusOf(sale, today)} onEdit={() => { setEditing(true); setNotice(""); }} onDelete={remove} />
+      )}
+
+      {data && (!sale || editing) && (
         <form className="product-editor shipping-editor" onSubmit={save} noValidate>
           {sale && <p className="sale-status"><b>{statusOf(sale, today)}</b></p>}
           <div className="sale-holidays" role="group" aria-label="Coming holidays">
@@ -194,13 +220,68 @@ export default function HolidaySaleAdmin() {
           </label>
           <p className="shipping-note">Days start and end at midnight in Ethiopia. Orders already placed keep their price.</p>
           <SubmitButton busy={saving} busyLabel="Saving…" className="button button-dark">Save holiday sale</SubmitButton>
+          {sale && <button type="button" className="button button-outline sale-cancel" disabled={saving} onClick={stopEditing}>Cancel</button>}
         </form>
       )}
 
-      {data && sale && sale.enabled && sale.endsOn >= today && (
-        <TellCustomers announcement={data.announcement} unsaved={unsaved} reload={async () => setData(await load())} />
+      {data && sale && !editing && sale.enabled && sale.endsOn >= today && (
+        <TellCustomers announcement={data.announcement} reload={async () => setData(await load())} />
       )}
     </section>
+  );
+}
+
+/** The saved sale, with buttons to change or delete it. */
+function SavedSale({ sale, catalog, status, onEdit, onDelete }: {
+  sale: HolidaySale;
+  catalog: SaleCatalogCategory[];
+  status: string;
+  onEdit: () => void;
+  onDelete: () => Promise<void>;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const look = saleLook(sale);
+  const onSale = [
+    ...catalog.filter((category) => sale.categoryIds.includes(category.id)).map((category) => category.name),
+    ...(sale.packages ? ["Ready-made packages"] : []),
+  ];
+  const leftOut = catalog.filter((category) => sale.categoryIds.includes(category.id))
+    .flatMap((category) => category.products).filter((product) => sale.excludedProductIds.includes(product.id));
+
+  async function confirmDelete() {
+    setBusy(true);
+    await onDelete();
+    setBusy(false);
+  }
+
+  return (
+    <div className="product-editor shipping-editor saved-sale">
+      <div className={`wish-preview tilet-cloth ${look.className}`} style={look.style}>
+        <p className="holiday-wish">{sale.greeting || sale.greetingAm || sale.name}</p>
+        <span className="sale-card-percent">−{sale.percent}%</span>
+      </div>
+      <p className="sale-status"><b>{status}</b></p>
+      <dl>
+        <dt>Days</dt><dd>{showDate(sale.startsOn)} – {showDate(sale.endsOn)}</dd>
+        <dt>On sale</dt><dd>{onSale.join(", ") || "Nothing"}</dd>
+        {leftOut.length > 0 && <><dt>Left out</dt><dd>{leftOut.map((product) => product.name).join(", ")}</dd></>}
+      </dl>
+      {asking ? (
+        <>
+          <p className="sale-status"><b>Delete the {sale.name} sale? Prices go back to usual right away. This can&apos;t be undone.</b></p>
+          <div className="form-pair">
+            <button type="button" className="button sale-delete" disabled={busy} onClick={() => void confirmDelete()}>{busy ? "Deleting…" : "Yes, delete"}</button>
+            <button type="button" className="button button-outline" disabled={busy} onClick={() => setAsking(false)}>Keep it</button>
+          </div>
+        </>
+      ) : (
+        <div className="form-pair">
+          <button type="button" className="button button-dark" onClick={onEdit}>Edit sale</button>
+          <button type="button" className="button button-outline" onClick={() => setAsking(true)}>Delete sale</button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -325,7 +406,7 @@ function SaleChoice({ catalog, draft, percent, onChange }: {
   );
 }
 
-function TellCustomers({ announcement, unsaved, reload }: { announcement: SaleAnnouncement; unsaved: boolean; reload: () => Promise<void> }) {
+function TellCustomers({ announcement, reload }: { announcement: SaleAnnouncement; reload: () => Promise<void> }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -371,9 +452,7 @@ function TellCustomers({ announcement, unsaved, reload }: { announcement: SaleAn
       )}
       {emailProblem && <p className="sale-status">✉ {emailProblem}</p>}
       {(error || announcement.error) && <p className="form-error" role="alert">{error || `Sending emails stopped. ${announcement.error}`}</p>}
-      {unsaved
-        ? <p className="sale-status">Save your changes above before telling customers.</p>
-        : (notify || email) && (asking ? (
+      {(notify || email) && (asking ? (
           <>
             <p className="sale-status"><b>Send {plan}? This can&apos;t be undone.</b></p>
             <div className="form-pair">

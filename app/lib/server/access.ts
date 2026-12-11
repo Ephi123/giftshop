@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import type { Session } from "next-auth";
 import { auth } from "../../../auth";
 
-export type AccountRole = "customer" | "admin" | "delivery";
+export type AccountRole = "customer" | "admin" | "delivery" | "service_owner";
 
 export type AccessResult =
   | { ok: true; session: Session }

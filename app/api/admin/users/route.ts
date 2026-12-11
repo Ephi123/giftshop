@@ -3,7 +3,7 @@ import { requireRoles, type AccountRole } from "../../../lib/server/access";
 import { validatePersonName } from "../../../lib/validation";
 import { getDb } from "../../../lib/server/db";
 
-const roles: AccountRole[] = ["customer", "admin", "delivery"];
+const roles: AccountRole[] = ["customer", "admin", "delivery", "service_owner"];
 const pageSizeLimit = 25;
 
 export async function GET(request: Request) {
@@ -142,6 +142,15 @@ export async function PATCH(request: Request) {
       if (Number(adminCount.rows[0]?.total || 0) <= 1) {
         await client.query("ROLLBACK");
         return NextResponse.json({ error: "The last administrator cannot be removed." }, { status: 409 });
+      }
+    }
+
+    // Service owners need a business name and service type, so they start in Admin → Services.
+    if (requestedRoles.includes("service_owner")) {
+      const owner = await client.query("SELECT 1 FROM service_owner_profiles WHERE user_id = $1", [body.userId]);
+      if (!owner.rowCount) {
+        await client.query("ROLLBACK");
+        return NextResponse.json({ error: "Create service owners in Admin → Services." }, { status: 400 });
       }
     }
 

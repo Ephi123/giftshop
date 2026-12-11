@@ -26,6 +26,8 @@ import { formatMoney } from "../../lib/money";
 import { percentOff, putOnSale } from "../../lib/holidaySale";
 import { loadActiveSale } from "../../lib/server/holidaySale";
 import { quoteShipping } from "../../lib/shipping";
+import { checkBookingTime, ethiopiaTime, isUuid } from "../../lib/services";
+import { addBooking, loadBookableService, textAboutBooking } from "../../lib/server/services";
 import { loadShippingRates } from "../../lib/server/shipping";
 
 const scrypt = promisify(scryptCallback);
@@ -39,6 +41,8 @@ type OrderRequest = {
   shippingFee?: unknown;
   /** What the customer saw the gifts cost (birr); the order is refused if prices changed. */
   subtotal?: unknown;
+  /** A booked service: { id, date, time, forSelf, textRecipient }. The products go to its place. */
+  service?: unknown;
 };
 
 // A package in the bag: an admin package (optionally scaled to a budget in birr), or
@@ -133,6 +137,16 @@ function resolvePackage(request: RequestedPackage, packageById: Map<string, Shop
     price: itemsTotal(lines.map(({ product, quantity }) => ({ price: product.price, quantity }))),
     contents: lines.map(({ product, quantity }) => contentOf(product, quantity)), quantity: request.quantity,
   };
+}
+
+type ServiceRequest = { id: string; date: string; time: string; forSelf: boolean; textRecipient: boolean };
+
+function parseServiceRequest(value: unknown): ServiceRequest | null | "invalid" {
+  if (value === undefined || value === null) return null;
+  const record = (typeof value === "object" ? value : {}) as Record<string, unknown>;
+  if (!isUuid(record.id) || typeof record.date !== "string" || typeof record.time !== "string" || typeof record.forSelf !== "boolean") return "invalid";
+  // People always get their own code; someone else's can stay a surprise.
+  return { id: record.id, date: record.date, time: record.time, forSelf: record.forSelf, textRecipient: record.forSelf || record.textRecipient !== false };
 }
 
 type RequestedItem = {
@@ -273,12 +287,17 @@ export async function GET(request: Request) {
               gift_songs.id::text AS gift_song_id, gift_songs.title AS gift_song_title,
               gift_songs.artist AS gift_song_artist, gift_songs.audio_updated_at AS gift_song_version,
               gifts.opened_at AS gift_opened_at, gifts.message_code AS gift_message_code,
-              gifts.recipient_notified_at AS gift_recipient_notified_at
+              gifts.recipient_notified_at AS gift_recipient_notified_at,
+              bookings.service_id::text AS booking_service_id, bookings.service_name, bookings.business_name, bookings.business_phone,
+              bookings.service_type, bookings.price::float8 AS service_price, bookings.includes AS service_includes,
+              bookings.starts_at AS service_starts_at, bookings.for_self AS service_for_self, bookings.status AS service_status,
+              bookings.completed_at AS service_completed_at, bookings.recipient_texted_at AS service_texted_at, bookings.service_code
          FROM orders
          JOIN app_users users ON users.id = orders.customer_id
          JOIN customer_profiles profiles ON profiles.user_id = orders.customer_id
          LEFT JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
          LEFT JOIN gifts ON gifts.order_id = orders.id
+         LEFT JOIN service_bookings bookings ON bookings.order_id = orders.id
          LEFT JOIN music_cards gift_songs ON gift_songs.id = gifts.music_card_id
          ${filter}
         ORDER BY orders.placed_at DESC`,
@@ -388,6 +407,24 @@ export async function GET(request: Request) {
           replies: repliesByGift.get(row.gift_id) || [],
         },
       } : {}),
+      ...(row.service_name ? {
+        service: {
+          serviceId: row.booking_service_id,
+          name: row.service_name,
+          businessName: row.business_name,
+          businessPhone: row.business_phone,
+          serviceType: row.service_type,
+          price: Number(row.service_price),
+          includes: row.service_includes,
+          startsAt: new Date(row.service_starts_at).toISOString(),
+          forSelf: row.service_for_self,
+          status: row.service_status,
+          ...(row.service_completed_at ? { completedAt: new Date(row.service_completed_at).toISOString() } : {}),
+          ...(row.service_texted_at ? { recipientTextedAt: new Date(row.service_texted_at).toISOString() } : {}),
+          // The code shows who may use the service, so the delivery person doesn't see it.
+          ...(isAdmin || row.customer_id === session.user.id ? { code: formatGiftCode(row.service_code) } : {}),
+        },
+      } : {}),
       ...(row.delivery_person_id ? { deliveryPersonId: row.delivery_person_id } : {}),
       ...(row.delivery_accepted_at ? { deliveryAcceptedAt: new Date(row.delivery_accepted_at).toISOString() } : {}),
       items: itemsByOrder.get(row.id) || [],
@@ -428,10 +465,33 @@ export async function POST(request: Request) {
   }
   const packageRequests = parsePackages(body.packages);
   const items = parseItems(body.items ?? [], Boolean(packageRequests?.length));
+  const serviceRequest = parseServiceRequest(body.service);
+  if (serviceRequest === "invalid") return NextResponse.json({ error: "Choose the service again." }, { status: 400 });
+  if (serviceRequest && Array.isArray(body.items) && !body.items.length && !packageRequests?.length) {
+    return NextResponse.json({ error: "Add a flower or another gift to go with the service." }, { status: 400 });
+  }
   if (!items || !packageRequests || (!items.length && !packageRequests.length)) {
     return NextResponse.json({ error: "Your bag is empty or contains an invalid item." }, { status: 400 });
   }
-  const parsedDelivery = parseDelivery(body.delivery);
+  let deliveryDetails = body.delivery;
+  if (serviceRequest) {
+    let service;
+    try {
+      await ensureSchema();
+      service = await loadBookableService(serviceRequest.id);
+    } catch {
+      return NextResponse.json({ error: "Your order couldn't be saved. Please try again in a moment." }, { status: 500 });
+    }
+    if (!service) return NextResponse.json({ error: "This service is no longer available." }, { status: 409 });
+    // The flower is brought to the service; the customer only says who it's for.
+    const person = (typeof body.delivery === "object" && body.delivery !== null ? body.delivery : {}) as Record<string, unknown>;
+    deliveryDetails = {
+      recipientName: person.recipientName, phone: person.phone,
+      addressLine1: service.addressLine1, addressLine2: "", city: service.city, region: service.region,
+      postalCode: "", country: "Ethiopia", latitude: service.latitude, longitude: service.longitude,
+    };
+  }
+  const parsedDelivery = parseDelivery(deliveryDetails);
   if ("error" in parsedDelivery) {
     return NextResponse.json({ error: parsedDelivery.error }, { status: 400 });
   }
@@ -527,6 +587,16 @@ export async function POST(request: Request) {
         FOR UPDATE`,
       [[...lockIds]],
     );
+    // Read again now: it may have been changed or hidden a moment ago.
+    const service = serviceRequest ? await loadBookableService(serviceRequest.id, client) : null;
+    if (serviceRequest) {
+      const problem = !service || service.latitude !== delivery.latitude || service.longitude !== delivery.longitude
+        ? "This service is no longer available." : checkBookingTime(service, serviceRequest.date, serviceRequest.time);
+      if (problem) {
+        await client.query("ROLLBACK");
+        return NextResponse.json({ error: problem }, { status: 409 });
+      }
+    }
     const products = new Map(productResult.rows.map((product) => [product.id, putOnSale(product as LockedProduct, percentOff(sale, product.id, product.category_id))]));
     // Price each package; its contents count against stock like any other item.
     const packages: ResolvedPackage[] = [];
@@ -599,7 +669,7 @@ export async function POST(request: Request) {
       return sum + (product ? lineTotal(Number(product.price), item.quantity) : 0);
     }, 0);
     const packagesSum = packages.reduce((sum, pkg) => sum + lineTotal(pkg.price, pkg.quantity), 0);
-    const subtotal = Math.round((subtotalSum + packagesSum) * 100) / 100;
+    const subtotal = Math.round((subtotalSum + packagesSum + (service?.price ?? 0)) * 100) / 100;
     // Never charge prices the customer didn't see (a sale may have just started or ended).
     if (typeof body.subtotal === "number" && Math.abs(body.subtotal - subtotal) > 0.004) {
       await client.query("ROLLBACK");
@@ -658,6 +728,17 @@ export async function POST(request: Request) {
           product.image || "", JSON.stringify(item.options), product.sale_unit === "kg" ? "kg" : "piece",
         ],
       );
+    }
+    if (service && serviceRequest) {
+      await client.query(
+        `INSERT INTO order_items (order_id, product_id, product_name, unit_price, quantity, image_reference, selected_options, sale_unit, is_service)
+         VALUES ($1, NULL, $2, $3, 1, $4, '{}', 'piece', true)`,
+        [orderId, service.name, service.price, service.images[0] || ""],
+      );
+      await addBooking(client, orderId, service, {
+        startsAt: ethiopiaTime(serviceRequest.date, serviceRequest.time),
+        forSelf: serviceRequest.forSelf, textRecipient: serviceRequest.textRecipient,
+      });
     }
     // A package is one line priced per package, with its contents listed.
     for (const pkg of packages) {
@@ -738,8 +819,9 @@ export async function POST(request: Request) {
     }
   }
 
-  // No online payment configured: the order stands as placed, unpaid. The recipient is
-  // texted later, when a delivery person accepts the order.
+  if (serviceRequest) await textAboutBooking(orderId, origin);
+  // No online payment configured: the order stands as placed, unpaid. The recipient of a
+  // gift is texted later, when a delivery person accepts the order.
   return NextResponse.json(
     { id: orderId, orderNumber, giftId, paymentRequired: false, ...(giftCode ? { messageCode: formatGiftCode(giftCode) } : {}) },
     { status: 201 },

@@ -54,7 +54,9 @@ async function findRecipientDelivery(request: Request, giftId: string) {
        FROM gifts
        JOIN orders ON orders.id = gifts.order_id
        JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
-      WHERE gifts.id = $1 AND ($2::text IS NULL OR deliveries.phone = $2) AND orders.payment_status IN ('paid', 'unpaid')`,
+      WHERE gifts.id = $1 AND ($2::text IS NULL OR deliveries.phone = $2) AND orders.payment_status IN ('paid', 'unpaid')
+        -- A booked service's parcel goes to the service; its address can't be changed.
+        AND NOT EXISTS (SELECT 1 FROM service_bookings WHERE service_bookings.order_id = orders.id)`,
     [giftId, codeHolder ? null : phone],
   );
   const delivery = result.rows[0];

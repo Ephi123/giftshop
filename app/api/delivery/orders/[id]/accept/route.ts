@@ -26,15 +26,17 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     await client.query("BEGIN");
     const found = await client.query<{
       status: string; accepted: boolean; order_number: string; customer_id: string;
-      sender_phone: string | null; recipient_name: string | null;
+      sender_phone: string | null; recipient_name: string | null; for_service: boolean;
     }>(
       `SELECT orders.status::text AS status, orders.delivery_accepted_at IS NOT NULL AS accepted,
               orders.order_number, orders.customer_id::text AS customer_id,
-              senders.phone_e164 AS sender_phone, deliveries.recipient_name
+              senders.phone_e164 AS sender_phone, COALESCE(bookings.business_name, deliveries.recipient_name) AS recipient_name,
+              bookings.id IS NOT NULL AS for_service
          FROM orders
          JOIN delivery_profiles profiles ON profiles.user_id = orders.delivery_person_id
          LEFT JOIN customer_profiles senders ON senders.user_id = orders.customer_id
          LEFT JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
+         LEFT JOIN service_bookings bookings ON bookings.order_id = orders.id
         WHERE orders.id = $1 AND orders.delivery_person_id = $2 AND profiles.active = true
           AND orders.payment_status IN ('paid', 'unpaid')
         FOR UPDATE OF orders`,
@@ -55,7 +57,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     }
     orderNumber = order.order_number;
     senderPhone = order.sender_phone;
-    recipientName = order.recipient_name || "";
+    // With a booked service the parcel goes to the business, so it's named in full.
+    recipientName = order.for_service ? order.recipient_name || "" : (order.recipient_name || "").split(" ")[0];
     await client.query(
       "UPDATE orders SET delivery_accepted_at = now(), status = 'shipped' WHERE id = $1",
       [id],
@@ -92,7 +95,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (senderPhone) {
     await sendSms(
       senderPhone,
-      `Mesbo: your gift (order ${orderNumber}) is on its way${recipientName ? ` to ${recipientName.split(" ")[0]}` : ""}. Track it live: ${origin}/account/orders?order=${id}`,
+      `Mesbo: your gift (order ${orderNumber}) is on its way${recipientName ? ` to ${recipientName}` : ""}. Track it live: ${origin}/account/orders?order=${id}`,
     ).catch(() => undefined);
   }
   return NextResponse.json({ accepted: true, orderNumber, recipientTexted });

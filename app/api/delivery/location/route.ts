@@ -15,7 +15,7 @@ type Body = { latitude?: unknown; longitude?: unknown; accuracy?: unknown };
 type ActiveOrder = {
   id: string; order_number: string; customer_id: string;
   latitude: number; longitude: number; recipient_name: string; recipient_phone: string;
-  nearby: boolean; arrived: boolean; sender_name: string | null;
+  nearby: boolean; arrived: boolean; sender_name: string | null; for_service: boolean;
 };
 
 export async function POST(request: Request) {
@@ -58,12 +58,13 @@ export async function POST(request: Request) {
     // This driver's accepted deliveries on the way, with a map pin, not yet arrived.
     const active = await client.query<ActiveOrder>(
       `SELECT orders.id::text, orders.order_number, orders.customer_id::text,
-              deliveries.latitude, deliveries.longitude, deliveries.recipient_name,
-              deliveries.phone AS recipient_phone,
+              deliveries.latitude, deliveries.longitude, COALESCE(bookings.business_name, deliveries.recipient_name) AS recipient_name,
+              COALESCE(NULLIF(bookings.business_phone, ''), deliveries.phone) AS recipient_phone, bookings.id IS NOT NULL AS for_service,
               orders.driver_nearby_at IS NOT NULL AS nearby, orders.driver_arrived_at IS NOT NULL AS arrived,
               users.display_name AS sender_name
          FROM orders
          JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
+         LEFT JOIN service_bookings bookings ON bookings.order_id = orders.id
          LEFT JOIN app_users users ON users.id = orders.customer_id
         WHERE orders.delivery_person_id = $1 AND orders.status = 'shipped'
           AND orders.delivery_accepted_at IS NOT NULL AND orders.driver_arrived_at IS NULL
@@ -109,6 +110,9 @@ export async function POST(request: Request) {
 }
 
 function arrivingText(order: ActiveOrder) {
+  if (order.for_service) {
+    return { phone: order.recipient_phone, message: `Mesbo: the flower or products for your booking (order ${order.order_number}) are a few minutes away.` };
+  }
   const from = order.sender_name?.trim().split(" ")[0];
   return {
     phone: order.recipient_phone,

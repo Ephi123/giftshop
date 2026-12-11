@@ -40,6 +40,8 @@ import { saleLook } from "./lib/saleTemplates";
 import { isShippingRates, quoteShipping, shippingNeedsPin, type ShippingRates } from "./lib/shipping";
 import GiftFinder from "./components/GiftFinder";
 import PackagesSection from "./components/PackagesSection";
+import ServicesSection from "./components/ServicesSection";
+import { bookingStorageKey, bookingTime, checkBookingTime, ethiopiaTime, readBookingDraft, type Service, type ServiceBookingDraft } from "./lib/services";
 import { packageCartStorageKey, packageOrderRequest, readPackageCart, repricePackageCart, savePackageCart, type PackageCartEntry, type ShopPackage } from "./lib/packages";
 const emptyDelivery: DeliveryAddress = {
   recipientName: "",
@@ -114,6 +116,9 @@ export default function Home() {
   useEffect(() => { latestCart.current = cart; }, [cart]);
   // Packages in the bag (admin packages and the customer's own), kept beside the products.
   const [packageCart, setPackageCart] = useState<PackageCartEntry[]>([]);
+  // A service chosen on its own page; the products in the bag go with it.
+  const [booking, setBooking] = useState<ServiceBookingDraft | null>(null);
+  const [textRecipient, setTextRecipient] = useState(true);
   const [cartOpen, setCartOpen] = useState(false);
   const [finderOpen, setFinderOpen] = useState(false);
   const closeFinder = useCallback(() => setFinderOpen(false), []);
@@ -142,7 +147,12 @@ export default function Home() {
   const [sale, setSale] = useState<PublicSale | null>(null);
   // The admin's shipping prices; null until loaded.
   const [shippingRates, setShippingRates] = useState<ShippingRates | null>(null);
-  const deliveryForm = useFormValidation(delivery, validateDelivery);
+  // With a service, the flower is brought there; only the recipient's name and phone are asked.
+  const orderDelivery: DeliveryAddress = useMemo(() => (booking ? {
+    ...delivery, addressLine1: booking.service.addressLine1, addressLine2: "", city: booking.service.city, region: booking.service.region,
+    postalCode: "", country: emptyDelivery.country, latitude: booking.service.latitude, longitude: booking.service.longitude,
+  } : delivery), [delivery, booking]);
+  const deliveryForm = useFormValidation(orderDelivery, validateDelivery);
   // A song picked from the music cards; with one, the recording is optional.
   const [selectedSong, setSelectedSong] = useState<MusicCard | null>(null);
   // The song pop-up over the message window: asking first, or straight to the songs.
@@ -229,6 +239,7 @@ export default function Home() {
     try {
       setCart(readCart());
       setPackageCart(readPackageCart());
+      setBooking(readBookingDraft());
     } catch {
       setNotice(t("Saved cart data couldn't be loaded in this browser."));
     }
@@ -256,6 +267,7 @@ export default function Home() {
       try {
         if (event.key === cartStorageKey) setCart(readCart());
         if (event.key === packageCartStorageKey) setPackageCart(readPackageCart());
+        if (event.key === bookingStorageKey) setBooking(readBookingDraft());
       } catch {
         setNotice(t("Cart data changed but couldn't be read."));
       }
@@ -364,13 +376,13 @@ export default function Home() {
   });
   // A kg line (e.g. 2.5 kg of tef) counts as one item in the bag badge.
   const cartCount = cartItems.reduce((sum, item) => sum + (soldByKg(item.product) ? 1 : item.line.quantity), 0)
-    + packageCart.reduce((sum, entry) => sum + entry.quantity, 0);
+    + packageCart.reduce((sum, entry) => sum + entry.quantity, 0) + (booking ? 1 : 0);
   const cartTotal = Math.round((cartItems.reduce(
     (sum, item) => sum + lineTotal(item.product.price, item.line.quantity),
     0,
-  ) + packageCart.reduce((sum, entry) => sum + lineTotal(entry.price, entry.quantity), 0)) * 100) / 100;
-  const deliveryPin: MapPoint | null = typeof delivery.latitude === "number" && typeof delivery.longitude === "number"
-    ? { latitude: delivery.latitude, longitude: delivery.longitude }
+  ) + packageCart.reduce((sum, entry) => sum + lineTotal(entry.price, entry.quantity), 0) + (booking?.service.price ?? 0)) * 100) / 100;
+  const deliveryPin: MapPoint | null = typeof orderDelivery.latitude === "number" && typeof orderDelivery.longitude === "number"
+    ? { latitude: orderDelivery.latitude, longitude: orderDelivery.longitude }
     : null;
   // null while the prices load or the delivery spot still has to be pinned.
   const shipping = shippingRates ? quoteShipping(shippingRates, deliveryPin) : null;
@@ -384,6 +396,43 @@ export default function Home() {
       .then((rates: unknown) => { if (isShippingRates(rates)) setShippingRates(rates); })
       .catch(() => undefined);
   }
+  function changeBooking(next: ServiceBookingDraft | null) {
+    setBooking(next);
+    try {
+      if (next) window.localStorage.setItem(bookingStorageKey, JSON.stringify(next));
+      else window.localStorage.removeItem(bookingStorageKey);
+    } catch {
+      setNotice(t("Your cart couldn't be saved in this browser."));
+    }
+  }
+
+  // The service may have a new price, or be gone, since it was chosen.
+  async function refreshBooking() {
+    const saved = readBookingDraft();
+    if (!saved) return;
+    try {
+      const response = await fetch(`/api/services/${saved.service.id}`, { cache: "no-store" });
+      if (response.status === 404) {
+        changeBooking(null);
+        setNotice(t("The service in your bag is no longer available."));
+        return;
+      }
+      if (!response.ok) return;
+      const service = await response.json() as Service;
+      if (checkBookingTime(service, saved.date, saved.time)) {
+        changeBooking(null);
+        setNotice(t("The time you chose for {name} is no longer possible. Book it again.", { name: service.name }));
+        return;
+      }
+      changeBooking({ ...saved, service: {
+        id: service.id, name: service.name, price: service.price, businessName: service.businessName,
+        addressLine1: service.addressLine1, city: service.city, region: service.region, latitude: service.latitude, longitude: service.longitude,
+      } });
+    } catch {
+      // The order checks the service again.
+    }
+  }
+
   // A holiday sale may have started or ended since the page was opened or a package added.
   async function refreshPrices() {
     try {
@@ -406,6 +455,7 @@ export default function Home() {
     if (!cartOpen && !checkoutOpen) return;
     loadShippingRates();
     void refreshPrices();
+    void refreshBooking();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cartOpen, checkoutOpen]);
 
@@ -494,6 +544,14 @@ export default function Home() {
     if (bagEmpty) {
       setNotice(t("Add a gift to your bag before checking out."));
       return;
+    }
+    // Booking for themselves: their own name and phone, unless they typed others.
+    if (booking?.forSelf) {
+      setDelivery((current) => ({
+        ...current,
+        recipientName: current.recipientName.trim() || customer.name,
+        phone: current.phone.trim() || customer.phone || "",
+      }));
     }
     setCheckoutError("");
     setCartOpen(false);
@@ -598,9 +656,10 @@ export default function Home() {
           })),
           packages: packageCart.map(packageOrderRequest),
           delivery: Object.fromEntries(
-            Object.entries(delivery).map(([key, value]) => [key, typeof value === "string" ? value.trim() : value]),
+            Object.entries(orderDelivery).map(([key, value]) => [key, typeof value === "string" ? value.trim() : value]),
           ),
           ...(checkoutGift ? { gift: checkoutGift } : {}),
+          ...(booking ? { service: { id: booking.service.id, date: booking.date, time: booking.time, forSelf: booking.forSelf, textRecipient } } : {}),
           shippingFee: shipping?.fee ?? 0,
           subtotal: cartTotal,
         }),
@@ -609,6 +668,7 @@ export default function Home() {
         // The prices may have changed while the checkout was open.
         loadShippingRates();
         void refreshPrices();
+        void refreshBooking();
         throw new Error(t(await readApiError(response, "Your order couldn't be placed.")));
       }
       const order = await response.json() as { id: string; orderNumber: string; giftId?: string; recipientNotified?: boolean; paymentRequired?: boolean; checkoutUrl?: string };
@@ -616,11 +676,14 @@ export default function Home() {
       try {
         window.localStorage.removeItem(cartStorageKey);
         window.localStorage.removeItem(packageCartStorageKey);
+        window.localStorage.removeItem(bookingStorageKey);
       } catch {
         cartCleared = false;
       }
       setCart({});
       setPackageCart([]);
+      setBooking(null);
+      setTextRecipient(true);
       if (order.paymentRequired && order.checkoutUrl) {
         // Off to Chapa's checkout page; it returns to /checkout/complete.
         window.location.assign(order.checkoutUrl);
@@ -955,6 +1018,8 @@ export default function Home() {
 
       <PackagesSection products={products} onAdd={addPackage} />
 
+      <ServicesSection />
+
       {wordCards.length > 0 && <section className="feelings-section" id="feelings" aria-labelledby="feelings-title">
         <div className="section-heading">
           <div>
@@ -1095,11 +1160,26 @@ export default function Home() {
               <div><p className="eyebrow">{t("A good choice")}</p><h2>{t("Your bag")} <span>({cartCount})</span></h2></div>
               <button type="button" className="close-button" onClick={() => setCartOpen(false)} aria-label={t("Close bag")}>×</button>
             </div>
-            {bagEmpty ? (
+            {bagEmpty && !booking ? (
               <div className="empty-cart"><span>♡</span><h3>{t("A little room for something lovely.")}</h3><p>{t("Your bag is taking a well-deserved breather.")}</p><button className="button button-dark" onClick={() => { setCartOpen(false); document.querySelector("#shop")?.scrollIntoView({ behavior: "smooth" }); }}>{t("Find a gift")} <span>→</span></button></div>
             ) : (
               <>
                 <div className="cart-list">
+                  {booking && (
+                    <div className="cart-item cart-package cart-service">
+                      <span className="cart-package-icon" aria-hidden="true">🎀</span>
+                      <div className="cart-item-info">
+                        <h3>{booking.service.name}</h3>
+                        <small className="cart-option">{booking.service.businessName} · {booking.forSelf ? t("For me") : t("For someone I love")}</small>
+                        <small className="cart-option">📅 {bookingTime(ethiopiaTime(booking.date, booking.time), lang)}</small>
+                        <span>{price(booking.service.price)}</span>
+                        <div className="cart-service-actions"><a href={`/services/${booking.service.id}`}>{t("Change")}</a><button type="button" onClick={() => changeBooking(null)}>{t("Remove")}</button></div>
+                      </div>
+                    </div>
+                  )}
+                  {booking && bagEmpty && (
+                    <p className="cart-service-hint">💐 {t("A service always comes with a flower or another gift. Add one to continue.")} <button type="button" className="text-button" onClick={() => { setCartOpen(false); document.querySelector("#shop")?.scrollIntoView({ behavior: "smooth" }); }}>{t("Choose one")} →</button></p>
+                  )}
                   {cartItems.map(({ key, line, product }) => (
                     <div className="cart-item" key={key}>
                       <ProductMedia src={productImageForOptions(product, line.options)} alt="" />
@@ -1119,7 +1199,7 @@ export default function Home() {
                     </div>
                   ))}
                 </div>
-                <div className="cart-summary"><div><span>{t("Subtotal")}</span><b>{price(cartTotal)}</b></div>{shippingRates !== null && (shippingRates.initialPrice > 0 || shippingRates.pricePerKm > 0) && <p className="cart-shipping-note">{shippingRates.pricePerKm > 0 ? t("Shipping is added at checkout: {initial} + {perKm} per km.", { initial: price(shippingRates.initialPrice), perKm: price(shippingRates.pricePerKm) }) : t("Shipping is added at checkout: {initial}.", { initial: price(shippingRates.initialPrice) })}</p>}<p>{customer ? t("Add their delivery details before placing your order.") : t("Create an account and verify your phone before checkout.")}</p><button type="button" className="button button-dark checkout-button" onClick={beginCheckout}>{customer ? t("Add delivery details") : t("Sign in to checkout")} <span>↗</span></button><small>{pricing.onlinePayment ? (pricing.currency === "USD" ? t("Pay securely with Chapa in US dollars") : t("Pay securely with Chapa in birr")) : t("Online payment isn\u2019t connected yet")}</small></div>
+                <div className="cart-summary"><div><span>{t("Subtotal")}</span><b>{price(cartTotal)}</b></div>{shippingRates !== null && (shippingRates.initialPrice > 0 || shippingRates.pricePerKm > 0) && <p className="cart-shipping-note">{shippingRates.pricePerKm > 0 ? t("Shipping is added at checkout: {initial} + {perKm} per km.", { initial: price(shippingRates.initialPrice), perKm: price(shippingRates.pricePerKm) }) : t("Shipping is added at checkout: {initial}.", { initial: price(shippingRates.initialPrice) })}</p>}<p>{customer ? booking ? t("Next: who it's for, and your message.") : t("Add their delivery details before placing your order.") : t("Create an account and verify your phone before checkout.")}</p><button type="button" className="button button-dark checkout-button" disabled={bagEmpty} onClick={beginCheckout}>{customer ? booking ? t("Continue") : t("Add delivery details") : t("Sign in to checkout")} <span>↗</span></button><small>{pricing.onlinePayment ? (pricing.currency === "USD" ? t("Pay securely with Chapa in US dollars") : t("Pay securely with Chapa in birr")) : t("Online payment isn\u2019t connected yet")}</small></div>
               </>
             )}
           </aside>
@@ -1134,12 +1214,31 @@ export default function Home() {
             <button type="button" className="close-button modal-close" onClick={closeCheckout} aria-label={t("Close checkout")}>×</button>
             <div className="checkout-intro">
               <p className="eyebrow"><span className="eyebrow-mark">✳</span> {t("Sending a little love")}</p>
-              <h2 id="checkout-title">{t("Where should")}<br /><em>{t("their gift go?")}</em></h2>
-              <p>{t("We'll need their delivery details so this little something finds the right doorstep.")}</p>
+              {booking ? (
+                <>
+                  <h2 id="checkout-title">{t("Who is this")}<br /><em>{t("service for?")}</em></h2>
+                  <p>{t("The flower or gift waits for them at the service.")}</p>
+                </>
+              ) : (
+                <>
+                  <h2 id="checkout-title">{t("Where should")}<br /><em>{t("their gift go?")}</em></h2>
+                  <p>{t("We'll need their delivery details so this little something finds the right doorstep.")}</p>
+                </>
+              )}
             </div>
             <form className="delivery-form" onSubmit={placeOrder} noValidate>
+              {booking && (
+                <div className="checkout-service">
+                  <span aria-hidden="true">🎀</span>
+                  <div>
+                    <b>{booking.service.name}</b>
+                    <small>📅 {bookingTime(ethiopiaTime(booking.date, booking.time), lang)}</small>
+                    <small>📍 {booking.service.businessName}, {booking.service.addressLine1}, {booking.service.city}</small>
+                  </div>
+                </div>
+              )}
               <div className="delivery-section-heading">
-                <span>01</span><b>{t("Recipient & delivery")}</b>
+                <span>01</span><b>{booking ? t("Who it's for") : t("Recipient & delivery")}</b>
               </div>
               <div className="delivery-fields">
                 <label className="field-label">{t("Recipient's full name")}
@@ -1150,8 +1249,18 @@ export default function Home() {
                   <input {...deliveryField("phone")} type="tel" inputMode="tel" autoComplete="shipping tel" placeholder="0912 345 678" maxLength={25} />
                   {deliveryForm.errors.phone
                     ? <FieldError idPrefix="delivery" name="phone" message={deliveryForm.errors.phone} />
-                    : <FieldHint>{checkoutGift ? t("They'll get the delivery code and gift link on this number.") : t("They'll get the delivery code on this number.")}</FieldHint>}
+                    : <FieldHint>{booking ? t("We text the service code to this number.") : checkoutGift ? t("They'll get the delivery code and gift link on this number.") : t("They'll get the delivery code on this number.")}</FieldHint>}
                 </label>
+                {booking && !booking.forSelf && (
+                  <label className="notify-recipient full-width">
+                    <input type="checkbox" checked={textRecipient} onChange={(event) => setTextRecipient(event.target.checked)} />
+                    <span>
+                      <b>{t("Text {name} about the service", { name: delivery.recipientName.trim().split(" ")[0] || t("them") })}</b>
+                      <small>{t("They get the place, the time and their service code. Untick to surprise them: you'll find the code in your orders and bring them yourself.")}</small>
+                    </span>
+                  </label>
+                )}
+                {!booking && <>
                 <div className="field-label full-width location-field" id="delivery-pin">
                   <span className="location-label">{t("Pin their location on the map")}{!pinNeeded && <> <span>{t("OPTIONAL")}</span></>}</span>
                   <FieldHint>{pinNeeded ? t("We use it to work out the shipping fee and to find the exact door. We'll fill in the address below where we can.") : t("Helps the delivery person find the exact door. We'll fill in the address below where we can.")}</FieldHint>
@@ -1185,6 +1294,7 @@ export default function Home() {
                   <input {...deliveryField("country")} autoComplete="shipping country-name" maxLength={limits.country.max} />
                   <FieldError idPrefix="delivery" name="country" message={deliveryForm.errors.country} />
                 </label>
+                </>}
               </div>
 
               <div className="delivery-section-heading gift-attach-heading">
@@ -1202,7 +1312,7 @@ export default function Home() {
               ) : (
                 <button type="button" className="attach-gift-button" onClick={openGiftComposer}>
                   <span className="attach-gift-plus">+</span>
-                  <span><b>{t("Add a message for them")}</b><small>{t("Record a video or voice note, or send a song. They scan the QR on the parcel to open it.")}</small></span>
+                  <span><b>{t("Add a message for them")}</b><small>{booking ? t("Record a video or voice note, or send a song. They scan the QR card on the flower to open it.") : t("Record a video or voice note, or send a song. They scan the QR on the parcel to open it.")}</small></span>
                   <span className="attach-gift-arrow">↗</span>
                 </button>
               )}
@@ -1349,16 +1459,17 @@ export default function Home() {
                       <FieldError idPrefix="gift" name="unlockAt" message={giftForm.errors.unlockAt} />
                     </label>
                   </div>
-                  <label className="notify-recipient">
+                  {/* With a service, the checkout asks this about the booking instead. */}
+                  {!booking && <label className="notify-recipient">
                     <input type="checkbox" checked={notifyRecipient} onChange={(event) => setNotifyRecipient(event.target.checked)} />
                     <span>
                       <b>{t("Text {name} that a gift is on the way", { name: (recipient.trim() || delivery.recipientName.trim()).split(" ")[0] || t("them") })}</b>
                       <small>{t("When a delivery person accepts the order, we text {phone} that a gift is on its way, with a link to confirm or change the delivery location. Untick to keep it a complete surprise (they won't be asked to confirm the location).", { phone: delivery.phone.trim() || t("their phone") })}</small>
                     </span>
-                  </label>
+                  </label>}
                   {formError && (mediaFile || selectedSong) && <p className="form-error" role="alert">{formError}</p>}
                   <button className="button button-dark form-submit" type="submit">{t("Review message")} <span>↗</span></button>
-                  <p className="privacy-note">{t("It opens only after delivery: they scan the QR card and type the code we text to their phone.")}</p>
+                  <p className="privacy-note">{booking ? t("It opens at the service: they get the flower, scan its QR card and type the code we text to their phone.") : t("It opens only after delivery: they scan the QR card and type the code we text to their phone.")}</p>
                 </form>
               </>
             ) : (
@@ -1370,7 +1481,7 @@ export default function Home() {
                   <b>{[gift.mediaName, gift.songTitle ? `♪ ${gift.songTitle}` : ""].filter(Boolean).join(" + ")}</b>
                   <span>{t("For {name}", { name: gift.recipient || delivery.recipientName || t("your recipient") })}</span>
                   <span>{t("Opens {date}", { date: new Date(gift.unlockAt).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" }) })}</span>
-                  <span>{gift.notifyRecipient === false ? t("No SMS: it stays a complete surprise") : t("We'll text them when it's on its way, with a link to confirm where to deliver it")}</span>
+                  <span>{booking ? t("They open it at the service, with the QR card on the flower") : gift.notifyRecipient === false ? t("No SMS: it stays a complete surprise") : t("We'll text them when it's on its way, with a link to confirm where to deliver it")}</span>
                 </div>
                 <div className="created-actions">
                   <button type="button" className="button button-outline" onClick={() => setGift(null)}>{t("Edit")}</button>

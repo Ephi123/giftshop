@@ -265,11 +265,25 @@ export async function changeAccountPassword(
   }
 }
 
-export async function createDeliveryAccount(
+export function createDeliveryAccount(name: string, email: string, phone: string, password: string) {
+  return createStaffAccount(name, email, phone, password, null);
+}
+
+/** An account for someone who sells services; the admin says which kind. */
+export function createServiceOwnerAccount(
+  name: string, email: string, phone: string, password: string,
+  business: { businessName: string; serviceType: string },
+) {
+  return createStaffAccount(name, email, phone, password, business);
+}
+
+/** An account the admin makes: a delivery person, or with a business, a service owner. */
+async function createStaffAccount(
   nameValue: string,
   emailValue: string,
   phoneValue: string,
   password: string,
+  business: { businessName: string; serviceType: string } | null,
 ) {
   const name = nameValue.trim();
   const email = normalizeEmail(emailValue);
@@ -279,7 +293,7 @@ export async function createDeliveryAccount(
     throw new Error("Choose a temporary password between 12 and 128 characters.");
   }
   if (adminEmails().has(email)) {
-    throw new Error("Use a different email address for a delivery account.");
+    throw new Error("Use a different email address for this account.");
   }
 
   const client = await getDb().connect();
@@ -291,7 +305,7 @@ export async function createDeliveryAccount(
       [name],
     );
     const userId = created.rows[0]?.id;
-    if (!userId) throw new Error("Could not create the delivery account.");
+    if (!userId) throw new Error("Could not create the account.");
 
     await client.query(
       `INSERT INTO customer_profiles (user_id, email, phone_e164, phone_verified_at)
@@ -299,14 +313,21 @@ export async function createDeliveryAccount(
       [userId, email, phone],
     );
     await client.query(
-      "INSERT INTO user_roles (user_id, role) VALUES ($1, 'delivery')",
-      [userId],
+      "INSERT INTO user_roles (user_id, role) VALUES ($1, $2)",
+      [userId, business ? "service_owner" : "delivery"],
     );
-    await client.query(
-      `INSERT INTO delivery_profiles (user_id, phone_e164, phone_verified_at, active)
-       VALUES ($1, $2, now(), true)`,
-      [userId, phone],
-    );
+    if (business) {
+      await client.query(
+        "INSERT INTO service_owner_profiles (user_id, business_name, service_type) VALUES ($1, $2, $3)",
+        [userId, business.businessName, business.serviceType],
+      );
+    } else {
+      await client.query(
+        `INSERT INTO delivery_profiles (user_id, phone_e164, phone_verified_at, active)
+         VALUES ($1, $2, now(), true)`,
+        [userId, phone],
+      );
+    }
     await client.query(
       `INSERT INTO auth_identities (user_id, provider, provider_subject, email, password_hash)
        VALUES ($1, 'email_password', $2, $2, $3)`,

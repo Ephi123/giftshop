@@ -57,7 +57,7 @@ function videoSeconds(file: File): Promise<number> {
   });
 }
 
-async function compressImage(file: File): Promise<string> {
+export async function compressImage(file: File): Promise<string> {
   if (!file.type.startsWith("image/")) {
     throw new Error(`${file.name} is not an image.`);
   }

@@ -7,8 +7,7 @@ import GiftQrCard from "../components/GiftQrCard";
 import OrderTracking from "../components/OrderTracking";
 import ProductMedia from "../components/ProductMedia";
 import SaleCard from "../components/SaleCard";
-import SongPlayer from "../components/SongPlayer";
-import { musicAudioUrl } from "../lib/musicCards";
+import GiftMessages, { GiftRecording, GiftReplies } from "./GiftMessages";
 import { usePreferences } from "../components/Preferences";
 import { FieldError, FieldHint, PasswordInput, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
 import { customerStorageKey, deliveryMapLink } from "../lib/shop";
@@ -69,10 +68,11 @@ async function compressProfileImage(file: File): Promise<string> {
 
 function getAccountDestination(returnTo: string | null, roles: readonly string[] = []): string {
   if (returnTo === "checkout") return "/?checkout=1";
-  if (returnTo === "/delivery") return "/delivery";
+  if (returnTo === "/delivery" || returnTo === "/service-owner" || returnTo === "/account/messages") return returnTo;
   if (returnTo && /^\/gift\/[\w-]+$/.test(returnTo)) return returnTo;
   // Delivery accounts can't shop, so their deliveries are their home page.
   if (roles.includes("delivery") && !roles.includes("customer")) return "/delivery";
+  if (roles.includes("service_owner") && !roles.includes("customer")) return "/service-owner";
   return "/account/orders";
 }
 
@@ -93,12 +93,13 @@ const paymentLabels: Record<string, string> = {
   unpaid: "Pay on delivery",
 };
 
-export default function AccountView({ view }: { view: "home" | "profile" | "security" | "orders" }) {
+export default function AccountView({ view }: { view: "home" | "profile" | "security" | "orders" | "messages" }) {
   const { data: session, status, update } = useSession();
   const { t, lang } = usePreferences();
   const dateLocale = lang === "am" ? "am-ET" : [];
   const googleOAuthEnabled = process.env.NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED === "true";
   const [orders, setOrders] = useState<ShopOrder[]>([]);
+  const [ordersLoaded, setOrdersLoaded] = useState(false);
   const [notifications, setNotifications] = useState<AccountNotification[]>([]);
   const [siteOrigin, setSiteOrigin] = useState("");
   const [phone, setPhone] = useState("");
@@ -194,7 +195,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
   }, [session?.user?.id, session?.user?.name, session?.user?.profileImage]);
 
   useEffect(() => {
-    if (view !== "orders" || !customer) {
+    if ((view !== "orders" && view !== "messages") || !customer) {
       setOrders([]);
       setNotifications([]);
       return;
@@ -205,12 +206,16 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
         const result: unknown = await response.json();
         if (!response.ok) throw new Error("Your orders couldn't be loaded.");
         if (!Array.isArray(result)) throw new Error("The orders response was invalid.");
-        if (active) setOrders(result as ShopOrder[]);
+        if (!active) return;
+        setOrders(result as ShopOrder[]);
+        setOrdersLoaded(true);
+        // Written thank-yous count as read once they are shown.
+        window.dispatchEvent(new Event("mesbo:notifications-changed"));
       })
       .catch((loadError: unknown) => {
         if (active) setError(loadError instanceof Error ? loadError.message : "Your orders couldn't be loaded.");
       });
-    void fetch("/api/notifications")
+    if (view === "orders") void fetch("/api/notifications")
       .then(async (response) => {
         const result: unknown = await response.json();
         if (!response.ok) throw new Error("Your notifications couldn't be loaded.");
@@ -615,24 +620,26 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
 
   return (
     <main className="portal-shell">
-      <SiteHeader active={view === "orders" ? "orders" : "account"} />
+      <SiteHeader active={view === "orders" || view === "messages" ? view : "account"} />
       {customer && <SaleCard />}
       <section className="portal-hero">
-        <p className="eyebrow"><span className="eyebrow-mark">✳</span> {view === "home" ? t("Your little corner") : view === "profile" ? t("Profile settings") : view === "security" ? t("Account security") : t("Order tracking")}</p>
+        <p className="eyebrow"><span className="eyebrow-mark">✳</span> {view === "home" ? t("Your little corner") : view === "profile" ? t("Profile settings") : view === "security" ? t("Account security") : view === "messages" ? t("Gift messages") : t("Order tracking")}</p>
         <h1>
           {view === "home"
             ? customer ? t("Hello, {name}.", { name: customer.name.split(" ")[0] }) : t("A little account,")
             : view === "profile" ? t("Your details.")
               : view === "security" ? t("Your account, protected.")
+                : view === "messages" ? t("Words from")
                 : t("Your orders.")}
           <br />
-          <em>{view === "home" ? customer ? t("your orders.") : t("a lot of lovely.") : view === "orders" ? t("on their way.") : t("made personal.")}</em>
+          <em>{view === "home" ? customer ? t("your orders.") : t("a lot of lovely.") : view === "messages" ? t("the ones you love.") : view === "orders" ? t("on their way.") : t("made personal.")}</em>
         </h1>
         <p>
           {view === "home"
             ? t("Sign in with your email or phone and password, or sign up with your phone or Google. Verify a phone number before checkout.")
             : view === "profile" ? t("Update your name and profile picture.")
               : view === "security" ? t("Manage your password and keep your account secure.")
+                : view === "messages" ? t("Listen to what they answered, and play your own message again.")
                 : t("Follow each gift’s delivery progress and see updates from Mesbo.")}
         </p>
       </section>
@@ -899,6 +906,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                   <span className="notification-icon" aria-hidden="true">{notificationIcons[notification.eventType || ""] || "•"}</span>
                   <p>{(lang === "am" && notification.messageAm) || t(notification.message)}</p>
                   <span>{new Date(notification.createdAt).toLocaleString(dateLocale)}</span>
+                  {notification.eventType === "gift_replied" && <a href="/account/messages">{t("Open the reply")}</a>}
                   {!notification.readAt && <button type="button" onClick={() => void markNotificationRead(notification)}>{t("Mark read")}</button>}
                 </article>
               ))}
@@ -930,28 +938,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                         <h3>{t("For {name}", { name: order.gift.recipient })}</h3>
                         <p className="customer-gift-for">{t("Attached to {items}", { items: order.items.map((item) => item.name).join(", ") })}</p>
                         {order.gift.note && <p className="customer-gift-note">{order.gift.note}</p>}
-                        {order.gift.mediaType === null ? null : order.gift.mediaType === "video" ? (
-                          <video
-                            className="customer-gift-media"
-                            src={`/api/account/gifts/${encodeURIComponent(order.gift.id)}/media`}
-                            controls
-                            playsInline
-                            preload="metadata"
-                          />
-                        ) : (
-                          <audio
-                            className="customer-gift-audio"
-                            src={`/api/account/gifts/${encodeURIComponent(order.gift.id)}/media`}
-                            controls
-                            preload="metadata"
-                          />
-                        )}
-                        {order.gift.song && (
-                          <div className="customer-gift-song">
-                            <small>♪ {t("Song")}: <b>{order.gift.song.title}</b>{order.gift.song.artist ? ` · ${order.gift.song.artist}` : ""}</small>
-                            <SongPlayer src={musicAudioUrl(order.gift.song)} title={order.gift.song.title} playLabel={t("Play")} pauseLabel={t("Pause")} />
-                          </div>
-                        )}
+                        <GiftRecording gift={order.gift} />
                         <div className="gift-journey" aria-label={t("Gift message progress")}>
                           <span className="done">✓ {t("Message saved")}</span>
                           <span className={order.giftRecipientNotifiedAt ? "done" : ""}>{order.giftRecipientNotifiedAt ? `✓ ${t("{name} was texted", { name: order.gift.recipient.split(" ")[0] })}` : `○ ${t("Not texted (surprise)")}`}</span>
@@ -959,28 +946,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                           <span className={order.giftOpenedAt ? "done" : ""}>{order.giftOpenedAt ? "✓" : "○"} {order.giftOpenedAt ? t("Opened {date}", { date: new Date(order.giftOpenedAt).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" }) }) : t("Not opened yet")}</span>
                           <span className={order.gift.replies?.length ? "done" : ""}>{order.gift.replies?.length ? `♥ ${t("They said thank you")}` : `○ ${t("No thank-you yet")}`}</span>
                         </div>
-                        {order.gift.replies && order.gift.replies.length > 0 && (
-                          <div className="gift-replies" aria-label={t("Thank-you messages from {name}", { name: order.gift.recipient })}>
-                            {order.gift.replies.map((reply) => (
-                              <article className="gift-reply" key={reply.id}>
-                                <header className="gift-reply-tag">
-                                  <span className="gift-reply-avatar" aria-hidden="true">{order.gift!.recipient.trim().charAt(0).toUpperCase() || "♥"}</span>
-                                  <span>
-                                    <b>{t("Thank you from {name}", { name: order.gift!.recipient })}</b>
-                                    <small>{reply.mediaType === "video" ? t("Video reply") : reply.mediaType === "audio" ? t("Voice reply") : t("Written reply")} · {new Date(reply.createdAt).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" })}</small>
-                                  </span>
-                                  {!reply.seen && <span className="gift-reply-new">{t("New")}</span>}
-                                </header>
-                                {reply.note && <p className="gift-reply-note">“{reply.note}”</p>}
-                                {reply.mediaType === null ? null : reply.mediaType === "video" ? (
-                                  <video className="customer-gift-media" src={`/api/gifts/${encodeURIComponent(order.gift!.id)}/replies/${encodeURIComponent(reply.id)}/media`} controls playsInline preload="metadata" />
-                                ) : (
-                                  <audio className="customer-gift-audio" src={`/api/gifts/${encodeURIComponent(order.gift!.id)}/replies/${encodeURIComponent(reply.id)}/media`} controls preload="metadata" />
-                                )}
-                              </article>
-                            ))}
-                          </div>
-                        )}
+                        <GiftReplies gift={order.gift} />
                         <small className="customer-gift-unlock">
                           {t("Recipient access opens {date}.", { date: new Date(order.gift.unlockAt).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" }) })}{" "}
                           {t("Your preview is private to your account. After delivery, they scan the QR card and we text them a code to open it.")}
@@ -1055,14 +1021,16 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
           )}
 
         </section>
-      ) : view === "orders" ? (
+      ) : view === "messages" && customer ? (
+        (ordersLoaded || !error) && <GiftMessages orders={ordersLoaded ? customerOrders : null} />
+      ) : view === "orders" || view === "messages" ? (
         <section className="orders-empty">
           <span>♡</span>
-          <h3>{session?.user?.id ? t("Verify your phone to see your orders.") : t("Sign in to track your orders.")}</h3>
+          <h3>{session?.user?.id ? t("Verify your phone to see your orders.") : view === "messages" ? t("Sign in to hear your gift messages.") : t("Sign in to track your orders.")}</h3>
           <p>{session?.user?.id
             ? t("Complete phone verification to view your order history and delivery updates.")
             : t("Sign in with the account you used to place your order.")}</p>
-          <a className="button button-dark" href="/account">{session?.user?.id ? t("Verify phone") : t("Sign in")} <span>↗</span></a>
+          <a className="button button-dark" href={view === "messages" ? "/account?return=/account/messages" : "/account"}>{session?.user?.id ? t("Verify phone") : t("Sign in")} <span>↗</span></a>
         </section>
       ) : view !== "home" && !session?.user?.id ? (
         <section className="orders-empty">

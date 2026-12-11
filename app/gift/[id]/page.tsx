@@ -22,6 +22,8 @@ type GiftSummary = {
   canOpen: boolean;
   /** Came from the "on its way" SMS link, so may confirm the location. */
   canConfirmLocation: boolean;
+  /** Comes with a booked service: they get the flower and its QR card there. */
+  forService?: boolean;
   /** Masked phone the opening code goes to (after delivery). */
   phoneHint?: string;
   recipient: string;
@@ -313,6 +315,14 @@ export default function GiftPage() {
     );
   } else if (!summary) {
     body = <div className="recipient-loading"><span className="spinner spinner-dark" aria-hidden="true" /><Bi am="ስጦታዎን እያዘጋጀን ነው…" en="Getting your gift ready…" /></div>;
+  } else if (summary.stage === "on-the-way" && summary.forService) {
+    body = (
+      <>
+        <span className="recipient-emoji recipient-emoji-bounce" aria-hidden="true">💐</span>
+        <Bi as="h1" am={recipient ? `ሰላም ${recipient}! ይህ በአገልግሎቱ ቦታ ይከፈታል` : "ይህ በአገልግሎቱ ቦታ ይከፈታል"} en={recipient ? `Hello ${recipient}! This opens at your service` : "This opens at your service"} />
+        <Bi am="አገልግሎቱን ሲያገኙ ይህ ካርድ ያለበት አበባ ወይም ስጦታ ይሰጥዎታል። ያኔ QR ኮዱን እንደገና ይቃኙ።" en="When you get your service, they give you the flower or gift that carries this card. Scan its QR code again then." />
+      </>
+    );
   } else if (summary.stage === "on-the-way") {
     body = (
       <>

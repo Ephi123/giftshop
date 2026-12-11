@@ -1,0 +1,33 @@
+import { NextResponse } from "next/server";
+import { checkService } from "../../../lib/services";
+import { requireServiceOwner } from "../../../lib/server/serviceOwnerAccess";
+import { listOwnerServices, saveService } from "../../../lib/server/services";
+
+// A service owner's own services and packages.
+
+export async function GET() {
+  const access = await requireServiceOwner();
+  if (!access.ok) return access.response;
+  try {
+    return NextResponse.json({
+      businessName: access.businessName, serviceType: access.serviceType, services: await listOwnerServices(access.ownerId),
+    }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    console.error("[mesbo] Owner services could not be loaded:", error instanceof Error ? error.message : error);
+    return NextResponse.json({ error: "Your services could not be loaded." }, { status: 500 });
+  }
+}
+
+export async function POST(request: Request) {
+  const access = await requireServiceOwner();
+  if (!access.ok) return access.response;
+  const checked = checkService(await request.json().catch(() => null));
+  if ("error" in checked) return NextResponse.json({ error: checked.error }, { status: 400 });
+  try {
+    const problem = await saveService(access.ownerId, checked.service);
+    return problem ? NextResponse.json({ error: problem }, { status: 400 }) : NextResponse.json({ saved: true }, { status: 201 });
+  } catch (error) {
+    console.error("[mesbo] Service could not be saved:", error instanceof Error ? error.message : error);
+    return NextResponse.json({ error: "The service could not be saved." }, { status: 500 });
+  }
+}

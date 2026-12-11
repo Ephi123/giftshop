@@ -1,5 +1,6 @@
 import { checkGiftFit, type GiftFit } from "./giftFinder";
 import { formatMoney } from "./money";
+import type { OrderService } from "./services";
 import { formatQuantity, isStoredQuantity, isValidQuantity, roundQuantity, kgSteps, type SaleUnit } from "./units";
 export type Product = {
   /** During a holiday sale: the usual price (price is then the sale price). */
@@ -122,6 +123,8 @@ export type ShopOrder = {
   giftRecipientNotifiedAt?: string;
   giftReplyCount?: number;
   gift?: OrderGift;
+  /** The booked service this order's products go with. */
+  service?: OrderService;
   deliveryPersonId?: string;
   /** When the assigned delivery person accepted the order. */
   deliveryAcceptedAt?: string;

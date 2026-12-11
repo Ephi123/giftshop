@@ -8,6 +8,7 @@ import { validateHolidaySale, type HolidaySaleAdminData } from "../../lib/holida
 
 // GET: the sale to show customers, or null (anyone). GET ?admin=1: the saved sale, the
 // products to choose from and who was told (admins). PUT: change the sale (admins).
+// DELETE: remove the sale (admins); orders already placed keep their price.
 
 const noStore = { headers: { "Cache-Control": "no-store" } };
 
@@ -65,6 +66,28 @@ export async function PUT(request: Request) {
     await client.query("ROLLBACK").catch(() => undefined);
     console.error("[mesbo] Saving the holiday sale failed:", error instanceof Error ? error.message : error);
     return NextResponse.json({ error: "The holiday sale could not be saved." }, { status: 500 });
+  } finally {
+    client.release();
+  }
+}
+
+export async function DELETE() {
+  const access = await requireRoles("admin");
+  if (!access.ok) return access.response;
+  await ensureSchema();
+  const client = await getDb().connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("DELETE FROM holiday_sale");
+    // Emails still waiting, and notifications nobody has read yet, are about a sale that is gone.
+    await client.query("DELETE FROM sale_email_queue");
+    await client.query("DELETE FROM user_notifications WHERE event_type = 'holiday_sale' AND read_at IS NULL");
+    await client.query("COMMIT");
+    return NextResponse.json({ deleted: true });
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    console.error("[mesbo] Deleting the holiday sale failed:", error instanceof Error ? error.message : error);
+    return NextResponse.json({ error: "The holiday sale could not be deleted." }, { status: 500 });
   } finally {
     client.release();
   }

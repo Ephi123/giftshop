@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { ensureSchema, getDb } from "../../../../lib/server/db";
 import { createGiftOpenCode, discardGiftOpenCode, maskPhone, openCode } from "../../../../lib/server/giftAccess";
+import { giftOrderStatusSql } from "../../../../lib/server/services";
 import { sendSms } from "../../../../lib/server/sms";
 
 // After delivery, the recipient scans the QR on the parcel and taps "Text me the
@@ -15,7 +16,7 @@ export async function POST(_request: Request, context: { params: Promise<{ id: s
   try {
     await ensureSchema();
     const found = await getDb().query<{ phone: string; status: string; sender_name: string }>(
-      `SELECT deliveries.phone, orders.status::text AS status, senders.display_name AS sender_name
+      `SELECT deliveries.phone, ${giftOrderStatusSql} AS status, senders.display_name AS sender_name
          FROM gifts
          JOIN orders ON orders.id = gifts.order_id
          JOIN order_deliveries deliveries ON deliveries.order_id = orders.id

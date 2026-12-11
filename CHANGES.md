@@ -1,6 +1,13 @@
 # Changes — Music cards: songs with lyrics to send with a gift
 
 - **✨ Songs that fit the note:** as soon as the customer finishes the gift note (or picks a word card), a pop-up asks "Send {name} a song that fits your note?" and shows up to 3 songs, with "See all songs" and "No, thanks". A "Suggest songs for my note" button under the note asks again after changes. Up to 3 songs that fit it, each with a short reason in English and Amharic. With GEMINI_API_KEY set, Google Gemini picks them (the pop-up says the note is sent to Google); without a key, or if Gemini fails, a built-in matcher that knows feeling words in both languages answers instead.
+- **Gift messages in the customer's menu:** a page with every gift sent with a message: the
+  thank-you replies to listen to, and the customer's own recording or song to play again.
+  A new reply keeps its "New" badge until it is played. The menu shows how many replies are
+  new, the page shows how many there are, and the notification opens the page.
+- **Edit or delete the holiday sale:** Admin → Holiday sale shows the saved sale with "Edit
+  sale" and "Delete sale". Deleting asks first, puts prices back right away, and cancels
+  waiting emails and unread notifications. Orders already placed keep their price.
 - **"Help me choose" a gift:** the customer says who the gift is for (who they are, sex, age),
   the occasion, what they love and the budget, and gets up to 4 gifts and packages with the
   reason, in English or Amharic. Admin → Products and Admin → Packages have "Who is it a good

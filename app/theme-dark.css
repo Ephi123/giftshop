@@ -2251,3 +2251,37 @@ html[data-theme="dark"] .picked-chips li {
     background: #1a1c16;
     color: #b6c3b8
 }
+html[data-theme="dark"] .saved-sale dt {
+    color: #8a8e85
+}
+html[data-theme="dark"] .saved-sale dd {
+    color: #b4beb5
+}
+html[data-theme="dark"] .sale-delete:hover {
+    background: #e87b6c
+}
+html[data-theme="dark"] .gift-message-card {
+    border: 1px solid #29201b;
+    background: linear-gradient(135deg, #13110e, #161510)
+}
+html[data-theme="dark"] .gift-message-card h2 {
+    color: #b4beb5
+}
+html[data-theme="dark"] .gift-message-card header small {
+    color: #8a8e85
+}
+html[data-theme="dark"] .gift-message-card h3 {
+    color: #ae7c66
+}
+html[data-theme="dark"] .gift-message-waiting {
+    color: #8a8e85
+}
+html[data-theme="dark"] .account-notification > a {
+    color: #7f977b
+}
+html[data-theme="dark"] .gift-message-total {
+    color: #8a8e85
+}
+html[data-theme="dark"] .gift-message-total b {
+    color: #cd6952
+}
