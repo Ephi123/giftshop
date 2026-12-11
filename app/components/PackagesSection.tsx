@@ -20,7 +20,7 @@ type Props = {
 };
 
 export default function PackagesSection({ products, onAdd }: Props) {
-  const { t } = usePreferences();
+  const { t, lang } = usePreferences();
   const { price, pricing } = usePricing();
   const [packages, setPackages] = useState<ShopPackage[]>([]);
   const [budgets, setBudgets] = useState<Record<string, string>>({});
@@ -46,7 +46,7 @@ export default function PackagesSection({ products, onAdd }: Props) {
       <div className="section-heading">
         <div>
           <p className="eyebrow">{t("Mixed and ready")}</p>
-          <h2 id="packages-title">{t("Packages")} <em lang="am">ጥቅሎች</em></h2>
+          <h2 id="packages-title">{t("Packages")}{lang === "en" && <> <em lang="am">ጥቅሎች</em></>}</h2>
         </div>
         <div className="section-aside packages-aside">
           <p>{t("Ready-made mixes for the kitchen, the holidays and the people you love. Or make your own and give it a name.")}</p>

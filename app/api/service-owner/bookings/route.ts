@@ -9,8 +9,8 @@ export async function GET() {
   if (!access.ok) return access.response;
   try {
     const result = await getDb().query(
-      `SELECT bookings.id::text, orders.order_number, bookings.service_name, bookings.includes, bookings.price::float8 AS price,
-              bookings.starts_at, bookings.for_self, bookings.status, bookings.completed_at,
+      `SELECT bookings.id::text, orders.order_number, bookings.service_name, bookings.includes, COALESCE(bookings.owner_price, bookings.price)::float8 AS price,
+              bookings.starts_at, bookings.for_self, bookings.status, bookings.completed_at, bookings.stars, bookings.review,
               senders.display_name AS customer_name, deliveries.recipient_name, deliveries.phone,
               orders.status = 'delivered' AS products_arrived,
               EXISTS (SELECT 1 FROM gifts WHERE gifts.order_id = orders.id) AS has_message,
@@ -30,6 +30,7 @@ export async function GET() {
       recipientName: row.recipient_name, recipientPhone: row.phone, status: row.status,
       completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null,
       products: row.products || [], productsArrived: row.products_arrived, hasMessage: row.has_message,
+      stars: row.stars, review: row.review,
     }));
     return NextResponse.json(bookings, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

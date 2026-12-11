@@ -1,8 +1,11 @@
+import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { normalizeGiftCode } from "../../../../../lib/giftCode";
 import { isUuid } from "../../../../../lib/services";
 import { getDb } from "../../../../../lib/server/db";
+import { siteOrigin } from "../../../../../lib/server/payments";
 import { requireServiceOwner } from "../../../../../lib/server/serviceOwnerAccess";
+import { textAboutRating } from "../../../../../lib/server/services";
 
 // The recipient showed their service code: the service is done and the flower (with
 // the QR card) is in their hands, so the message on it can be opened from now on.
@@ -41,7 +44,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (booking.status === "done") return await refuse("This booking is already finished.", 409);
     if (booking.service_code !== code) return await refuse("That code doesn't match this booking. Check their SMS and try again.", 400);
 
-    await client.query("UPDATE service_bookings SET status = 'done', completed_at = now() WHERE id = $1", [id]);
+    await client.query("UPDATE service_bookings SET status = 'done', completed_at = now(), rating_token = $2 WHERE id = $1", [id, randomBytes(9).toString("base64url")]);
     // The owner had the flower even if the delivery was never confirmed.
     if (booking.order_status !== "delivered") {
       await client.query("UPDATE orders SET status = 'delivered' WHERE id = $1", [booking.order_id]);
@@ -58,6 +61,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       [booking.customer_id, booking.order_id, message],
     );
     await client.query("COMMIT");
+    await textAboutRating(id, siteOrigin(request));
     return NextResponse.json({ done: true });
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);

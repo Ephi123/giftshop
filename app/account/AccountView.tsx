@@ -11,6 +11,8 @@ import GiftMessages, { GiftRecording, GiftReplies } from "./GiftMessages";
 import { usePreferences } from "../components/Preferences";
 import { FieldError, FieldHint, PasswordInput, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
 import { customerStorageKey, deliveryMapLink } from "../lib/shop";
+import { bookingTime } from "../lib/services";
+import { Stars } from "../components/ServiceRating";
 import { convertFromEtb, formatForBuyer, formatMoney } from "../lib/money";
 import {
   limits,
@@ -931,6 +933,25 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                       </div>
                     ))}
                   </div>
+                  {order.service && (
+                    <section className="order-service" aria-label={t("Booked service")}>
+                      <p className="eyebrow">🎀 {order.service.status === "done" ? t("Service finished") : t("Booked service")}</p>
+                      <b>{order.service.name}</b>
+                      <span>📅 {bookingTime(order.service.startsAt, lang)}</span>
+                      {order.service.includes.length > 0 && <span>{order.service.includes.join(" + ")}</span>}
+                      <span>📍 {order.service.businessName}{order.service.businessPhone && <> · <a href={`tel:${order.service.businessPhone}`}>{order.service.businessPhone}</a></>}</span>
+                      {order.service.status === "booked" && order.paymentStatus !== "pending" && order.paymentStatus !== "cancelled" && (
+                        <div className="service-code"><small>{t("Service code")}</small><b>{order.service.code}</b><span>{order.service.forSelf
+                          ? t("Show it when you get there.")
+                          : order.service.recipientTextedAt
+                            ? t("We texted it to {name}.", { name: order.delivery?.recipientName.split(" ")[0] || t("the recipient") })
+                            : t("{name} wasn't texted. Give them this code yourself.", { name: order.delivery?.recipientName.split(" ")[0] || t("the recipient") })}</span></div>
+                      )}
+                      {order.service.stars
+                        ? <span><Stars count={order.service.stars} /> {order.service.ratingLink && <a href={order.service.ratingLink}>{t("Change it")}</a>}</span>
+                        : order.service.ratingLink && <a className="button button-outline" href={order.service.ratingLink}>{t("Rate this service")} <span>★</span></a>}
+                    </section>
+                  )}
                   {order.gift && (
                     <section className="customer-gift-message" aria-label={t("Gift message preview")}>
                       <div className="customer-gift-preview">
@@ -941,7 +962,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                         <GiftRecording gift={order.gift} />
                         <div className="gift-journey" aria-label={t("Gift message progress")}>
                           <span className="done">✓ {t("Message saved")}</span>
-                          <span className={order.giftRecipientNotifiedAt ? "done" : ""}>{order.giftRecipientNotifiedAt ? `✓ ${t("{name} was texted", { name: order.gift.recipient.split(" ")[0] })}` : `○ ${t("Not texted (surprise)")}`}</span>
+                          {!order.service && <span className={order.giftRecipientNotifiedAt ? "done" : ""}>{order.giftRecipientNotifiedAt ? `✓ ${t("{name} was texted", { name: order.gift.recipient.split(" ")[0] })}` : `○ ${t("Not texted (surprise)")}`}</span>}
                           <span className={order.status === "Delivered" ? "done" : ""}>{order.status === "Delivered" ? "✓" : "○"} {t("Gift delivered")}</span>
                           <span className={order.giftOpenedAt ? "done" : ""}>{order.giftOpenedAt ? "✓" : "○"} {order.giftOpenedAt ? t("Opened {date}", { date: new Date(order.giftOpenedAt).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" }) }) : t("Not opened yet")}</span>
                           <span className={order.gift.replies?.length ? "done" : ""}>{order.gift.replies?.length ? `♥ ${t("They said thank you")}` : `○ ${t("No thank-you yet")}`}</span>
@@ -986,7 +1007,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                       {order.delivery.locationConfirmedAt && <span className="route-confirmed-badge">✓ {t("{name} confirmed the delivery location", { name: order.delivery.recipientName.split(" ")[0] })}</span>}
                     </div>
                   )}
-                  {order.status === "Delivered" && <p className="delivered-banner">✓ {t("Delivered and confirmed by {name} with their phone code.", { name: order.delivery?.recipientName || t("the recipient") })}</p>}
+                  {order.status === "Delivered" && <p className="delivered-banner">✓ {order.service ? t("The flower or gift is at {name}.", { name: order.service.businessName }) : t("Delivered and confirmed by {name} with their phone code.", { name: order.delivery?.recipientName || t("the recipient") })}</p>}
                   {order.trackingNumber && <p className="tracking-info">{t("Carrier tracking:")} <b>{order.trackingNumber}</b></p>}
                   {order.sale && (
                     <div className="customer-order-total customer-order-shipping">

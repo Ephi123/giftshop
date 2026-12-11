@@ -14,6 +14,8 @@ import PackagesAdmin from "./PackagesAdmin";
 import AdminSales from "./AdminSales";
 import ShippingAdmin from "./ShippingAdmin";
 import HolidaySaleAdmin from "./HolidaySaleAdmin";
+import ServicesAdmin from "./ServicesAdmin";
+import { bookingTime } from "../lib/services";
 import ProductMedia from "../components/ProductMedia";
 import ProductPictures, { MAX_VIEWS, pictureFileTypes } from "./ProductPictures";
 import { uploadPicture } from "./uploadPicture";
@@ -69,7 +71,7 @@ type OrderDraft = {
 
 type DeliveryAccountDraft = { name: string; email: string; phone: string; password: string };
 type DeliveryPerson = { id: string; name: string; phone: string; active: boolean };
-type AdminUserRole = "customer" | "admin" | "delivery";
+type AdminUserRole = "customer" | "admin" | "delivery" | "service_owner";
 type AdminUser = {
   id: string;
   name: string;
@@ -159,7 +161,7 @@ export default function AdminPage() {
   const [temporaryPassword, setTemporaryPassword] = useState<{ userId: string; value: string } | null>(null);
   const [siteOrigin, setSiteOrigin] = useState("");
   const [orderDrafts, setOrderDrafts] = useState<Record<string, OrderDraft>>({});
-  const [activeTab, setActiveTab] = useState<"products" | "packages" | "orders" | "delivery" | "users" | "cards" | "music" | "sales" | "shipping" | "holiday-sale">("orders");
+  const [activeTab, setActiveTab] = useState<"products" | "packages" | "orders" | "delivery" | "users" | "cards" | "music" | "sales" | "shipping" | "holiday-sale" | "services">("orders");
   const [productPage, setProductPage] = useState(1);
   const [printingOrderId, setPrintingOrderId] = useState("");
   // Orders whose live tracking panel is open.
@@ -208,7 +210,7 @@ export default function AdminPage() {
   const [orderPayment, setOrderPayment] = useState<"all" | "paid" | "unpaid" | "pending" | "cancelled">("all");
   const [userSearch, setUserSearch] = useState("");
   const [userQuery, setUserQuery] = useState(""); // what the users list was last searched for
-  const [userRole, setUserRole] = useState<"" | "customer" | "admin" | "delivery">("");
+  const [userRole, setUserRole] = useState<"" | AdminUserRole>("");
   const [driverSearch, setDriverSearch] = useState("");
   const shownOrders = useMemo(() => {
     const words = orderSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -222,7 +224,7 @@ export default function AdminPage() {
           order.orderNumber, order.status, order.customer.name, order.customer.email || "", order.customer.phone || "",
           order.delivery?.recipientName || "", order.delivery?.phone || "", order.delivery?.city || "",
           order.delivery?.region || "", order.delivery?.addressLine1 || "", order.trackingNumber || "",
-          ...order.items.map((item) => item.name),
+          ...order.items.map((item) => item.name), order.service?.businessName || "",
         ].join(" ").toLowerCase();
         // Phone numbers match however they're typed (0911…, +251 911…).
         const phones = [order.customer.phone || "", order.delivery?.phone || ""].map((phone) => phone.replace(/\D/g, "")).join(" ");
@@ -889,6 +891,7 @@ export default function AdminPage() {
             <button type="button" className={activeTab === "orders" ? "selected" : ""} onClick={() => setActiveTab("orders")} role="tab" aria-selected={activeTab === "orders"}>Orders <span>{orders.length}</span></button>
             <button type="button" className={activeTab === "products" ? "selected" : ""} onClick={() => setActiveTab("products")} role="tab" aria-selected={activeTab === "products"}>Products <span>{products.length}</span></button>
             <button type="button" className={activeTab === "packages" ? "selected" : ""} onClick={() => setActiveTab("packages")} role="tab" aria-selected={activeTab === "packages"}>Packages</button>
+            <button type="button" className={activeTab === "services" ? "selected" : ""} onClick={() => setActiveTab("services")} role="tab" aria-selected={activeTab === "services"}>Services</button>
             <button type="button" className={activeTab === "delivery" ? "selected" : ""} onClick={() => setActiveTab("delivery")} role="tab" aria-selected={activeTab === "delivery"}>Delivery people <span>{deliveryPeople.filter((person) => !person.active).length}</span></button>
             <button type="button" className={activeTab === "users" ? "selected" : ""} onClick={() => { setUserPage(1); setActiveTab("users"); }} role="tab" aria-selected={activeTab === "users"}>Users <span>{usersTotal}</span></button>
             <button type="button" className={activeTab === "sales" ? "selected" : ""} onClick={() => setActiveTab("sales")} role="tab" aria-selected={activeTab === "sales"}>Sales</button>
@@ -1139,6 +1142,7 @@ export default function AdminPage() {
                 <option value="">Any role</option>
                 <option value="customer">Customers</option>
                 <option value="delivery">Delivery people</option>
+                <option value="service_owner">Service owners</option>
                 <option value="admin">Admins</option>
               </select>
               {(userSearch || userRole) && <button type="button" className="text-button" onClick={() => { setUserSearch(""); setUserQuery(""); setUserRole(""); setUserPage(1); }}>Clear</button>}
@@ -1215,7 +1219,11 @@ export default function AdminPage() {
                         </label>
                         <fieldset className="admin-user-roles">
                           <legend>Account access</legend>
-                          {(["customer", "admin", "delivery"] as const).map((role) => (
+                          {([
+                            "customer", "admin", "delivery",
+                            // Given with the business details in the Services tab; here it can only be taken away.
+                            ...(user.roles.includes("service_owner") ? ["service_owner" as const] : []),
+                          ] as const).map((role) => (
                             <label key={role}>
                               <input
                                 type="checkbox"
@@ -1229,7 +1237,7 @@ export default function AdminPage() {
                                   return { ...current, [user.id]: { ...currentDraft, roles: nextRoles } };
                                 })}
                               />
-                              {role === "admin" ? "Administrator" : role === "delivery" ? "Delivery" : "Customer"}
+                              {role === "admin" ? "Administrator" : role === "delivery" ? "Delivery" : role === "service_owner" ? "Service owner" : "Customer"}
                             </label>
                           ))}
                         </fieldset>
@@ -1281,6 +1289,8 @@ export default function AdminPage() {
               </>}
             </nav>
           </section>
+        ) : activeTab === "services" ? (
+          <ServicesAdmin />
         ) : activeTab === "delivery" ? (
           <div className="admin-delivery-people">
             <form className="delivery-account-form" onSubmit={(event) => void createDeliveryPerson(event)} noValidate>
@@ -1341,7 +1351,7 @@ export default function AdminPage() {
               </div>
               {notifications.slice(0, 8).map((notification) => (
                 <article className={`account-notification${notification.readAt ? " read" : ""} event-${notification.eventType || "update"}`} key={notification.id}>
-                  <span className="notification-icon" aria-hidden="true">{{ order_placed: "✳", order_status_updated: "→", delivery_completed: "✓", gift_opened: "♥", gift_replied: "✉" }[notification.eventType || ""] || "•"}</span>
+                  <span className="notification-icon" aria-hidden="true">{{ order_placed: "✳", order_status_updated: "→", delivery_completed: "✓", gift_opened: "♥", gift_replied: "✉", service_done: "🎀" }[notification.eventType || ""] || "•"}</span>
                   <p>{notification.message}</p><span>{new Date(notification.createdAt).toLocaleString()}</span>
                   {!notification.readAt && <button type="button" onClick={() => void markAdminNotificationRead(notification)}>Mark read</button>}
                 </article>
@@ -1395,11 +1405,21 @@ export default function AdminPage() {
                       </p>
                     )}
                     <div className="admin-customer"><b>{order.customer.name}</b><span>{order.customer.email || order.customer.phone}</span></div>
+                    {order.service && (
+                      <div className="order-service">
+                        <p className="eyebrow">🎀 Service booking · {order.service.status === "done" ? "finished" : "booked"}</p>
+                        <b>{order.service.name}</b>
+                        <span>📅 {bookingTime(order.service.startsAt)}</span>
+                        {order.service.includes.length > 0 && <span>{order.service.includes.join(" + ")}</span>}
+                        <span>For {order.delivery?.recipientName} · {order.delivery?.phone}{order.service.forSelf ? " (the customer)" : ""}</span>
+                        <span>Service code <b>{order.service.code}</b> · {order.service.recipientTextedAt ? "recipient texted" : "recipient not texted"}</span>
+                      </div>
+                    )}
                     {order.delivery && (
                       <div className="admin-delivery-details">
-                        <p className="eyebrow">Deliver to</p>
-                        <b>{order.delivery.recipientName}</b>
-                        <span>{order.delivery.phone}</span>
+                        <p className="eyebrow">{order.service ? "Bring the flower or products to" : "Deliver to"}</p>
+                        <b>{order.service?.businessName ?? order.delivery.recipientName}</b>
+                        <span>{order.service?.businessPhone || order.delivery.phone}</span>
                         <address>
                           {order.delivery.addressLine1}{order.delivery.addressLine2 ? `, ${order.delivery.addressLine2}` : ""}<br />
                           {order.delivery.city}, {order.delivery.region}{order.delivery.postalCode ? ` ${order.delivery.postalCode}` : ""}<br />
@@ -1431,7 +1451,7 @@ export default function AdminPage() {
                       <div className="admin-order-total"><span>Total</span><b>{formatPrice(total)}</b></div>
                     </div>
                     {order.status === "Delivered" ? (
-                      <p className="delivery-complete-note">Recipient confirmed delivery. Order updates are locked.</p>
+                      <p className="delivery-complete-note">{order.service ? "The flower or products are with the service. Order updates are locked." : "Recipient confirmed delivery. Order updates are locked."}</p>
                     ) : <div className="delivery-editor">
                       <label className="field-label">Delivery status
                         <select value={changes.status} aria-invalid={orderErrors[order.id]?.status ? true : undefined} onChange={(event) => setOrderDrafts({ ...orderDrafts, [order.id]: { ...changes, status: event.target.value as OrderDraft["status"] } })}>
@@ -1463,9 +1483,11 @@ export default function AdminPage() {
                         />
                         <small className={`gift-open-state${order.giftOpenedAt ? " opened" : ""}`}>{order.giftOpenedAt ? `♥ Opened ${new Date(order.giftOpenedAt).toLocaleDateString()}` : "Not opened yet"}</small>
                         {order.giftReplyCount ? <small className="gift-open-state opened">✉ Thank-you sent ({order.giftReplyCount})</small> : null}
-                        <small className={`gift-open-state${order.giftRecipientNotifiedAt ? " opened" : ""}`}>{order.giftRecipientNotifiedAt ? `✆ Recipient texted ${new Date(order.giftRecipientNotifiedAt).toLocaleDateString()}` : "Recipient not texted yet (sent when the driver accepts)"}</small>
+                        {!order.service && <small className={`gift-open-state${order.giftRecipientNotifiedAt ? " opened" : ""}`}>{order.giftRecipientNotifiedAt ? `✆ Recipient texted ${new Date(order.giftRecipientNotifiedAt).toLocaleDateString()}` : "Recipient not texted yet (sent when the driver accepts)"}</small>}
                         <small className={`gift-open-state${order.deliveryAcceptedAt ? " opened" : ""}`}>{order.deliveryAcceptedAt ? `🚚 Driver accepted ${new Date(order.deliveryAcceptedAt).toLocaleDateString()}` : order.deliveryPersonId ? "Waiting for the driver to accept" : "No driver assigned yet"}</small>
-                        <span className="admin-qr-note">Print and attach to the parcel. When the recipient scans it after delivery, we text them a code to open the message.</span>
+                        <span className="admin-qr-note">{order.service
+                          ? "Print and attach to the flower. They get it at the service, and the message opens once the owner finishes the booking."
+                          : "Print and attach to the parcel. When the recipient scans it after delivery, we text them a code to open the message."}</span>
                       </>
                     ) : (
                       <>

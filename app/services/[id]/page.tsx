@@ -4,15 +4,18 @@ import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { usePreferences } from "../../components/Preferences";
 import ProductMedia from "../../components/ProductMedia";
+import { RegularPrice, SaleBadge } from "../../components/SalePrice";
+import { RatingMark, ReviewList } from "../../components/ServiceRating";
 import SiteHeader from "../../components/SiteHeader";
 import { Spinner, readApiError } from "../../components/form";
 import {
   bookingStorageKey, checkBookingTime, clockLabel, firstBookingDay, lastBookingDay, mapsLink, readBookingDraft, startTimes, weekDays,
-  type Service, type ServiceBookingDraft,
+  type ServiceBookingDraft, type ServiceDetails,
 } from "../../lib/services";
 import {
   ProductStockLimitError, addProductToCart, cartStorageKey, defaultProductOptions, getProductStock, readCart, type Product,
 } from "../../lib/shop";
+import { saleDay } from "../../lib/holidaySale";
 import { readPackageCart } from "../../lib/packages";
 import { usePricing } from "../../lib/usePricing";
 
@@ -23,7 +26,7 @@ export default function ServicePage() {
   const { t, lang } = usePreferences();
   const { price } = usePricing();
   const { id } = useParams<{ id: string }>();
-  const [service, setService] = useState<Service | null>(null);
+  const [service, setService] = useState<ServiceDetails | null>(null);
   const [loadError, setLoadError] = useState("");
   const [picture, setPicture] = useState(0);
   const [products, setProducts] = useState<Product[]>([]);
@@ -40,7 +43,7 @@ export default function ServicePage() {
     (async () => {
       const response = await fetch(`/api/services/${encodeURIComponent(id)}`, { cache: "no-store" });
       if (!response.ok) throw new Error(await readApiError(response, "The services could not be loaded."));
-      if (active) setService(await response.json() as Service);
+      if (active) setService(await response.json() as ServiceDetails);
     })().catch((cause: unknown) => {
       if (active) setLoadError(cause instanceof Error ? cause.message : "The services could not be loaded.");
     });
@@ -85,7 +88,7 @@ export default function ServicePage() {
       }
       const draft: ServiceBookingDraft = {
         service: {
-          id: service.id, name: service.name, price: service.price, businessName: service.businessName,
+          id: service.id, name: service.name, price: service.price, regularPrice: service.regularPrice, businessName: service.businessName,
           addressLine1: service.addressLine1, city: service.city, region: service.region,
           latitude: service.latitude, longitude: service.longitude,
         },
@@ -127,7 +130,11 @@ export default function ServicePage() {
           )}
           <p className="eyebrow">{service.includes.length > 0 ? `🎁 ${t("Package")} · ` : ""}{t(service.serviceType)}</p>
           <h1>{service.name}</h1>
-          <p className="service-price">{price(service.price)}</p>
+          <RatingMark rating={service.rating} />
+          <p className="service-price">{price(service.price)} <RegularPrice item={service} price={price} /> <SaleBadge item={service} /></p>
+          {service.sale && <p className="service-sale-note">🎉 {t("{sale}: book until {date} for this price.", {
+            sale: lang === "am" && service.sale.nameAm ? service.sale.nameAm : t(service.sale.name), date: saleDay(service.sale.endsOn, lang),
+          })}</p>}
           {service.includes.length > 0 && <ul className="package-contents">{service.includes.map((part) => <li key={part.id}>{part.name}</li>)}</ul>}
           <p className="service-description">{service.description}</p>
           <dl className="service-facts">
@@ -136,6 +143,10 @@ export default function ServicePage() {
             <div><dt>{t("Open")}</dt><dd>{openDays}, {clockLabel(service.openFrom, lang)} – {clockLabel(service.openTo, lang)}</dd></div>
             {service.durationMinutes && <div><dt>{t("Takes")}</dt><dd>{t("{minutes} minutes", { minutes: service.durationMinutes })}</dd></div>}
           </dl>
+          {service.reviews.length > 0 && <>
+            <h2 className="service-reviews-title">{t("What people say")}</h2>
+            <ReviewList reviews={service.reviews} />
+          </>}
         </div>
 
         <form className="service-booking" noValidate onSubmit={(event) => { event.preventDefault(); book(); }}>

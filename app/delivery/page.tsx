@@ -9,9 +9,16 @@ import DeliveryRouteMap, { directionsLink } from "../components/DeliveryRouteMap
 import DriverLocationSharer from "../components/DriverLocationSharer";
 import type { ShopOrder } from "../lib/shop";
 import { formatQuantity } from "../lib/units";
+import { bookingTime } from "../lib/services";
 
 type ApplicationState = { applied: boolean; active: boolean };
 type DeliveryPersonOrder = ShopOrder;
+
+/** Who takes the parcel: with a booked service, the business that keeps it for them. */
+const receiver = (order: ShopOrder) => ({
+  name: order.service?.businessName ?? order.delivery?.recipientName ?? "",
+  phone: order.service?.businessPhone || order.delivery?.phone || "",
+});
 
 export default function DeliveryPage() {
   const { data: session, status, update } = useSession();
@@ -261,17 +268,18 @@ export default function DeliveryPage() {
                           </div>
                           {order.delivery && (
                             <div className="customer-delivery-address">
-                              <span>RECIPIENT</span>
-                              <b>{order.delivery.recipientName} · <a href={`tel:${order.delivery.phone}`}>{order.delivery.phone}</a></b>
+                              <span>{order.service ? "BRING IT TO THE SERVICE" : "RECIPIENT"}</span>
+                              <b>{receiver(order).name} · <a href={`tel:${receiver(order).phone}`}>{receiver(order).phone}</a></b>
+                              {order.service && <p>For {order.delivery.recipientName}&apos;s booking. It must be there before <b>{bookingTime(order.service.startsAt)}</b>.</p>}
                               <p>{order.delivery.addressLine1}{order.delivery.addressLine2 ? `, ${order.delivery.addressLine2}` : ""}, {order.delivery.city}, {order.delivery.region}{order.delivery.postalCode ? ` ${order.delivery.postalCode}` : ""}, {order.delivery.country}</p>
                               {typeof order.delivery.latitude === "number" && typeof order.delivery.longitude === "number" ? (
                                 openMaps[order.id] ? (
                                   <>
                                     <DeliveryRouteMap
                                       destination={{ latitude: order.delivery.latitude, longitude: order.delivery.longitude }}
-                                      recipientName={order.delivery.recipientName}
+                                      recipientName={receiver(order).name}
                                       confirmed={Boolean(order.delivery.locationConfirmedAt)}
-                                      phone={order.delivery.phone}
+                                      phone={receiver(order).phone}
                                       address={[order.delivery.addressLine1, order.delivery.addressLine2, order.delivery.city].filter(Boolean).join(", ")}
                                       startFull={openMaps[order.id] === "full"}
                                     />
@@ -291,27 +299,27 @@ export default function DeliveryPage() {
                             </div>
                           )}
                           <ul className="delivery-items">
-                            {order.items.map((item, index) => <li key={`${item.id}-${index}`}>{formatQuantity(item.quantity, item.unit)} × {item.name}{item.contents && <small className="order-package-contents"> ({item.contents.map((content) => `${formatQuantity(content.quantity, content.unit)} ${content.name}`).join(", ")})</small>}</li>)}
+                            {order.items.filter((item) => !item.isService).map((item, index) => <li key={`${item.id}-${index}`}>{formatQuantity(item.quantity, item.unit)} × {item.name}{item.contents && <small className="order-package-contents"> ({item.contents.map((content) => `${formatQuantity(content.quantity, content.unit)} ${content.name}`).join(", ")})</small>}</li>)}
                           </ul>
                           {order.giftId && <p className="gift-card-reminder">♥ This parcel has a <b>gift message QR card</b>. Make sure it&apos;s attached when you hand it over.</p>}
                           {!accepted && (
                             <div className="delivery-accept">
-                              <p>New delivery for you. Accept it when you pick up the parcel: we&apos;ll text {order.delivery?.recipientName || "the recipient"} that it&apos;s on its way, with a link to confirm the location.</p>
+                              <p>New delivery for you. Accept it when you pick up the parcel{order.service ? "." : <>: we&apos;ll text {order.delivery?.recipientName || "the recipient"} that it&apos;s on its way, with a link to confirm the location.</>}</p>
                               <button type="button" className="button button-dark" disabled={busy} onClick={() => void acceptOrder(order)}>
                                 {busy && busyAction === "accept" ? <>Accepting… <Spinner /></> : <>Accept delivery <span>✓</span></>}
                               </button>
                             </div>
                           )}
                           <ol className="delivery-steps">
-                            <li className={sentAt ? "done" : ""}>Hand over the parcel and send the code to the recipient&apos;s phone.</li>
+                            <li className={sentAt ? "done" : ""}>Hand over the parcel and send the code to {order.service ? `${order.service.businessName}'s` : "the recipient's"} phone.</li>
                             <li>Ask them to read the 6-digit code to you and enter it below.</li>
                           </ol>
                           <div className="delivery-portal-actions">
                             <button type="button" className="button button-outline" disabled={busy || !shipped || cooldown > 0} onClick={() => void sendCode(order)}>
-                              {busy && busyAction === "code" ? <>Sending… <Spinner /></> : cooldown > 0 ? `Resend in ${cooldown}s` : sentAt ? "Resend code" : "Send code to recipient"}
+                              {busy && busyAction === "code" ? <>Sending… <Spinner /></> : cooldown > 0 ? `Resend in ${cooldown}s` : sentAt ? "Resend code" : order.service ? "Send code to the service" : "Send code to recipient"}
                             </button>
                             <form className="delivery-confirm-form" onSubmit={(event) => void confirmDelivery(event, order)} noValidate>
-                              <label className="field-label">Recipient&apos;s 6-digit code
+                              <label className="field-label">{order.service ? order.service.businessName : "Recipient"}&apos;s 6-digit code
                                 <input
                                   className="otp-input"
                                   inputMode="numeric"
@@ -344,7 +352,7 @@ export default function DeliveryPage() {
                   <details className="delivered-history">
                     <summary>Delivered by you ({done.length})</summary>
                     <ul>
-                      {done.map((order) => <li key={order.id}><b>{order.orderNumber}</b> · {order.delivery?.recipientName} · {order.delivery?.city}</li>)}
+                      {done.map((order) => <li key={order.id}><b>{order.orderNumber}</b> · {receiver(order).name} · {order.delivery?.city}</li>)}
                     </ul>
                   </details>
                 )}

@@ -31,17 +31,27 @@ export async function GET() {
               owners.active, users.display_name AS name, profiles.phone_e164 AS phone, profiles.email,
               COALESCE((SELECT json_agg(json_build_object(
                   'id', services.id, 'name', services.name, 'price', services.price::float8, 'image', services.images[1],
-                  'isPackage', services.included_service_ids <> '{}', 'isActive', services.is_active, 'hidden', services.hidden_by_admin
+                  'isPackage', services.included_service_ids <> '{}', 'isActive', services.is_active, 'hidden', services.hidden_by_admin,
+                  'adminFee', services.admin_fee::float8, 'review', CASE WHEN services.approved_at IS NOT NULL THEN 'approved' WHEN services.review_note IS NOT NULL THEN 'not-approved' ELSE 'waiting' END,
+                  'reviewNote', services.review_note
                 ) ORDER BY services.created_at DESC) FROM services
                 WHERE services.owner_id = owners.user_id AND services.removed_at IS NULL), '[]') AS services,
-              bookings.waiting, bookings.done, bookings.earned
+              (SELECT json_build_object('name', sales.name, 'percent', sales.percent, 'enabled', sales.enabled,
+                  'startsOn', to_char(sales.starts_on, 'YYYY-MM-DD'), 'endsOn', to_char(sales.ends_on, 'YYYY-MM-DD'), 'all', sales.service_ids = '{}')
+                 FROM service_sales sales WHERE sales.owner_id = owners.user_id) AS sale,
+              COALESCE((SELECT json_agg(json_build_object(
+                  'id', rated.id, 'service', rated.service_name, 'name', deliveries.recipient_name, 'stars', rated.stars, 'text', rated.review, 'hidden', rated.review_hidden
+                ) ORDER BY rated.rated_at DESC) FROM service_bookings rated JOIN order_deliveries deliveries ON deliveries.order_id = rated.order_id
+                WHERE rated.owner_id = owners.user_id AND rated.stars IS NOT NULL), '[]') AS reviews,
+              bookings.waiting, bookings.done, bookings.earned, bookings.fees
          FROM service_owner_profiles owners
          JOIN app_users users ON users.id = owners.user_id
          LEFT JOIN customer_profiles profiles ON profiles.user_id = owners.user_id
          LEFT JOIN LATERAL (
            SELECT count(*) FILTER (WHERE booked.status = 'booked')::int AS waiting,
                   count(*) FILTER (WHERE booked.status = 'done')::int AS done,
-                  COALESCE(sum(booked.price) FILTER (WHERE booked.status = 'done'), 0)::float8 AS earned
+                  COALESCE(sum(COALESCE(booked.owner_price, booked.price)) FILTER (WHERE booked.status = 'done'), 0)::float8 AS earned,
+                  COALESCE(sum(booked.admin_fee) FILTER (WHERE booked.status = 'done'), 0)::float8 AS fees
              FROM service_bookings booked JOIN orders ON orders.id = booked.order_id
             WHERE booked.owner_id = owners.user_id AND orders.payment_status IN ('paid', 'unpaid')
          ) bookings ON true

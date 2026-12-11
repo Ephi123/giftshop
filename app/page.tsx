@@ -425,7 +425,7 @@ export default function Home() {
         return;
       }
       changeBooking({ ...saved, service: {
-        id: service.id, name: service.name, price: service.price, businessName: service.businessName,
+        id: service.id, name: service.name, price: service.price, regularPrice: service.regularPrice, businessName: service.businessName,
         addressLine1: service.addressLine1, city: service.city, region: service.region, latitude: service.latitude, longitude: service.longitude,
       } });
     } catch {
@@ -1172,7 +1172,7 @@ export default function Home() {
                         <h3>{booking.service.name}</h3>
                         <small className="cart-option">{booking.service.businessName} · {booking.forSelf ? t("For me") : t("For someone I love")}</small>
                         <small className="cart-option">📅 {bookingTime(ethiopiaTime(booking.date, booking.time), lang)}</small>
-                        <span>{price(booking.service.price)}</span>
+                        <span>{price(booking.service.price)} <RegularPrice item={booking.service} price={price} /></span>
                         <div className="cart-service-actions"><a href={`/services/${booking.service.id}`}>{t("Change")}</a><button type="button" onClick={() => changeBooking(null)}>{t("Remove")}</button></div>
                       </div>
                     </div>

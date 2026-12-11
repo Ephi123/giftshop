@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import ProfileMenu from "./ProfileMenu";
 import { PreferenceToggles, useT } from "./Preferences";
+import { ServicesDrawerLinks, ServicesNavLink } from "./ServicesMenu";
 
 type Section = "shop" | "services" | "service-owner" | "story" | "orders" | "messages" | "delivery" | "admin" | "account" | "product";
 
@@ -98,7 +99,7 @@ export default function SiteHeader({ active, bagCount, onOpenBag, onAddMessage }
           </a>
 
           <nav className="nav-links" aria-label={t("Main navigation")}>
-            {links.map((link) => (
+            {links.map((link) => (link.key === "services" ? <ServicesNavLink key={link.key} active={active === "services"} /> :
               <a key={link.key} href={link.href} className={active === link.key ? "active" : ""} aria-current={active === link.key ? "page" : undefined}>
                 {link.label}{link.key === "messages" && repliesBadge}
               </a>
@@ -128,9 +129,11 @@ export default function SiteHeader({ active, bagCount, onOpenBag, onAddMessage }
         <nav className="nav-drawer-panel" aria-label={t("Mobile navigation")}>
           <p className="nav-drawer-kicker">{t("Menu")}</p>
           {links.map((link, index) => (
-            <a key={link.key} href={link.href} className={active === link.key ? "active" : ""} onClick={() => setMenuOpen(false)} tabIndex={menuOpen ? 0 : -1}>
+            <Fragment key={link.key}><a href={link.href} className={active === link.key ? "active" : ""} onClick={() => setMenuOpen(false)} tabIndex={menuOpen ? 0 : -1}>
               <span className="nav-drawer-index">0{index + 1}</span>{link.label}{link.key === "messages" && repliesBadge}<span aria-hidden="true">→</span>
             </a>
+            {link.key === "services" && <ServicesDrawerLinks open={menuOpen} onChoose={() => setMenuOpen(false)} />}
+            </Fragment>
           ))}
           <button type="button" className="nav-drawer-cta" onClick={addMessage} tabIndex={menuOpen ? 0 : -1}>
             ♥ {t("Send a gift with a message")}

@@ -622,7 +622,7 @@ ALTER TABLE user_notifications DROP CONSTRAINT IF EXISTS user_notifications_even
 ALTER TABLE user_notifications ADD CONSTRAINT user_notifications_event_type_check
   CHECK (event_type IN ('order_placed', 'order_status_updated', 'delivery_completed', 'gift_opened', 'gift_replied',
                         'delivery_location_confirmed', 'delivery_assigned', 'driver_nearby', 'driver_arrived', 'holiday_sale',
-                        'service_booked', 'service_gift_arrived', 'service_done'));
+                        'service_booked', 'service_gift_arrived', 'service_done', 'service_rated', 'service_submitted', 'service_reviewed'));
 -- Off once the customer uses the "stop sale emails" link.
 ALTER TABLE customer_profiles ADD COLUMN IF NOT EXISTS sale_emails boolean NOT NULL DEFAULT true;
 -- When customers were told about the sale; empty again when its name, percent or dates change.
@@ -702,3 +702,36 @@ CREATE TABLE IF NOT EXISTS service_bookings (
 );
 CREATE INDEX IF NOT EXISTS service_bookings_owner_idx ON service_bookings(owner_id, starts_at);
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS is_service boolean NOT NULL DEFAULT false;
+
+-- The person who had the service rates it, with the link in the SMS sent when it is done.
+-- The owner never sees that link: they know the service code, so it can't be enough to rate.
+ALTER TABLE service_bookings ADD COLUMN IF NOT EXISTS rating_token text;
+ALTER TABLE service_bookings ADD COLUMN IF NOT EXISTS stars integer CHECK (stars BETWEEN 1 AND 5);
+ALTER TABLE service_bookings ADD COLUMN IF NOT EXISTS review text;
+ALTER TABLE service_bookings ADD COLUMN IF NOT EXISTS rated_at timestamptz;
+ALTER TABLE service_bookings ADD COLUMN IF NOT EXISTS review_hidden boolean NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS service_bookings_rated_idx ON service_bookings(service_id, rated_at DESC) WHERE stars IS NOT NULL;
+-- A service owner's own sale: a percent off all or some of their services between two days.
+CREATE TABLE IF NOT EXISTS service_sales (
+  owner_id uuid PRIMARY KEY REFERENCES service_owner_profiles(user_id) ON DELETE CASCADE,
+  name text NOT NULL CHECK (btrim(name) <> ''),
+  name_am text NOT NULL DEFAULT '',
+  percent integer NOT NULL CHECK (percent BETWEEN 1 AND 90),
+  starts_on date NOT NULL,
+  ends_on date NOT NULL CHECK (ends_on >= starts_on),
+  enabled boolean NOT NULL DEFAULT true,
+  -- Empty: all their services, also ones added later.
+  service_ids uuid[] NOT NULL DEFAULT '{}',
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Mesbo checks every service before customers see it, and adds its own amount to the
+-- owner's price. Services that were already on sale count as approved, with nothing added.
+ALTER TABLE services ADD COLUMN IF NOT EXISTS admin_fee numeric(12, 2) NOT NULL DEFAULT 0 CHECK (admin_fee >= 0);
+ALTER TABLE services ADD COLUMN IF NOT EXISTS approved_at timestamptz DEFAULT now();
+ALTER TABLE services ALTER COLUMN approved_at DROP DEFAULT;
+-- Why it wasn't approved; the owner sees it. Empty while waiting or approved.
+ALTER TABLE services ADD COLUMN IF NOT EXISTS review_note text;
+-- What a booking pays the owner, and what Mesbo added (empty for older bookings: all the owner's).
+ALTER TABLE service_bookings ADD COLUMN IF NOT EXISTS owner_price numeric(12, 2);
+ALTER TABLE service_bookings ADD COLUMN IF NOT EXISTS admin_fee numeric(12, 2);

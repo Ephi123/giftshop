@@ -79,6 +79,8 @@ export function deliveryMapLink(delivery: Pick<DeliveryAddress, "latitude" | "lo
 }
 
 export type OrderItem = {
+  /** The booked service itself; the other items are what goes with it. */
+  isService?: boolean;
   id: string;
   name: string;
   /** Per piece, or per kg when unit is "kg". */

@@ -27,7 +27,7 @@ import { percentOff, putOnSale } from "../../lib/holidaySale";
 import { loadActiveSale } from "../../lib/server/holidaySale";
 import { quoteShipping } from "../../lib/shipping";
 import { checkBookingTime, ethiopiaTime, isUuid } from "../../lib/services";
-import { addBooking, loadBookableService, textAboutBooking } from "../../lib/server/services";
+import { addBooking, loadBookableService, ratingPath, textAboutBooking } from "../../lib/server/services";
 import { loadShippingRates } from "../../lib/server/shipping";
 
 const scrypt = promisify(scryptCallback);
@@ -291,7 +291,8 @@ export async function GET(request: Request) {
               bookings.service_id::text AS booking_service_id, bookings.service_name, bookings.business_name, bookings.business_phone,
               bookings.service_type, bookings.price::float8 AS service_price, bookings.includes AS service_includes,
               bookings.starts_at AS service_starts_at, bookings.for_self AS service_for_self, bookings.status AS service_status,
-              bookings.completed_at AS service_completed_at, bookings.recipient_texted_at AS service_texted_at, bookings.service_code
+              bookings.completed_at AS service_completed_at, bookings.recipient_texted_at AS service_texted_at, bookings.service_code,
+              bookings.rating_token AS service_rating_token, bookings.stars AS service_stars
          FROM orders
          JOIN app_users users ON users.id = orders.customer_id
          JOIN customer_profiles profiles ON profiles.user_id = orders.customer_id
@@ -308,7 +309,7 @@ export async function GET(request: Request) {
     const orderIds = orderResult.rows.map((row) => row.id);
     const itemResult = await getDb().query(
       `SELECT order_id::text, product_id::text AS id, product_name AS name,
-              unit_price::float8 AS price, quantity::float8 AS quantity, sale_unit, image_reference AS image, package_contents,
+              unit_price::float8 AS price, quantity::float8 AS quantity, sale_unit, image_reference AS image, package_contents, is_service,
               selected_options AS options
          FROM order_items WHERE order_id = ANY($1::uuid[]) ORDER BY created_at`,
       [orderIds],
@@ -322,6 +323,7 @@ export async function GET(request: Request) {
         price: Number(item.price),
         quantity: Number(item.quantity),
         ...(item.sale_unit === "kg" ? { unit: "kg" as const } : {}),
+        ...(item.is_service ? { isService: true } : {}),
         ...(Array.isArray(item.package_contents) ? { contents: item.package_contents as PackageContent[] } : {}),
         image: item.image,
         options: item.options,
@@ -423,6 +425,10 @@ export async function GET(request: Request) {
           ...(row.service_texted_at ? { recipientTextedAt: new Date(row.service_texted_at).toISOString() } : {}),
           // The code shows who may use the service, so the delivery person doesn't see it.
           ...(isAdmin || row.customer_id === session.user.id ? { code: formatGiftCode(row.service_code) } : {}),
+          ...(row.service_stars ? { stars: row.service_stars } : {}),
+          // Only the person who had the service rates it; for a gift that link is in their SMS.
+          ...(row.service_for_self && row.customer_id === session.user.id && row.service_rating_token
+            ? { ratingLink: ratingPath(row.service_code, row.service_rating_token) } : {}),
         },
       } : {}),
       ...(row.delivery_person_id ? { deliveryPersonId: row.delivery_person_id } : {}),

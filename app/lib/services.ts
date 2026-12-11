@@ -1,4 +1,5 @@
 import { limits } from "./validation";
+import { isDate, saleLimits } from "./holidaySale";
 import { tKey } from "./i18n";
 
 // Services (spa, hair, photography…) that service owners sell through Mesbo. A
@@ -11,13 +12,31 @@ export const serviceTypes = [
   tKey("Restaurant & café"), tKey("Decoration"), tKey("Music & DJ"), tKey("Fitness"), tKey("Trips & tours"),
 ];
 
+const typeIcons: Record<string, string> = {
+  "Spa & massage": "💆", "Hair salon": "💇", Barber: "💈", "Nails & makeup": "💅", Photography: "📷",
+  "Restaurant & café": "🍽️", Decoration: "🎈", "Music & DJ": "🎵", Fitness: "🏋️", "Trips & tours": "🧭",
+};
+export const serviceTypeIcon = (type: string) => typeIcons[type] || "✨";
+
+/** Kinds in the order of the list above; the ones typed by the admin come after, A–Z. */
+export const compareServiceTypes = (a: string, b: string) => {
+  const rank = (type: string) => (serviceTypes.indexOf(type) + 1 || serviceTypes.length + 1);
+  return rank(a) - rank(b) || a.localeCompare(b);
+};
+
+/** The kinds customers can book now, for the menu. */
+export type ServiceKinds = { kinds: { type: string; count: number }[]; packages: number; onSale: number };
+
+/** /services with a category chosen; "packages" stands for every package. */
+export const servicesLink = (kind: string) => `/services?kind=${encodeURIComponent(kind)}`;
+
 /** Index: 0 = Sunday … 6 = Saturday, as in openDays. */
 export const weekDays = [tKey("Sunday"), tKey("Monday"), tKey("Tuesday"), tKey("Wednesday"), tKey("Thursday"), tKey("Friday"), tKey("Saturday")];
 
 export const serviceLimits = {
   businessName: { min: 2, max: 80 }, serviceType: { min: 2, max: 40 },
   name: { min: 2, max: 80 }, description: { min: 10, max: 1000 },
-  images: 6, maxPrice: 1_000_000, packageItems: 12, daysAhead: 180,
+  images: 6, maxPrice: 1_000_000, packageItems: 12, daysAhead: 180, review: 500,
 } as const;
 
 export type ServicePoint = { latitude: number; longitude: number };
@@ -26,8 +45,13 @@ export type Service = {
   id: string;
   name: string;
   description: string;
-  /** Birr. */
+  /** Birr; the sale price while the owner has a sale on it. */
   price: number;
+  /** The usual price, during a sale. */
+  regularPrice?: number;
+  sale?: { name: string; nameAm: string; endsOn: string };
+  /** From the people who had it; missing until someone rated it. */
+  rating?: { average: number; count: number };
   /** The first one is the main picture. Lists carry only that one. */
   images: string[];
   addressLine1: string;
@@ -47,11 +71,50 @@ export type Service = {
   serviceType: string;
 };
 
-/** A service as its owner sees it. */
-export type OwnerService = Service & { isActive: boolean; hiddenByAdmin: boolean };
+/** What someone who had the service said about it. Only their first name is shown. */
+export type ServiceRating = { name: string; stars: number; text: string; ratedAt: string };
+export type ServiceDetails = Service & { reviews: ServiceRating[] };
+
+/** Mesbo checks each service before customers see it, and again after the owner changes it. */
+export type ServiceReview = "waiting" | "approved" | "not-approved";
+
+/**
+ * A service as its owner sees it: price is theirs (before Mesbo's amount and any sale),
+ * with the percent off today and what customers pay once it is approved.
+ */
+export type OwnerService = Omit<Service, "regularPrice" | "sale"> & {
+  isActive: boolean; hiddenByAdmin: boolean; salePercent: number | null;
+  review: ServiceReview; reviewNote: string | null; adminFee: number; customerPrice: number;
+};
+
+/** A service waiting for the admin, with everything they need to judge it. */
+export type ServiceForReview = Omit<Service, "regularPrice" | "sale" | "rating"> & {
+  ownerName: string; ownerPhone: string; adminFee: number; updatedAt: string; changed: boolean;
+};
+
+/** The admin's amount on top of the owner's price, in birr. */
+export function checkAdminFee(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= serviceLimits.maxPrice ? Math.round(value * 100) / 100 : null;
+}
+
+/** What customers pay: the owner's price (after their sale) and Mesbo's amount. */
+export const customerPrice = (ownerPrice: number, adminFee: number) => Math.round((ownerPrice + adminFee) * 100) / 100;
+
+/** A service owner's own sale. One at a time, like the shop's holiday sale. */
+export type ServiceSale = {
+  name: string;
+  nameAm: string;
+  percent: number;
+  /** First and last day (YYYY-MM-DD), in Ethiopian time. */
+  startsOn: string;
+  endsOn: string;
+  enabled: boolean;
+  /** Empty: all their services, also ones added later. */
+  serviceIds: string[];
+};
 
 /** What the owner fills in. */
-export type ServiceInput = Omit<Service, "id" | "includes" | "businessName" | "serviceType"> & {
+export type ServiceInput = Omit<Service, "id" | "includes" | "businessName" | "serviceType" | "regularPrice" | "sale" | "rating"> & {
   includedServiceIds: string[];
   isActive: boolean;
 };
@@ -74,6 +137,9 @@ export type OrderService = {
   recipientTextedAt?: string;
   /** Not given to the delivery person. */
   code?: string;
+  /** Where the customer rates a finished service they booked for themselves. */
+  ratingLink?: string;
+  stars?: number;
 };
 
 export type OwnerBooking = {
@@ -93,11 +159,13 @@ export type OwnerBooking = {
   products: { name: string; quantity: number; unit: "piece" | "kg"; image: string }[];
   productsArrived: boolean;
   hasMessage: boolean;
+  stars: number | null;
+  review: string | null;
 };
 
 /** The chosen service, kept in the browser until the order is placed. */
 export type ServiceBookingDraft = {
-  service: Pick<Service, "id" | "name" | "price" | "businessName" | "addressLine1" | "city" | "region" | "latitude" | "longitude">;
+  service: Pick<Service, "id" | "name" | "price" | "regularPrice" | "businessName" | "addressLine1" | "city" | "region" | "latitude" | "longitude">;
   date: string;
   time: string;
   forSelf: boolean;
@@ -173,6 +241,32 @@ export const mapsLink = (point: ServicePoint) => `https://www.google.com/maps/se
 const words = (value: unknown) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "");
 const isPicture = (value: unknown): value is string =>
   typeof value === "string" && value.length <= 700_000 && /^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(value);
+
+export function checkServiceSale(value: unknown): { sale: ServiceSale } | { error: string } {
+  const raw = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  const name = words(raw.name);
+  const nameAm = words(raw.nameAm);
+  const { percent, startsOn, endsOn } = raw;
+  if (!name) return { error: "Enter the name of the sale." };
+  if (name.length > saleLimits.name || nameAm.length > saleLimits.name) return { error: "Keep the name of the sale under 60 characters." };
+  if (typeof percent !== "number" || !Number.isInteger(percent) || percent < 1 || percent > saleLimits.percent) {
+    return { error: "Enter the percent off as a whole number from 1 to 90." };
+  }
+  if (!isDate(startsOn) || !isDate(endsOn)) return { error: "Choose the first and the last day of the sale." };
+  if (endsOn < startsOn) return { error: "The last day can't be before the first day." };
+  const ids = raw.serviceIds;
+  if (!Array.isArray(ids) || ids.length > 500 || !ids.every(isUuid)) return { error: "Choose the services on sale again." };
+  if (raw.allServices !== true && !ids.length) return { error: "Choose at least one service to put on sale." };
+  return { sale: { name, nameAm, percent, startsOn, endsOn, enabled: raw.enabled !== false, serviceIds: raw.allServices === true ? [] : [...new Set(ids)] } };
+}
+
+export function checkReview(value: unknown): { stars: number; text: string } | { error: string } {
+  const raw = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  const text = words(raw.text);
+  if (typeof raw.stars !== "number" || !Number.isInteger(raw.stars) || raw.stars < 1 || raw.stars > 5) return { error: "Choose from 1 to 5 stars." };
+  if (text.length > serviceLimits.review) return { error: "Keep your words under 500 characters." };
+  return { stars: raw.stars, text };
+}
 
 /** Checks what an owner typed; used by the form and again by the server. */
 export function checkService(value: unknown): { service: ServiceInput } | { error: string } {

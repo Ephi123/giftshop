@@ -1,6 +1,38 @@
 # Changes — Music cards: songs with lyrics to send with a gift
 
 - **✨ Songs that fit the note:** as soon as the customer finishes the gift note (or picks a word card), a pop-up asks "Send {name} a song that fits your note?" and shows up to 3 songs, with "See all songs" and "No, thanks". A "Suggest songs for my note" button under the note asks again after changes. Up to 3 songs that fit it, each with a short reason in English and Amharic. With GEMINI_API_KEY set, Google Gemini picks them (the pop-up says the note is sent to Google); without a key, or if Gemini fails, a built-in matcher that knows feeling words in both languages answers instead.
+- **Services:** Admin → Services creates accounts for service owners (spa, hair, photography…)
+  with their kind of service. Owners have a dashboard at `/service-owner`: services and
+  service packages with photos, price, description, place and opening hours, and their
+  bookings. Customers choose one at `/services`, for themselves or someone else, with a date,
+  a time and at least one flower or other product, which is brought to the service. When the
+  order counts (paid, or placed without online payment) the admin and the owner are notified,
+  and the owner and the recipient are texted; the recipient's SMS has their service code and a
+  link (`/s/<code>`). The owner types that code after the service, and from then on the QR card
+  on the flower opens the gift message. Migration `026-services.sql` (applied by the app itself).
+- **Services are approved by the admin, who adds Mesbo's amount:** owners set their own
+  price. A new service, or a change other than showing or hiding it, waits in Admin → Services
+  (with photos, text, place and hours) until the admin approves it with what Mesbo adds, or
+  sends it back with a reason; the owner and admins are notified. Customers pay the owner's
+  price plus Mesbo's amount; the owner's own sale only lowers their part. Each booking keeps
+  both parts, so the admin sees what is owed to each owner and what Mesbo earned. The amount on
+  an approved service can be changed. Services already on sale stay approved, with nothing added.
+  Migration `028-service-approval.sql` (applied by the app itself).
+- **Services in the menu, with categories:** "Services" in the menu bar opens the kinds of
+  services that can be booked now (with how many), packages and what is on sale; the phone menu
+  shows them too, and the shop's Services section links to each kind. `/services` has category
+  chips, search (English and Amharic), place, price, stars and sort, an "On sale" button, and a
+  "Clear filters" link. The choices are kept in the address, so a kind can be linked to and
+  going back from a service shows the same list.
+- **Ratings of services:** when the owner finishes a booking, the person who had the service is
+  texted a private link to give it 1–5 stars and a few words, and can change them later with the
+  same link. Someone who booked for themselves also finds it in their orders. The owner is
+  notified but never gets the link, so owners can't rate themselves. Cards and service pages
+  show the average and what people said (first names only); the admin can hide a rating.
+- **Service owners' own sales:** the Sale tab at `/service-owner` takes 1–90% off all or chosen
+  services between two days, for a holiday or under the owner's own name. Customers see both
+  prices, and orders use the sale price. Owners can stop, restart or delete it. The admin sees
+  it in the Services tab. Migration `027-service-ratings-and-sales.sql` (applied by the app itself).
 - **Gift messages in the customer's menu:** a page with every gift sent with a message: the
   thank-you replies to listen to, and the customer's own recording or song to play again.
   A new reply keeps its "New" badge until it is played. The menu shows how many replies are

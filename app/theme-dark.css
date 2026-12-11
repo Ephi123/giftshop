@@ -2285,3 +2285,230 @@ html[data-theme="dark"] .gift-message-total {
 html[data-theme="dark"] .gift-message-total b {
     color: #cd6952
 }
+html[data-theme="dark"] .service-card:hover {
+    box-shadow: 0 14px 30px rgba(0, 0, 0, 0.141)
+}
+html[data-theme="dark"] .service-card-place {
+    color: #879089
+}
+html[data-theme="dark"] .service-about h1 {
+    color: #bfd2c6
+}
+html[data-theme="dark"] .service-photo {
+    background: #1f1b12
+}
+html[data-theme="dark"] .service-price {
+    color: #bfd2c6
+}
+html[data-theme="dark"] .service-description {
+    color: #98a29a
+}
+html[data-theme="dark"] .service-facts dt {
+    color: #7e847c
+}
+html[data-theme="dark"] .service-facts dd {
+    color: #bdc5bc
+}
+html[data-theme="dark"] .service-booking {
+    background: #100e0b
+}
+html[data-theme="dark"] .service-booking legend,
+html[data-theme="dark"] .service-form legend {
+    color: #bdc5bc
+}
+html[data-theme="dark"] .service-booking select,
+html[data-theme="dark"] .service-form select,
+html[data-theme="dark"] .services-admin .field-label select {
+    border: 1px solid #22231e;
+    background: #11100e;
+    color: #bdc5bc
+}
+html[data-theme="dark"] .service-who button,
+html[data-theme="dark"] .service-chips button {
+    border: 1px solid #262822;
+    background: #11100e;
+    color: #bdc5bc
+}
+html[data-theme="dark"] .service-who button.selected,
+html[data-theme="dark"] .service-chips button.selected {
+    background: #141b16;
+    color: #93c1a5
+}
+html[data-theme="dark"] .service-hint {
+    color: #7e847c
+}
+html[data-theme="dark"] .service-products button {
+    border: 2px solid #22221d;
+    background: #11100e;
+    color: #bdc5bc
+}
+html[data-theme="dark"] .service-products button.selected {
+    background: #141b16;
+    color: #93c1a5
+}
+html[data-theme="dark"] .cart-service-hint {
+    background: #1f1908;
+    color: #c3a877
+}
+html[data-theme="dark"] .checkout-service {
+    border: 1px solid #1e211a;
+    background: #141511;
+    color: #bdc5bc
+}
+html[data-theme="dark"] .order-service {
+    border: 1px solid #2d2613;
+    background: #16130a;
+    color: #bfbdac
+}
+html[data-theme="dark"] .service-code b {
+    border: 1.5px dashed #c79d42;
+    background: #100e0b;
+    color: #bdc5bc
+}
+html[data-theme="dark"] .service-form-photos > div button {
+    background: rgba(14, 14, 12, 0.929);
+    color: #a8b8ab
+}
+html[data-theme="dark"] .service-add small {
+    color: #7e847c
+}
+html[data-theme="dark"] .owner-services article {
+    border: 1px solid #22221d;
+    background: #1b201c
+}
+html[data-theme="dark"] .owner-services h3 {
+    color: #bdc5bc
+}
+html[data-theme="dark"] .owner-services p {
+    color: #879089
+}
+html[data-theme="dark"] :is(.owner-services, .booking-card) small.on {
+    color: #72af85
+}
+html[data-theme="dark"] :is(.owner-services, .booking-card) small.off {
+    color: #b2803f
+}
+html[data-theme="dark"] .booking-products {
+    background: #141511;
+    color: #bdc5bc
+}
+html[data-theme="dark"] .service-owner-card {
+    border: 1px solid #22221d;
+    background: #1b201c
+}
+html[data-theme="dark"] .service-owner-top > div:first-child {
+    color: #879089
+}
+html[data-theme="dark"] .service-owner-top h3 {
+    color: #abb4ab
+}
+html[data-theme="dark"] .rating-mark {
+    color: #bdc5bc
+}
+html[data-theme="dark"] .rating-mark b {
+    color: #c38f2f
+}
+html[data-theme="dark"] .rating-mark small {
+    color: #7e847c
+}
+html[data-theme="dark"] .stars {
+    color: #c38f2f
+}
+html[data-theme="dark"] .service-sale-note {
+    background: #1f1908;
+    color: #c3a877
+}
+html[data-theme="dark"] .service-reviews small {
+    color: #7e847c
+}
+html[data-theme="dark"] .service-reviews p {
+    color: #98a29a
+}
+html[data-theme="dark"] .rate-service {
+    background: #19160e;
+    color: #bdc5bc
+}
+html[data-theme="dark"] .rate-stars label {
+    color: #c38f2f
+}
+html[data-theme="dark"] .service-sale-state {
+    border: 1px solid #22221d;
+    background: #1b201c;
+    color: #98a29a
+}
+html[data-theme="dark"] .service-sale-state.on {
+    border-color: #2d2613;
+    background: #16130a;
+    color: #bfbdac
+}
+html[data-theme="dark"] .service-sale-search {
+    border: 1px solid #22231e;
+    background: #11100e;
+    color: #bdc5bc
+}
+html[data-theme="dark"] .service-sale-list {
+    border: 1px solid #22221d
+}
+html[data-theme="dark"] .service-sale-list :is(button, li > div) {
+    background: #1b201c;
+    color: #bdc5bc
+}
+html[data-theme="dark"] .service-sale-list li.on button {
+    background: #141b16;
+    color: #93c1a5
+}
+html[data-theme="dark"] .nav-services > button {
+    color: #99a398
+}
+html[data-theme="dark"][data-theme="dark"] .nav-services.active > :is(a, button) {
+    color: #e5eae6
+}
+html[data-theme="dark"] .nav-services-panel > div {
+    border: 1px solid #22221d;
+    background: #0e0e0c;
+    box-shadow: 0 22px 44px -20px rgba(0, 0, 0, 0.6)
+}
+html[data-theme="dark"] .nav-drawer-kinds {
+    border-bottom: 1px solid #1d1d18
+}
+html[data-theme="dark"] .nav-drawer-kinds a {
+    border: 1px solid #323832;
+    color: #a3b2a4
+}
+html[data-theme="dark"] .service-kinds .category-chip:not(.active):not(:hover) {
+    color: #9fa89d
+}
+html[data-theme="dark"] .services-count {
+    color: #7e847c
+}
+html[data-theme="dark"] .service-reviews-waiting {
+    border: 1px solid #2d2613;
+    background: #16130a
+}
+html[data-theme="dark"] .service-review-card {
+    border: 1px solid #22221d;
+    background: #0e0e0c
+}
+html[data-theme="dark"] .service-review-body dt {
+    color: #7e847c
+}
+html[data-theme="dark"] .service-review-price {
+    background: #141511
+}
+html[data-theme="dark"] .service-review-price > span,
+html[data-theme="dark"] .service-review-price label {
+    color: #879089
+}
+html[data-theme="dark"] .service-review-price b {
+    color: #bdc5bc
+}
+html[data-theme="dark"] .service-review-price input {
+    border: 1px solid #262822;
+    background: #1e231f;
+    color: #bdc5bc
+}
+html[data-theme="dark"] .service-fee-editor input {
+    border: 1px solid #262822;
+    background: #1e231f;
+    color: #bdc5bc
+}

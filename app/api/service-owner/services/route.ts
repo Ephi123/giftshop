@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { checkService } from "../../../lib/services";
 import { requireServiceOwner } from "../../../lib/server/serviceOwnerAccess";
-import { listOwnerServices, saveService } from "../../../lib/server/services";
+import { listOwnerServices, loadServiceSale, saveService } from "../../../lib/server/services";
 
 // A service owner's own services and packages.
 
@@ -9,9 +9,8 @@ export async function GET() {
   const access = await requireServiceOwner();
   if (!access.ok) return access.response;
   try {
-    return NextResponse.json({
-      businessName: access.businessName, serviceType: access.serviceType, services: await listOwnerServices(access.ownerId),
-    }, { headers: { "Cache-Control": "no-store" } });
+    const [services, sale] = await Promise.all([listOwnerServices(access.ownerId), loadServiceSale(access.ownerId)]);
+    return NextResponse.json({ businessName: access.businessName, serviceType: access.serviceType, services, sale }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("[mesbo] Owner services could not be loaded:", error instanceof Error ? error.message : error);
     return NextResponse.json({ error: "Your services could not be loaded." }, { status: 500 });

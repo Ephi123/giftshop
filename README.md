@@ -27,6 +27,16 @@ Open `http://localhost:3000`.
   and the new notification types.
 - **Shipping fee.** Set the initial price, the price per kilometre and the shop's
   location in Admin → Shipping. Until then shipping is free.
+- **Services.** In Admin → Services create an account for a service owner and choose the kind
+  of service. They add services and packages at `/service-owner` and finish each booking with
+  the recipient's service code. Customers book at `/services`, always with a flower or another
+  product. Payments go to the shop; paying the owners is done outside the app (the Services tab
+  shows what each owner's finished services are worth).
+  When a booking is finished, the person who had the service is texted a private link to give
+  it 1–5 stars; the admin can hide a rating. Owners run their own sale in the Sale tab of
+  `/service-owner`; the shop's holiday sale doesn't apply to services.
+  Owners set their own price; the admin approves each new or changed service in Admin →
+  Services and adds Mesbo's amount, and only then do customers see it (they pay both).
 - **Holiday sale.** In Admin → Holiday sale choose the categories, the products to leave
   out, the percent off, the dates, the wish and the template (the look). "Tell customers" sends a notification to every
   customer, and an email if email is set up. "Edit sale" and "Delete sale" change or remove it.

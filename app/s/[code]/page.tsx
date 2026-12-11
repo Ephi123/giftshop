@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { PreferenceToggles } from "../../components/Preferences";
+import { RateService } from "../../components/ServiceRating";
 import { formatGiftCode, normalizeGiftCode } from "../../lib/giftCode";
 import { getLang } from "../../lib/i18n/server";
 import { translator } from "../../lib/i18n";
@@ -7,7 +8,8 @@ import { bookingTime, mapsLink } from "../../lib/services";
 import { ensureSchema, getDb } from "../../lib/server/db";
 
 // /s/<service code>: the link in the recipient's SMS. Shows what was booked for them,
-// when, where, and the code to show there. It doesn't give away the flower or message.
+// when, where, and the code to show there. Once it's done, the link in their second SMS
+// (with ?rate=) lets them rate it. It doesn't give away the flower or message.
 
 export const dynamic = "force-dynamic";
 
@@ -17,11 +19,14 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 type Booking = {
+  rating_token: string | null; stars: number | null; review: string | null;
   service_name: string; business_name: string; business_phone: string; includes: string[]; starts_at: Date; status: string; for_self: boolean;
   sender: string; recipient_name: string; address_line_1: string; city: string; region: string; latitude: number | null; longitude: number | null;
 };
 
-export default async function ServiceCodePage({ params }: { params: Promise<{ code: string }> }) {
+export default async function ServiceCodePage({ params, searchParams }: {
+  params: Promise<{ code: string }>; searchParams: Promise<{ rate?: string | string[] }>;
+}) {
   const lang = await getLang();
   const t = translator(lang);
   const raw = (await params).code;
@@ -31,6 +36,7 @@ export default async function ServiceCodePage({ params }: { params: Promise<{ co
     await ensureSchema();
     const result = await getDb().query<Booking>(
       `SELECT bookings.service_name, bookings.business_name, bookings.business_phone, bookings.includes, bookings.starts_at, bookings.status, bookings.for_self,
+              bookings.rating_token, bookings.stars, bookings.review,
               senders.display_name AS sender, deliveries.recipient_name, deliveries.address_line_1, deliveries.city, deliveries.region,
               deliveries.latitude, deliveries.longitude
          FROM service_bookings bookings
@@ -42,6 +48,8 @@ export default async function ServiceCodePage({ params }: { params: Promise<{ co
     );
     booking = result.rows[0];
   }
+  const token = (await searchParams).rate;
+  const mayRate = Boolean(booking?.rating_token) && booking?.rating_token === token;
   const first = (name: string) => name.trim().split(/\s+/)[0] || "";
 
   return (
@@ -66,6 +74,9 @@ export default async function ServiceCodePage({ params }: { params: Promise<{ co
                 ? t("{name}, your service is booked", { name: first(booking.recipient_name) })
                 : t("{name}, {sender} booked something for you", { name: first(booking.recipient_name), sender: first(booking.sender) })}</h1>
             <h2>{booking.service_name}</h2>
+            {booking.status === "done" && (mayRate
+              ? <RateService code={code} token={booking.rating_token!} stars={booking.stars} text={booking.review || ""} />
+              : booking.stars === null && <p>{t("To rate it, open the link in our newest SMS to you.")}</p>)}
             {booking.includes.length > 0 && <p>{booking.includes.join(" · ")}</p>}
             <dl className="service-facts">
               <div><dt>{t("When?")}</dt><dd>{bookingTime(booking.starts_at, lang)}</dd></div>

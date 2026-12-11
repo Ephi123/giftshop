@@ -77,9 +77,9 @@ export function percentOff(sale: HolidaySale | null, productId: string, category
 /** Today's date in Ethiopia (UTC+3, no daylight saving). */
 export const todayInEthiopia = () => new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10);
 
-export const saleIsOn = (sale: HolidaySale, today: string) => sale.enabled && sale.startsOn <= today && today <= sale.endsOn;
+export const saleIsOn = (sale: Pick<HolidaySale, "enabled" | "startsOn" | "endsOn">, today: string) => sale.enabled && sale.startsOn <= today && today <= sale.endsOn;
 
-const isDate = (value: unknown): value is string =>
+export const isDate = (value: unknown): value is string =>
   typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
   !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 
@@ -126,11 +126,14 @@ export function isPublicSale(value: unknown): value is PublicSale {
 export const wishOf = (sale: Pick<HolidaySale, "greeting" | "greetingAm">, lang: Lang) =>
   (lang === "am" ? sale.greetingAm || sale.greeting : sale.greeting || sale.greetingAm);
 
+/** "7 January", for a sale's first or last day. */
+export const saleDay = (date: string, lang: Lang) =>
+  new Date(`${date}T12:00:00Z`).toLocaleDateString(lang === "am" ? "am-ET" : "en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
+
 /** The sale in words: "Genna sale: 20% off selected products", "from 1 January to 7 January". */
 export function describeSale(sale: PublicSale, lang: Lang, t: Translate): { title: string; dates: string } {
   const values = { holiday: lang === "am" && sale.nameAm ? sale.nameAm : t(sale.name), percent: sale.percent };
-  const day = (date: string) =>
-    new Date(`${date}T12:00:00Z`).toLocaleDateString(lang === "am" ? "am-ET" : "en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
+  const day = (date: string) => saleDay(date, lang);
   return {
     title: sale.everything
       ? t("{holiday} sale: {percent}% off all products", values)

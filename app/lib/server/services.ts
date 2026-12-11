@@ -1,26 +1,42 @@
 import type { Pool, PoolClient } from "pg";
 import { formatGiftCode } from "../giftCode";
 import { publicSiteUrl } from "../giftLink";
-import { bookingTime, type OwnerService, type Service, type ServiceInput } from "../services";
+import { salePrice } from "../holidaySale";
+import { bookingTime, customerPrice, type OwnerService, type Service, type ServiceForReview, type ServiceInput, type ServiceRating, type ServiceSale } from "../services";
 import { getDb } from "./db";
 import { newGiftCode } from "./giftCode";
 import { sendSms } from "./sms";
 
 type Db = Pool | PoolClient;
 
+const firstName = (name: string) => name.trim().split(/\s+/)[0] || "";
+
 type ServiceRow = {
   id: string; name: string; description: string; price: number; images: string[];
   address_line_1: string; city: string; region: string; latitude: number; longitude: number;
   open_days: number[]; open_from: string; open_to: string; duration_minutes: number | null;
   includes: { id: string; name: string }[] | null; business_name: string; service_type: string;
-  is_active: boolean; hidden_by_admin: boolean;
+  is_active: boolean; hidden_by_admin: boolean; admin_fee: number; approved: boolean; review_note: string | null; updated_at: Date;
+  sale: { name: string; nameAm: string; percent: number; endsOn: string } | null;
+  rating: { average: number; count: number } | null;
 };
 
-/** A service a customer can book now, with who to tell about it. */
-export type BookableService = Service & { ownerId: string; ownerPhone: string };
+/** A service a customer can book now, with who to tell about it and how the price is shared. */
+export type BookableService = Service & { ownerId: string; ownerPhone: string; ownerShare: number; adminFee: number };
+
+function priceFor(row: ServiceRow): { price: number; regularPrice?: number } {
+  const usual = customerPrice(Number(row.price), Number(row.admin_fee));
+  if (!row.sale) return { price: usual };
+  return { price: customerPrice(salePrice(Number(row.price), row.sale.percent), Number(row.admin_fee)), regularPrice: usual };
+}
 
 const toService = (row: ServiceRow): Service => ({
-  id: row.id, name: row.name, description: row.description, price: Number(row.price), images: row.images,
+  id: row.id, name: row.name, description: row.description,
+  // Customers pay the owner's price and Mesbo's amount. The owner's sale is on their part only.
+  ...priceFor(row),
+  ...(row.sale ? { sale: { name: row.sale.name, nameAm: row.sale.nameAm, endsOn: row.sale.endsOn } } : {}),
+  ...(row.rating ? { rating: row.rating } : {}),
+  images: row.images,
   addressLine1: row.address_line_1, city: row.city, region: row.region, latitude: row.latitude, longitude: row.longitude,
   openDays: row.open_days, openFrom: row.open_from, openTo: row.open_to, durationMinutes: row.duration_minutes,
   includes: row.includes || [], businessName: row.business_name, serviceType: row.service_type,
@@ -30,11 +46,19 @@ const toService = (row: ServiceRow): Service => ({
 const columns = (images: string) => `services.id::text, services.name, services.description, services.price::float8 AS price, ${images} AS images,
   services.address_line_1, services.city, services.region, services.latitude, services.longitude,
   services.open_days, services.open_from, services.open_to, services.duration_minutes, services.is_active, services.hidden_by_admin,
+  services.admin_fee::float8 AS admin_fee, services.approved_at IS NOT NULL AS approved, services.review_note, services.updated_at,
   (SELECT json_agg(json_build_object('id', parts.id, 'name', parts.name) ORDER BY array_position(services.included_service_ids, parts.id))
      FROM services parts WHERE parts.id = ANY(services.included_service_ids)) AS includes,
+  (SELECT json_build_object('name', sales.name, 'nameAm', sales.name_am, 'percent', sales.percent, 'endsOn', to_char(sales.ends_on, 'YYYY-MM-DD'))
+     FROM service_sales sales
+    WHERE sales.owner_id = services.owner_id AND sales.enabled
+      AND (now() AT TIME ZONE 'Africa/Addis_Ababa')::date BETWEEN sales.starts_on AND sales.ends_on
+      AND (sales.service_ids = '{}' OR services.id = ANY(sales.service_ids))) AS sale,
+  (SELECT json_build_object('average', round(avg(rated.stars), 1), 'count', count(*)) FROM service_bookings rated
+    WHERE rated.service_id = services.id AND rated.stars IS NOT NULL AND NOT rated.review_hidden HAVING count(*) > 0) AS rating,
   owners.business_name, owners.service_type`;
 
-const bookable = `services.removed_at IS NULL AND services.is_active AND NOT services.hidden_by_admin
+const bookable = `services.removed_at IS NULL AND services.is_active AND NOT services.hidden_by_admin AND services.approved_at IS NOT NULL
   AND owners.active AND users.account_status = 'active'
   AND EXISTS (SELECT 1 FROM user_roles WHERE user_roles.user_id = owners.user_id AND user_roles.role::text = 'service_owner')`;
 
@@ -42,10 +66,10 @@ const tables = `services
   JOIN service_owner_profiles owners ON owners.user_id = services.owner_id
   JOIN app_users users ON users.id = services.owner_id`;
 
-/** What customers can book, newest first. */
-export async function listServices(db: Db = getDb()): Promise<Service[]> {
-  const result = await db.query<ServiceRow>(
-    `SELECT ${columns("services.images[1:1]")} FROM ${tables} WHERE ${bookable} ORDER BY services.created_at DESC`,
+/** What customers can book, newest first, with the main photo unless it isn't needed. */
+export async function listServices({ photos = true } = {}): Promise<Service[]> {
+  const result = await getDb().query<ServiceRow>(
+    `SELECT ${columns(photos ? "services.images[1:1]" : "'{}'::text[]")} FROM ${tables} WHERE ${bookable} ORDER BY services.created_at DESC`,
   );
   return result.rows.map(toService);
 }
@@ -58,7 +82,9 @@ export async function loadBookableService(id: string, db: Db = getDb()): Promise
     [id],
   );
   const row = result.rows[0];
-  return row ? { ...toService(row), ownerId: row.owner_id, ownerPhone: row.phone || "" } : null;
+  if (!row) return null;
+  const service = toService(row);
+  return { ...service, ownerId: row.owner_id, ownerPhone: row.phone || "", adminFee: Number(row.admin_fee), ownerShare: Math.round((service.price - Number(row.admin_fee)) * 100) / 100 };
 }
 
 /** All of an owner's services, with every photo (they edit them). */
@@ -68,7 +94,76 @@ export async function listOwnerServices(ownerId: string, db: Db = getDb()): Prom
       WHERE services.owner_id = $1 AND services.removed_at IS NULL ORDER BY services.created_at DESC`,
     [ownerId],
   );
-  return result.rows.map((row) => ({ ...toService(row), isActive: row.is_active, hiddenByAdmin: row.hidden_by_admin }));
+  // They edit the usual price, so the sale isn't taken off here.
+  return result.rows.map((row) => ({
+    ...toService({ ...row, sale: null }), price: Number(row.price), salePercent: row.sale?.percent ?? null,
+    isActive: row.is_active, hiddenByAdmin: row.hidden_by_admin,
+    review: row.approved ? "approved" : row.review_note ? "not-approved" : "waiting", reviewNote: row.review_note,
+    adminFee: Number(row.admin_fee), customerPrice: customerPrice(Number(row.price), Number(row.admin_fee)),
+  }));
+}
+
+/** Services waiting for the admin's approval, oldest first. */
+export async function listServicesForReview(): Promise<ServiceForReview[]> {
+  const result = await getDb().query<ServiceRow & { owner_name: string; owner_phone: string | null; ever_approved: boolean }>(
+    `SELECT ${columns("services.images")}, users.display_name AS owner_name,
+            (SELECT phone_e164 FROM customer_profiles WHERE user_id = services.owner_id) AS owner_phone,
+            EXISTS (SELECT 1 FROM service_bookings WHERE service_bookings.service_id = services.id) AS ever_approved
+       FROM ${tables}
+      WHERE services.removed_at IS NULL AND services.approved_at IS NULL AND services.review_note IS NULL AND owners.active
+      ORDER BY services.updated_at`,
+  );
+  return result.rows.map((row) => {
+    const { regularPrice: _regular, sale: _sale, rating: _rating, ...service } = toService({ ...row, sale: null, rating: null });
+    return {
+      ...service, price: Number(row.price), ownerName: row.owner_name, ownerPhone: row.owner_phone || "",
+      adminFee: Number(row.admin_fee), updatedAt: row.updated_at.toISOString(), changed: row.ever_approved || Number(row.admin_fee) > 0,
+    };
+  });
+}
+
+/** The latest ratings of a service. */
+export async function listReviews(serviceId: string): Promise<ServiceRating[]> {
+  const result = await getDb().query<{ recipient_name: string; stars: number; review: string | null; rated_at: Date }>(
+    `SELECT deliveries.recipient_name, bookings.stars, bookings.review, bookings.rated_at
+       FROM service_bookings bookings JOIN order_deliveries deliveries ON deliveries.order_id = bookings.order_id
+      WHERE bookings.service_id = $1 AND bookings.stars IS NOT NULL AND NOT bookings.review_hidden
+      ORDER BY bookings.rated_at DESC LIMIT 30`,
+    [serviceId],
+  );
+  return result.rows.map((row) => ({
+    name: firstName(row.recipient_name), stars: row.stars, text: row.review || "", ratedAt: row.rated_at.toISOString(),
+  }));
+}
+
+/** The owner's sale as they saved it, running or not; null before the first one. */
+export async function loadServiceSale(ownerId: string): Promise<ServiceSale | null> {
+  const result = await getDb().query<ServiceSale>(
+    `SELECT name, name_am AS "nameAm", percent, to_char(starts_on, 'YYYY-MM-DD') AS "startsOn", to_char(ends_on, 'YYYY-MM-DD') AS "endsOn",
+            enabled, service_ids::text[] AS "serviceIds" FROM service_sales WHERE owner_id = $1`,
+    [ownerId],
+  );
+  return result.rows[0] ?? null;
+}
+
+/** Saves the owner's sale. Says what is wrong, or "". */
+export async function saveServiceSale(ownerId: string, sale: ServiceSale): Promise<string> {
+  if (sale.serviceIds.length) {
+    const own = await getDb().query("SELECT 1 FROM services WHERE owner_id = $1 AND removed_at IS NULL AND id = ANY($2::uuid[])", [ownerId, sale.serviceIds]);
+    if (own.rowCount !== sale.serviceIds.length) return "Choose the services on sale again.";
+  }
+  await getDb().query(
+    `INSERT INTO service_sales (owner_id, name, name_am, percent, starts_on, ends_on, enabled, service_ids)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid[])
+     ON CONFLICT (owner_id) DO UPDATE SET name = $2, name_am = $3, percent = $4, starts_on = $5, ends_on = $6, enabled = $7,
+       service_ids = $8::uuid[], updated_at = now()`,
+    [ownerId, sale.name, sale.nameAm, sale.percent, sale.startsOn, sale.endsOn, sale.enabled, sale.serviceIds],
+  );
+  return "";
+}
+
+export async function removeServiceSale(ownerId: string): Promise<void> {
+  await getDb().query("DELETE FROM service_sales WHERE owner_id = $1", [ownerId]);
 }
 
 /** Adds a service, or changes the owner's own one. Says what is wrong, or "". */
@@ -84,6 +179,7 @@ export async function saveService(ownerId: string, service: ServiceInput, id?: s
     if (parts.rowCount !== service.includedServiceIds.length) return "Choose the services in this package again.";
     if (id && await packageHolding(ownerId, id)) return "This service is already part of a package, so it can't become a package.";
   }
+  let submitted = false;
   const values = [
     ownerId, service.name, service.description, service.price, service.images, service.includedServiceIds,
     service.addressLine1, service.city, service.region, service.latitude, service.longitude,
@@ -96,16 +192,37 @@ export async function saveService(ownerId: string, service: ServiceInput, id?: s
        VALUES ($1, $2, $3, $4, $5, $6::uuid[], $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
       values,
     );
+    await askForReview(ownerId, service.name, false);
     return "";
   }
-  const updated = await db.query(
+  // Showing or hiding it is the owner's choice; any other change is checked again first.
+  const updated = await db.query<{ submitted: boolean }>(
     `UPDATE services SET name = $2, description = $3, price = $4, images = $5, included_service_ids = $6::uuid[],
             address_line_1 = $7, city = $8, region = $9, latitude = $10, longitude = $11, open_days = $12,
-            open_from = $13, open_to = $14, duration_minutes = $15, is_active = $16, updated_at = now()
-      WHERE owner_id = $1 AND id = $17 AND removed_at IS NULL`,
+            open_from = $13, open_to = $14, duration_minutes = $15, is_active = $16, updated_at = now(),
+            approved_at = CASE WHEN same.unchanged THEN services.approved_at END,
+            review_note = CASE WHEN same.unchanged THEN services.review_note END
+       FROM (SELECT (name, description, price, images, included_service_ids, address_line_1, city, region, latitude, longitude,
+                     open_days, open_from, open_to, duration_minutes)
+                    IS NOT DISTINCT FROM ($2, $3, $4::numeric, $5::text[], $6::uuid[], $7, $8, $9, $10::float8, $11::float8, $12::integer[], $13, $14, $15::integer) AS unchanged
+               FROM services WHERE id = $17) same
+      WHERE owner_id = $1 AND id = $17 AND removed_at IS NULL
+      RETURNING NOT same.unchanged AS submitted`,
     [...values, id],
   );
-  return updated.rowCount ? "" : "This service no longer exists.";
+  if (!updated.rowCount) return "This service no longer exists.";
+  submitted = updated.rows[0].submitted;
+  if (submitted) await askForReview(ownerId, service.name, true);
+  return "";
+}
+
+/** Tells the admins that a service waits for their approval. */
+async function askForReview(ownerId: string, name: string, changed: boolean) {
+  await getDb().query(
+    `INSERT INTO user_notifications (recipient_role, event_type, message)
+     SELECT 'admin', 'service_submitted', business_name || $2 FROM service_owner_profiles WHERE user_id = $1`,
+    [ownerId, ` ${changed ? "changed" : "added"} "${name}". Approve it in Admin → Services.`],
+  );
 }
 
 async function packageHolding(ownerId: string, id: string): Promise<string | undefined> {
@@ -143,10 +260,11 @@ export async function addBooking(
   if (!code) throw new Error("Could not create a service code.");
   await client.query(
     `INSERT INTO service_bookings (order_id, service_id, owner_id, service_name, business_name, business_phone, service_type,
-                                   includes, price, starts_at, for_self, service_code, text_recipient)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+                                   includes, price, starts_at, for_self, service_code, text_recipient, owner_price, admin_fee)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
     [orderId, service.id, service.ownerId, service.name, service.businessName, service.ownerPhone, service.serviceType,
-      service.includes.map((part) => part.name), service.price, booking.startsAt, booking.forSelf, code, booking.textRecipient],
+      service.includes.map((part) => part.name), service.price, booking.startsAt, booking.forSelf, code, booking.textRecipient,
+      service.ownerShare, service.adminFee],
   );
 }
 
@@ -190,7 +308,6 @@ export async function textAboutBooking(orderId: string, origin: string): Promise
     if (!booking) return;
     const when = bookingTime(booking.starts_at);
     const site = publicSiteUrl(origin);
-    const firstName = (name: string) => name.trim().split(/\s+/)[0] || "";
     const texts: Promise<unknown>[] = [];
     if (booking.business_phone) {
       texts.push(sendSms(
@@ -216,6 +333,29 @@ export async function textAboutBooking(orderId: string, origin: string): Promise
     console.error("[mesbo] Booking messages failed:", error instanceof Error ? error.message : error);
   }
 }
+
+/** Once the service is done: asks the person who had it to rate it, with their private link. */
+export async function textAboutRating(bookingId: string, origin: string): Promise<void> {
+  try {
+    const result = await getDb().query<{ service_name: string; business_name: string; service_code: string; rating_token: string; recipient_name: string; phone: string }>(
+      `SELECT bookings.service_name, bookings.business_name, bookings.service_code, bookings.rating_token, deliveries.recipient_name, deliveries.phone
+         FROM service_bookings bookings JOIN order_deliveries deliveries ON deliveries.order_id = bookings.order_id
+        WHERE bookings.id = $1 AND bookings.rating_token IS NOT NULL`,
+      [bookingId],
+    );
+    const booking = result.rows[0];
+    if (!booking) return;
+    await sendSms(
+      booking.phone,
+      `Mesbo: Hi ${firstName(booking.recipient_name) || "there"}, how was ${booking.service_name} at ${booking.business_name}? ` +
+      `Give it stars: ${publicSiteUrl(origin)}${ratingPath(booking.service_code, booking.rating_token)}`,
+    );
+  } catch (error) {
+    console.error("[mesbo] Rating SMS failed:", error instanceof Error ? error.message : error);
+  }
+}
+
+export const ratingPath = (code: string, token: string) => `/s/${code}?rate=${token}`;
 
 /**
  * An order's status for opening its gift message. With a service, the flower carrying
