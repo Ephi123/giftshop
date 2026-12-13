@@ -4,6 +4,9 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 // We create a transaction, send the buyer to Chapa's checkout page, and only
 // trust a payment after asking Chapa's verify endpoint about it.
 
+/** Chapa refuses payments under 1, in birr and in US dollars. */
+export const chapaMinimum = 1;
+
 export function chapaConfigured(): boolean {
   return Boolean(process.env.CHAPA_SECRET_KEY?.trim());
 }

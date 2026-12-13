@@ -1,10 +1,11 @@
 import { randomBytes } from "node:crypto";
 import type { PoolClient } from "pg";
 import { publicSiteUrl } from "../giftLink";
-import { formatGiftCode } from "../giftCode";
 import { convertFromEtb, type Pricing } from "../money";
 import { getDb } from "./db";
 import { chapaConfigured, initializeChapa, verifyChapa } from "./chapa";
+import { addBookingNotification, textAboutBooking } from "./services";
+import { bookingTime } from "../services";
 import { sendSms } from "./sms";
 
 // Unpaid Chapa orders hold their stock this long, then are cancelled.
@@ -48,8 +49,19 @@ export async function cancelPendingOrder(orderId: string) {
     if (cancelled.rowCount) {
       await client.query(
         `UPDATE products SET stock_quantity = products.stock_quantity + items.quantity
-           FROM (SELECT product_id, SUM(quantity)::int AS quantity FROM order_items WHERE order_id = $1 GROUP BY product_id) items
+           FROM (SELECT product_id, SUM(quantity) AS quantity FROM order_items WHERE order_id = $1 GROUP BY product_id) items
           WHERE products.id = items.product_id`,
+        [orderId],
+      );
+      // Packages hold their products in package_contents (per package).
+      await client.query(
+        `UPDATE products SET stock_quantity = products.stock_quantity + contents.quantity
+           FROM (SELECT (content->>'productId')::uuid AS product_id,
+                        SUM((content->>'quantity')::numeric * items.quantity) AS quantity
+                   FROM order_items items, jsonb_array_elements(items.package_contents) content
+                  WHERE items.order_id = $1 AND items.package_contents IS NOT NULL
+                  GROUP BY 1) contents
+          WHERE products.id = contents.product_id`,
         [orderId],
       );
       await client.query("UPDATE payment_attempts SET status = 'failed' WHERE order_id = $1 AND status = 'pending'", [orderId]);
@@ -66,7 +78,8 @@ export async function cancelPendingOrder(orderId: string) {
 type OrderForPayment = {
   id: string;
   order_number: string;
-  subtotal: string;
+  /** Birr: gifts plus the shipping fee. */
+  total: string;
   payment_status: string;
   display_name: string;
   email: string | null;
@@ -76,7 +89,7 @@ type OrderForPayment = {
 /** Starts a Chapa payment for an order in the buyer's currency and returns the checkout URL. */
 export async function startChapaPayment(orderId: string, pricing: Pricing, origin: string): Promise<string> {
   const result = await getDb().query<OrderForPayment>(
-    `SELECT orders.id::text, orders.order_number, orders.subtotal::text, orders.payment_status,
+    `SELECT orders.id::text, orders.order_number, (orders.subtotal + orders.shipping_fee)::text AS total, orders.payment_status,
             users.display_name, profiles.email, profiles.phone_e164
        FROM orders
        JOIN app_users users ON users.id = orders.customer_id
@@ -88,7 +101,7 @@ export async function startChapaPayment(orderId: string, pricing: Pricing, origi
   if (!order) throw new Error("Order not found.");
   if (order.payment_status !== "pending") throw new Error("This order isn't waiting for payment.");
 
-  const amount = convertFromEtb(Number(order.subtotal), pricing);
+  const amount = convertFromEtb(Number(order.total), pricing);
   if (!(amount > 0)) throw new Error("Nothing to pay for this order.");
   const txRef = `MESBO-${order.order_number}-${randomBytes(3).toString("hex").toUpperCase()}`.slice(0, 50);
   await getDb().query(
@@ -176,7 +189,9 @@ export async function confirmChapaPayment(txRef: string, origin: string): Promis
   } finally {
     client.release();
   }
-  if (newlyPaid) await notifyGiftRecipient(attempt.order_id, origin);
+  // A booked service: the owner and the recipient are texted now. Otherwise the recipient
+  // is texted when a delivery person accepts the order (see /api/delivery/orders/[id]/accept).
+  if (newlyPaid) await textAboutBooking(attempt.order_id, origin);
   return "paid";
 }
 
@@ -199,10 +214,12 @@ export async function refreshOrderPayment(orderId: string, origin: string): Prom
 export async function addOrderPlacedNotification(client: PoolClient, orderId: string, paid: boolean) {
   await client.query("SAVEPOINT order_notification");
   try {
-    const info = await client.query<{ order_number: string; recipient_name: string; city: string; has_gift: boolean; currency: string; amount_due: string }>(
+    const info = await client.query<{ order_number: string; recipient_name: string; city: string; has_gift: boolean; currency: string; amount_due: string; service_name: string | null; business_name: string | null; starts_at: Date | null }>(
       `SELECT orders.order_number, deliveries.recipient_name, deliveries.city, orders.currency, orders.amount_due::text,
-              EXISTS (SELECT 1 FROM gifts WHERE gifts.order_id = orders.id) AS has_gift
+              EXISTS (SELECT 1 FROM gifts WHERE gifts.order_id = orders.id) AS has_gift,
+              bookings.service_name, bookings.business_name, bookings.starts_at
          FROM orders JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
+         LEFT JOIN service_bookings bookings ON bookings.order_id = orders.id
         WHERE orders.id = $1`,
       [orderId],
     );
@@ -212,9 +229,12 @@ export async function addOrderPlacedNotification(client: PoolClient, orderId: st
       await client.query(
         `INSERT INTO user_notifications (recipient_role, order_id, event_type, message)
          VALUES ('admin', $1, 'order_placed', $2)`,
-        [orderId, `New order ${row.order_number} for ${row.recipient_name} in ${row.city}${paidText}${row.has_gift ? " — includes a gift message QR to print" : ""}.`],
+        [orderId, `${row.service_name && row.starts_at
+          ? `New service booking ${row.order_number}: ${row.service_name} at ${row.business_name} for ${row.recipient_name} on ${bookingTime(row.starts_at)}. Bring the flower or products there before then`
+          : `New order ${row.order_number} for ${row.recipient_name} in ${row.city}`}${paidText}${row.has_gift ? " — includes a gift message QR to print" : ""}.`],
       );
     }
+    await addBookingNotification(client, orderId);
     await client.query("RELEASE SAVEPOINT order_notification");
   } catch (error) {
     await client.query("ROLLBACK TO SAVEPOINT order_notification");
@@ -222,7 +242,11 @@ export async function addOrderPlacedNotification(client: PoolClient, orderId: st
   }
 }
 
-/** Texts the gift recipient that a gift is on its way (once, if the buyer allowed it). */
+/**
+ * Texts the gift recipient that their gift is on its way, with a link to confirm
+ * or change the delivery location. Sent once, when a delivery person accepts the
+ * order, and only if the buyer allowed it.
+ */
 export async function notifyGiftRecipient(orderId: string, origin: string): Promise<boolean> {
   const result = await getDb().query<{ id: string; message_code: string; sender: string; recipient_name: string; phone: string }>(
     `SELECT gifts.id::text, gifts.message_code, users.display_name AS sender, deliveries.recipient_name, deliveries.phone
@@ -230,7 +254,9 @@ export async function notifyGiftRecipient(orderId: string, origin: string): Prom
        JOIN orders ON orders.id = gifts.order_id
        JOIN app_users users ON users.id = orders.customer_id
        JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
-      WHERE gifts.order_id = $1 AND gifts.notify_recipient AND gifts.recipient_notified_at IS NULL AND gifts.message_code IS NOT NULL`,
+      WHERE gifts.order_id = $1 AND gifts.notify_recipient AND gifts.recipient_notified_at IS NULL AND gifts.message_code IS NOT NULL
+        -- With a service they were texted when it was booked, and the parcel goes to the service.
+        AND NOT EXISTS (SELECT 1 FROM service_bookings WHERE service_bookings.order_id = gifts.order_id)`,
     [orderId],
   );
   const gift = result.rows[0];
@@ -241,10 +267,13 @@ export async function notifyGiftRecipient(orderId: string, origin: string): Prom
   const sender = gift.sender.trim().split(/\s+/)[0] || "Someone";
   const recipient = gift.recipient_name.trim().split(/\s+/)[0] || "there";
   try {
+    // The link opens the recipient's gift page, where they confirm where to deliver it.
+    // The message itself opens later: they scan the QR on the parcel and we text a code.
     await sendSms(
       gift.phone,
-      `Mesbo: Hi ${recipient}, ${sender} is sending you a gift with a private message. It will arrive soon. ` +
-      `Your message code: ${formatGiftCode(gift.message_code)}. When it arrives, scan its QR code here: ${origin}/scan`,
+      `Mesbo: Hi ${recipient}, a gift from ${sender} is on its way to you! ` +
+      `Please confirm or change the delivery location: ${publicSiteUrl(origin)}/m/${gift.message_code} ` +
+      `When it arrives, scan the QR code on the parcel to open ${sender}'s message.`,
     );
     return true;
   } catch (error) {

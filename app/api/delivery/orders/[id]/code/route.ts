@@ -19,8 +19,10 @@ export async function POST(
   }
   try {
     const order = await getDb().query<{ phone: string }>(
-      `SELECT deliveries.phone
+      // With a booked service the parcel goes to the business, so the code does too.
+      `SELECT COALESCE(NULLIF(bookings.business_phone, ''), deliveries.phone) AS phone
          FROM orders
+         LEFT JOIN service_bookings bookings ON bookings.order_id = orders.id
          JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
          JOIN delivery_profiles profiles ON profiles.user_id = orders.delivery_person_id
         WHERE orders.id = $1 AND orders.delivery_person_id = $2
@@ -56,7 +58,7 @@ export async function POST(
     try {
       const deliverySms = await sendSms(
         order.rows[0].phone,
-        `Your Mesbo delivery confirmation code is ${code}. Share it with your delivery person only when your gift arrives. It expires in 10 minutes.`,
+        `Your Mesbo delivery confirmation code is ${code}. Share it with your delivery person only when the parcel arrives. It expires in 10 minutes.`,
       );
       return NextResponse.json({
         sent: true,

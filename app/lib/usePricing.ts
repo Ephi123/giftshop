@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { birrPricing, formatForBuyer, formatMoney, type Pricing } from "./money";
+import { usePreferences } from "../components/Preferences";
 
 export type ClientPricing = Pricing & { onlinePayment: boolean; loaded: boolean };
 
@@ -23,6 +24,7 @@ function loadPricing(): Promise<ClientPricing> {
 
 /** The buyer's currency (ETB in Ethiopia, USD abroad) and a price formatter for birr amounts. */
 export function usePricing() {
+  const { t, lang } = usePreferences();
   const [pricing, setPricing] = useState<ClientPricing>(fallback);
   useEffect(() => {
     let active = true;
@@ -37,7 +39,10 @@ export function usePricing() {
     pricing,
     price: (amountEtb: number) => formatForBuyer(amountEtb, pricing),
     rateNote: pricing.currency === "USD" && pricing.etbPerUsd
-      ? `Prices in US dollars at the National Bank of Ethiopia rate: 1 USD = ${formatMoney(pricing.etbPerUsd, "ETB")}${pricing.rateDate ? ` (${new Date(`${pricing.rateDate}T12:00:00Z`).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })})` : ""}.`
+      ? t("Prices in US dollars at the National Bank of Ethiopia rate: 1 USD = {rate}{date}.", {
+          rate: formatMoney(pricing.etbPerUsd, "ETB"),
+          date: pricing.rateDate ? ` (${new Date(`${pricing.rateDate}T12:00:00Z`).toLocaleDateString(lang === "am" ? "am-ET" : [], { day: "numeric", month: "short", year: "numeric" })})` : "",
+        })
       : "",
   };
 }

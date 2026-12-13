@@ -2,6 +2,7 @@
 
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
 import { formatGiftCode, normalizeGiftCode } from "../lib/giftCode";
+import { PreferenceToggles, useT } from "../components/Preferences";
 
 type Detector = { detect: (source: CanvasImageSource) => Promise<Array<{ rawValue: string }>> };
 type DetectorConstructor = new (options: { formats: string[] }) => Detector;
@@ -44,6 +45,7 @@ async function decodeWithJsQr(source: CanvasImageSource, width: number, height: 
 }
 
 export default function GiftScanner({ missingCode }: { missingCode: string }) {
+  const t = useT();
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -53,7 +55,7 @@ export default function GiftScanner({ missingCode }: { missingCode: string }) {
   const [scanning, setScanning] = useState(false);
   const [starting, setStarting] = useState(false);
   const [found, setFound] = useState(false);
-  const [error, setError] = useState(missingCode ? `We couldn't find a gift with the code ${formatGiftCode(missingCode.toUpperCase())}. Check the code in your SMS and try again.` : "");
+  const [error, setError] = useState(() => missingCode ? t("We couldn't find a gift with the code {code}. Check the code in your SMS and try again.", { code: formatGiftCode(missingCode.toUpperCase()) }) : "");
   const [code, setCode] = useState("");
   const [cameraSupported, setCameraSupported] = useState(true);
 
@@ -177,22 +179,23 @@ export default function GiftScanner({ missingCode }: { missingCode: string }) {
         <a className="wordmark recipient-wordmark" href="/">
           <span className="brand-en">Mesbo</span><span className="brand-am" lang="am">መስቦ</span>
         </a>
-        <span className="recipient-secure-label"><span>✦</span> GIFT SCANNER</span>
+        <span className="recipient-secure-label"><span>✦</span> {t("GIFT SCANNER")}</span>
+        <PreferenceToggles />
       </header>
       <section className="recipient-card scan-card">
-        <p className="recipient-kicker">YOUR GIFT HAS A MESSAGE</p>
-        <h1>Scan the QR<br /><em>on your gift.</em></h1>
-        <p className="scan-intro">Point your camera at the QR code that came with your gift. We&apos;ll open your private message.</p>
+        <p className="recipient-kicker">{t("YOUR GIFT HAS A MESSAGE")}</p>
+        <h1>{t("Scan the QR")}<br /><em>{t("on your gift.")}</em></h1>
+        <p className="scan-intro">{t("Point your camera at the QR code that came with your gift. We'll open your private message.")}</p>
 
         <div className={`scan-viewfinder${scanning ? " live" : ""}${found ? " found" : ""}`}>
-          <video ref={videoRef} muted playsInline autoPlay aria-label="Camera view for scanning the QR code" />
+          <video ref={videoRef} muted playsInline autoPlay aria-label={t("Camera view for scanning the QR code")} />
           {!scanning && (
             <div className="scan-placeholder" aria-hidden="true">
               <svg viewBox="0 0 48 48"><path d="M6 16V6h10M32 6h10v10M42 32v10H32M16 42H6V32M14 14h8v8h-8zM26 14h8v8h-8zM14 26h8v8h-8zM28 28h6v6h-6z" /></svg>
             </div>
           )}
           {scanning && <span className="scan-frame" aria-hidden="true" />}
-          {found && <span className="scan-found" role="status">✓ Gift found. Opening your message…</span>}
+          {found && <span className="scan-found" role="status">✓ {t("Gift found. Opening your message…")}</span>}
         </div>
         <canvas ref={canvasRef} hidden />
 
@@ -200,23 +203,23 @@ export default function GiftScanner({ missingCode }: { missingCode: string }) {
           {!scanning ? (
             cameraSupported && (
               <button type="button" className="button button-dark" onClick={() => void startCamera()} disabled={starting || found}>
-                {starting ? "Starting camera…" : "Scan with camera"} <span>◎</span>
+                {starting ? t("Starting camera…") : t("Scan with camera")} <span>◎</span>
               </button>
             )
           ) : (
-            <button type="button" className="button button-outline" onClick={stopCamera}>Stop camera</button>
+            <button type="button" className="button button-outline" onClick={stopCamera}>{t("Stop camera")}</button>
           )}
           <label className="button button-outline scan-photo">
             <input type="file" accept="image/*" capture="environment" onChange={(event) => void scanPhoto(event)} />
-            Take or choose a photo of the QR
+            {t("Take or choose a photo of the QR")}
           </label>
         </div>
 
-        {error && <p className="form-error scan-error" role="alert">{error}</p>}
+        {error && <p className="form-error scan-error" role="alert">{t(error)}</p>}
 
-        <div className="signin-divider scan-divider"><span>or type your message code</span></div>
+        <div className="signin-divider scan-divider"><span>{t("or type your message code")}</span></div>
         <form className="scan-code-form" onSubmit={submitCode} noValidate>
-          <label className="field-label">Message code <span>FROM YOUR SMS</span>
+          <label className="field-label">{t("Message code")} <span>{t("FROM YOUR SMS")}</span>
             <input
               value={code}
               onChange={(event) => setCode(event.target.value.toUpperCase().slice(0, 9))}
@@ -228,13 +231,13 @@ export default function GiftScanner({ missingCode }: { missingCode: string }) {
               aria-describedby="scan-code-hint"
             />
           </label>
-          <button type="submit" className="button button-dark" disabled={found}>Open my gift <span>→</span></button>
-          <small id="scan-code-hint">You&apos;ll still confirm your phone number and the password from the sender.</small>
+          <button type="submit" className="button button-dark" disabled={found}>{t("Open my gift")} <span>→</span></button>
+          <small id="scan-code-hint">{t("You'll still confirm your phone number and the password from the sender.")}</small>
         </form>
       </section>
       <footer className="recipient-footer">
         <a href="/">Mesbo · መስቦ</a>
-        <span>Made with a little extra love <b>♥</b></span>
+        <span>{t("Made with a little extra love")} <b>♥</b></span>
       </footer>
     </main>
   );

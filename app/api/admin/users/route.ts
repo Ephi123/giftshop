@@ -3,7 +3,7 @@ import { requireRoles, type AccountRole } from "../../../lib/server/access";
 import { validatePersonName } from "../../../lib/validation";
 import { getDb } from "../../../lib/server/db";
 
-const roles: AccountRole[] = ["customer", "admin", "delivery"];
+const roles: AccountRole[] = ["customer", "admin", "delivery", "service_owner"];
 const pageSizeLimit = 25;
 
 export async function GET(request: Request) {
@@ -18,9 +18,32 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Choose a valid user-list page." }, { status: 400 });
   }
 
+  // Optional search (name, email or phone) and role filter.
+  const query = (params.get("q") || "").trim().slice(0, 80);
+  const role = params.get("role") || "";
+  if (role && !roles.includes(role as AccountRole)) {
+    return NextResponse.json({ error: "Choose a valid role." }, { status: 400 });
+  }
+  const like = `%${query.toLowerCase().replace(/[\\%_]/g, (match) => `\\${match}`)}%`;
+  // Phones are stored as +2519…: "0911 234" or "911-234" should still match.
+  const digits = query.replace(/\D/g, "").replace(/^0/, "");
+  const filter = `
+    WHERE ($3 = '' OR lower(users.display_name) LIKE $4 OR lower(COALESCE(profiles.email, '')) LIKE $4
+           OR ($5 <> '' AND (COALESCE(profiles.phone_e164, '') LIKE '%' || $5 || '%'
+                             OR COALESCE(delivery.phone_e164, '') LIKE '%' || $5 || '%')))
+      AND ($6 = '' OR EXISTS (SELECT 1 FROM user_roles WHERE user_roles.user_id = users.id AND user_roles.role::text = $6))`;
+  const searchParams = [query, like, digits.length >= 3 ? digits : "", role];
+
   try {
     const [count, users] = await Promise.all([
-      getDb().query<{ total: string }>("SELECT count(*)::text AS total FROM app_users"),
+      getDb().query<{ total: string }>(
+        `SELECT count(*)::text AS total
+           FROM app_users users
+           LEFT JOIN customer_profiles profiles ON profiles.user_id = users.id
+           LEFT JOIN delivery_profiles delivery ON delivery.user_id = users.id
+         ${filter.replace(/\$(\d)/g, (_, n) => `$${Number(n) - 2}`)}`,
+        searchParams,
+      ),
       getDb().query(
         `SELECT users.id::text AS id, users.display_name AS name,
                 profiles.email, profiles.phone_e164 AS phone,
@@ -36,9 +59,10 @@ export async function GET(request: Request) {
            FROM app_users users
            LEFT JOIN customer_profiles profiles ON profiles.user_id = users.id
            LEFT JOIN delivery_profiles delivery ON delivery.user_id = users.id
+         ${filter}
           ORDER BY users.created_at DESC, users.id
           LIMIT $1 OFFSET $2`,
-        [pageSize, (page - 1) * pageSize],
+        [pageSize, (page - 1) * pageSize, ...searchParams],
       ),
     ]);
 
@@ -118,6 +142,15 @@ export async function PATCH(request: Request) {
       if (Number(adminCount.rows[0]?.total || 0) <= 1) {
         await client.query("ROLLBACK");
         return NextResponse.json({ error: "The last administrator cannot be removed." }, { status: 409 });
+      }
+    }
+
+    // Service owners need a business name and service type, so they start in Admin → Services.
+    if (requestedRoles.includes("service_owner")) {
+      const owner = await client.query("SELECT 1 FROM service_owner_profiles WHERE user_id = $1", [body.userId]);
+      if (!owner.rowCount) {
+        await client.query("ROLLBACK");
+        return NextResponse.json({ error: "Create service owners in Admin → Services." }, { status: 400 });
       }
     }
 

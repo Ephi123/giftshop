@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import ProfileMenu from "./ProfileMenu";
+import { PreferenceToggles, useT } from "./Preferences";
+import { ServicesDrawerLinks, ServicesNavLink } from "./ServicesMenu";
 
-type Section = "shop" | "story" | "orders" | "delivery" | "admin" | "account" | "product";
+type Section = "shop" | "services" | "service-owner" | "story" | "orders" | "messages" | "delivery" | "admin" | "account" | "product";
 
 type SiteHeaderProps = {
   active?: Section;
@@ -18,10 +20,15 @@ type SiteHeaderProps = {
 
 export default function SiteHeader({ active, bagCount, onOpenBag, onAddMessage }: SiteHeaderProps) {
   const { data: session } = useSession();
+  const t = useT();
   const [menuOpen, setMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [newReplies, setNewReplies] = useState(0);
   const roles = session?.user?.roles || [];
   const onShopPage = Boolean(onOpenBag);
+  const repliesBadge = newReplies > 0 && (
+    <span className="nav-count" aria-label={newReplies === 1 ? t("1 new reply") : t("{count} new replies", { count: newReplies })}>{newReplies > 99 ? "99+" : newReplies}</span>
+  );
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8);
@@ -43,11 +50,14 @@ export default function SiteHeader({ active, bagCount, onOpenBag, onAddMessage }
   }, [menuOpen]);
 
   const links: { key: Section; label: string; href: string }[] = [
-    { key: "shop", label: "Shop", href: onShopPage ? "#shop" : "/#shop" },
-    { key: "story", label: "How it works", href: onShopPage ? "#story" : "/#story" },
-    { key: "orders", label: "Track an order", href: "/account/orders" },
-    ...(roles.includes("delivery") ? [{ key: "delivery" as const, label: "Deliveries", href: "/delivery" }] : []),
-    ...(roles.includes("admin") ? [{ key: "admin" as const, label: "Admin", href: "/admin" }] : []),
+    { key: "shop", label: t("Shop"), href: onShopPage ? "#shop" : "/#shop" },
+    { key: "services", label: t("Services"), href: "/services" },
+    { key: "story", label: t("How it works"), href: onShopPage ? "#story" : "/#story" },
+    { key: "orders", label: t("Track an order"), href: "/account/orders" },
+    ...(roles.includes("customer") ? [{ key: "messages" as const, label: t("Gift messages"), href: "/account/messages" }] : []),
+    ...(roles.includes("delivery") ? [{ key: "delivery" as const, label: t("Deliveries"), href: "/delivery" }] : []),
+    ...(roles.includes("service_owner") ? [{ key: "service-owner" as const, label: t("My services"), href: "/service-owner" }] : []),
+    ...(roles.includes("admin") ? [{ key: "admin" as const, label: t("Admin"), href: "/admin" }] : []),
   ];
 
   function addMessage() {
@@ -69,15 +79,16 @@ export default function SiteHeader({ active, bagCount, onOpenBag, onAddMessage }
           <button
             type="button"
             className="nav-burger"
-            aria-label={menuOpen ? "Close menu" : "Open menu"}
+            aria-label={menuOpen ? t("Close menu") : t("Open menu")}
             aria-expanded={menuOpen}
             aria-controls="mobile-menu"
             onClick={() => setMenuOpen((open) => !open)}
           >
             <span /><span /><span />
+            {!menuOpen && roles.includes("customer") && repliesBadge}
           </button>
 
-          <a className="nav-brand" href="/" aria-label="Mesbo, መስቦ home">
+          <a className="nav-brand" href="/" aria-label={t("Mesbo, መስቦ home")}>
             <span className="nav-brand-mark" aria-hidden="true">
               <svg viewBox="0 0 32 32"><path d="M6 14h20v13H6zM4 9h24v5H4zM16 9v18M16 9h-5.5a3 3 0 1 1 3-3c0 2 2.5 3 2.5 3Zm0 0h5.5a3 3 0 1 0-3-3c0 2-2.5 3-2.5 3Z" /></svg>
             </span>
@@ -87,20 +98,21 @@ export default function SiteHeader({ active, bagCount, onOpenBag, onAddMessage }
             </span>
           </a>
 
-          <nav className="nav-links" aria-label="Main navigation">
-            {links.map((link) => (
+          <nav className="nav-links" aria-label={t("Main navigation")}>
+            {links.map((link) => (link.key === "services" ? <ServicesNavLink key={link.key} active={active === "services"} /> :
               <a key={link.key} href={link.href} className={active === link.key ? "active" : ""} aria-current={active === link.key ? "page" : undefined}>
-                {link.label}
+                {link.label}{link.key === "messages" && repliesBadge}
               </a>
             ))}
           </nav>
 
           <div className="nav-actions">
             <button type="button" className="nav-cta" onClick={addMessage}>
-              <span aria-hidden="true">♥</span> Send with a message
+              <span aria-hidden="true">♥</span> {t("Send with a message")}
             </button>
-            <ProfileMenu />
-            <button type="button" className="nav-bag" onClick={openBag} aria-label={`Open bag${bagCount !== undefined ? `, ${bagCount} items` : ""}`}>
+            <PreferenceToggles />
+            <ProfileMenu onNewReplies={setNewReplies} />
+            <button type="button" className="nav-bag" onClick={openBag} aria-label={bagCount !== undefined ? t("Open bag, {count} items", { count: bagCount }) : t("Open bag")}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-1.2 12H6.2L5 8Z" /><path d="M9 8V6a3 3 0 0 1 6 0v2" /></svg>
               {bagCount !== undefined && bagCount > 0 && <span className="nav-bag-count">{bagCount > 99 ? "99+" : bagCount}</span>}
             </button>
@@ -114,20 +126,23 @@ export default function SiteHeader({ active, bagCount, onOpenBag, onAddMessage }
         aria-hidden={!menuOpen}
         onMouseDown={(event) => { if (event.target === event.currentTarget) setMenuOpen(false); }}
       >
-        <nav className="nav-drawer-panel" aria-label="Mobile navigation">
-          <p className="nav-drawer-kicker">Menu</p>
+        <nav className="nav-drawer-panel" aria-label={t("Mobile navigation")}>
+          <p className="nav-drawer-kicker">{t("Menu")}</p>
           {links.map((link, index) => (
-            <a key={link.key} href={link.href} className={active === link.key ? "active" : ""} onClick={() => setMenuOpen(false)} tabIndex={menuOpen ? 0 : -1}>
-              <span className="nav-drawer-index">0{index + 1}</span>{link.label}<span aria-hidden="true">→</span>
+            <Fragment key={link.key}><a href={link.href} className={active === link.key ? "active" : ""} onClick={() => setMenuOpen(false)} tabIndex={menuOpen ? 0 : -1}>
+              <span className="nav-drawer-index">0{index + 1}</span>{link.label}{link.key === "messages" && repliesBadge}<span aria-hidden="true">→</span>
             </a>
+            {link.key === "services" && <ServicesDrawerLinks open={menuOpen} onChoose={() => setMenuOpen(false)} />}
+            </Fragment>
           ))}
           <button type="button" className="nav-drawer-cta" onClick={addMessage} tabIndex={menuOpen ? 0 : -1}>
-            ♥ Send a gift with a message
+            ♥ {t("Send a gift with a message")}
           </button>
+          <PreferenceToggles tabIndex={menuOpen ? 0 : -1} />
           <div className="nav-drawer-footer">
             {session?.user?.id
-              ? <><a href="/account/profile" tabIndex={menuOpen ? 0 : -1}>My profile</a><a href="/account/security" tabIndex={menuOpen ? 0 : -1}>Security</a></>
-              : <a href="/account" tabIndex={menuOpen ? 0 : -1}>Sign in or create an account</a>}
+              ? <><a href="/account/profile" tabIndex={menuOpen ? 0 : -1}>{t("My profile")}</a><a href="/account/security" tabIndex={menuOpen ? 0 : -1}>{t("Security")}</a></>
+              : <a href="/account" tabIndex={menuOpen ? 0 : -1}>{t("Sign in or create an account")}</a>}
           </div>
         </nav>
       </div>

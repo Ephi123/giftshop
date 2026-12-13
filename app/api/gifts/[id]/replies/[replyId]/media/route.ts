@@ -10,9 +10,9 @@ import { mediaResponse, verifyGiftReplyToken } from "../../../../../../lib/serve
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type ReplyRow = {
-  media_data_base64: string;
-  media_content_type: string;
-  media_type: "video" | "audio";
+  media_data_base64: string | null;
+  media_content_type: string | null;
+  media_type: "video" | "audio" | null;
   customer_id: string;
   seen_at: Date | null;
 };
@@ -45,6 +45,9 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     const reply = result.rows[0];
     if (!reply || (senderId !== null && reply.customer_id !== senderId)) {
       return NextResponse.json({ error: "Message not found." }, { status: 404 });
+    }
+    if (!reply.media_type || !reply.media_data_base64 || !reply.media_content_type) {
+      return NextResponse.json({ error: "This thank-you has no recording." }, { status: 404 });
     }
     if (!reply.media_content_type.startsWith(`${reply.media_type}/`)) {
       return NextResponse.json({ error: "This message is unavailable." }, { status: 500 });

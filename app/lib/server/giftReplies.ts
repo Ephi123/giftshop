@@ -34,14 +34,14 @@ export function verifyGiftReplyToken(giftId: string, token: unknown): boolean {
 
 export type GiftReplySummary = {
   id: string;
-  mediaType: "video" | "audio";
+  mediaType: "video" | "audio" | null;
   note: string;
   createdAt: string;
   seen: boolean;
 };
 
 export async function listGiftReplies(db: Pool | PoolClient, giftId: string): Promise<GiftReplySummary[]> {
-  const result = await db.query<{ id: string; media_type: "video" | "audio"; note: string; created_at: Date; seen_at: Date | null }>(
+  const result = await db.query<{ id: string; media_type: "video" | "audio" | null; note: string; created_at: Date; seen_at: Date | null }>(
     `SELECT id::text, media_type, note, created_at, seen_at
        FROM gift_replies WHERE gift_id = $1 ORDER BY created_at`,
     [giftId],

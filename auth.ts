@@ -121,8 +121,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       const account = result.rows[0];
       if (account) {
         const validRoles = account.roles.filter(
-          (role): role is "customer" | "admin" | "delivery" =>
-            role === "customer" || role === "admin" || role === "delivery",
+          (role): role is "customer" | "admin" | "delivery" | "service_owner" =>
+            role === "customer" || role === "admin" || role === "delivery" || role === "service_owner",
         );
         session.user.id = token.sub;
         session.user.name = account.display_name;

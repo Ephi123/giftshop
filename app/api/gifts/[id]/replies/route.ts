@@ -5,8 +5,8 @@ import { listGiftReplies, verifyGiftReplyToken } from "../../../../lib/server/gi
 import { sendSms } from "../../../../lib/server/sms";
 import { firstError, hasErrors, limits, validateGiftReply } from "../../../../lib/validation";
 
-// The recipient's thank-you: after unlocking the gift message they can record or
-// upload a short video or voice message back. The unlock response gave them a
+// The recipient's thank-you: after opening the gift they write a few words or
+// record a voice message (up to 5 minutes) back. Opening the gift gave them a
 // signed reply token, so no password or session is needed here.
 
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -35,7 +35,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: "The message couldn't be read. Try a shorter clip." }, { status: 400 });
+    return NextResponse.json({ error: "Your thank-you couldn't be read. Try a shorter recording." }, { status: 400 });
   }
   if (!verifyGiftReplyToken(id, field(body, "token"))) {
     return NextResponse.json(
@@ -45,19 +45,17 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   }
 
   const note = field(body, "note").trim();
-  const mediaType = field(body, "mediaType");
   const mediaData = field(body, "mediaData");
+  const hasMedia = mediaData !== "";
   const mediaName = field(body, "mediaName").replace(/[^\p{L}\p{N} ._()-]/gu, "_").slice(0, 120) || "thank-you";
-  const contentType = mediaData.match(/^data:((?:video|audio)\/[a-z0-9.+-]+)(?:;[a-z0-9=.+-]+)*;base64,/i)?.[1]?.toLowerCase();
-  const base64 = mediaData.slice(mediaData.indexOf(",") + 1);
+  const contentType = hasMedia ? mediaData.match(/^data:(audio\/[a-z0-9.+-]+)(?:;[a-z0-9=.+-]+)*;base64,/i)?.[1]?.toLowerCase() : undefined;
+  const base64 = hasMedia ? mediaData.slice(mediaData.indexOf(",") + 1) : "";
   const size = contentType ? Buffer.byteLength(base64, "base64") : 0;
-  if ((mediaType !== "video" && mediaType !== "audio") || !contentType || !contentType.startsWith(`${mediaType}/`) ||
-      !/^[A-Za-z0-9+/]+=*$/.test(base64)) {
-    return NextResponse.json({ error: "Choose a video or audio file (MP4, MOV, MP3, M4A, WAV, OGG, WEBM)." }, { status: 400 });
+  if (hasMedia && (!contentType || !/^[A-Za-z0-9+/]+=*$/.test(base64))) {
+    return NextResponse.json({ error: "Choose a voice recording (MP3, M4A, WAV, OGG, WEBM)." }, { status: 400 });
   }
-  const errors = validateGiftReply({ note, media: { type: contentType, size } });
+  const errors = validateGiftReply({ note, media: hasMedia && contentType ? { type: contentType, size } : null });
   if (hasErrors(errors)) return NextResponse.json({ error: firstError(errors) }, { status: 400 });
-
   await ensureSchema();
   const client = await getDb().connect();
   let gift: GiftRow | undefined;
@@ -87,13 +85,13 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     await client.query(
       `INSERT INTO gift_replies (gift_id, note, media_type, media_content_type, media_file_name, media_data_base64, media_size_bytes)
        VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [id, note, mediaType, contentType, mediaName, base64, size],
+      hasMedia ? [id, note, "audio", contentType, mediaName, base64, size] : [id, note, null, null, null, null, null],
     );
 
     // Notifications must never stop the thank-you from being saved.
     await client.query("SAVEPOINT gift_reply_notification");
     try {
-      const kind = mediaType === "video" ? "video" : "voice";
+      const kind = hasMedia ? "voice" : "written";
       await client.query(
         `INSERT INTO user_notifications (recipient_user_id, order_id, event_type, message)
          VALUES ($1, $2, 'gift_replied', $3)`,
@@ -123,7 +121,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const origin = publicSiteUrl(process.env.AUTH_URL || new URL(request.url).origin);
     await sendSms(
       gift.sender_phone,
-      `Mesbo: ${gift.recipient_name} sent you a thank-you ${mediaType === "video" ? "video" : "voice"} message for your gift. See it in My orders: ${origin}/account/orders`,
+      `Mesbo: ${gift.recipient_name} sent you a thank-you ${hasMedia ? "voice message" : "note"} for your gift. See it in My orders: ${origin}/account/orders`,
     ).catch((smsError: unknown) => {
       console.error("[mesbo] Gift-reply SMS failed:", smsError instanceof Error ? smsError.message : smsError);
     });

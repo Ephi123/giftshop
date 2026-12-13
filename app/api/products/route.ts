@@ -1,11 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { requireRoles } from "../../lib/server/access";
-import { getDb } from "../../lib/server/db";
-import { mapProductRecord, productSelectQuery } from "../../lib/server/products";
+import { ensureSchema, getDb } from "../../lib/server/db";
+import { loadActiveSale } from "../../lib/server/holidaySale";
+import { mapProductForShop, productSelectQuery } from "../../lib/server/products";
 import { isProduct } from "../../lib/shop";
+import { checkGiftFit } from "../../lib/giftFinder";
+import { isGifSource, isUploadedFile, isUploadedMedia } from "../../lib/productMedia";
 import { firstError, hasErrors, validateProduct } from "../../lib/validation";
 import type { Product } from "../../lib/shop";
+import { quantityStep } from "../../lib/units";
 
 export async function GET(request: Request) {
   const adminView = new URL(request.url).searchParams.get("admin") === "1";
@@ -14,12 +18,16 @@ export async function GET(request: Request) {
     if (!access.ok) return access.response;
   }
   try {
+    // Columns such as sale_unit come from the start-up upgrade.
+    await ensureSchema();
     const result = await getDb().query(
       `${productSelectQuery}
         WHERE p.is_active = true ${adminView ? "" : "AND p.stock_quantity > 0"}
         ORDER BY p.created_at DESC`,
     );
-    return NextResponse.json(result.rows.map((row) => mapProductRecord(row as Record<string, unknown>)));
+    // Admins edit the usual prices; customers get the sale price.
+    const sale = adminView ? null : await loadActiveSale();
+    return NextResponse.json(result.rows.map((row) => mapProductForShop(row as Record<string, unknown>, sale)));
   } catch {
     return NextResponse.json({ error: "The product catalog could not be loaded." }, { status: 500 });
   }
@@ -39,6 +47,9 @@ export async function POST(request: Request) {
   } catch {
     return NextResponse.json({ error: "Product data must be valid JSON." }, { status: 400 });
   }
+  // Says what is wrong with the ages, instead of "details are invalid".
+  const checkedFit = typeof input === "object" && input !== null && "fit" in input ? checkGiftFit(input.fit) : null;
+  if (checkedFit && "error" in checkedFit) return NextResponse.json({ error: checkedFit.error }, { status: 400 });
   if (!isProduct(input)) {
     return NextResponse.json({ error: "Product details or stock quantity are invalid." }, { status: 400 });
   }
@@ -48,28 +59,34 @@ export async function POST(request: Request) {
     category: product.category,
     price: product.price,
     stockQuantity: product.stockQuantity ?? "",
+    saleUnit: product.saleUnit === "kg" ? "kg" : "piece",
     description: product.description,
     image: product.image,
-    galleryUrls: (product.gallery || []).filter((image) => !image.startsWith("data:image/")),
+    galleryUrls: (product.gallery || []).filter((image) => !isUploadedMedia(image)),
     colors: product.colors || [],
     sizes: product.sizes || [],
     tag: product.tag || "",
   });
   if (!/^#[0-9a-f]{6}$/i.test(product.color)) productErrors.tag ||= "Choose a valid image background colour.";
-  if ((product.gallery || []).some((image) => !image.startsWith("data:image/") && !/^https?:\/\//i.test(image))) {
-    productErrors.gallery ||= "Each gallery image must be a full https:// link or an uploaded photo.";
+  if ((product.gallery || []).some((image) => !isUploadedMedia(image) && !/^https?:\/\//i.test(image))) {
+    productErrors.gallery ||= "Each gallery image must be a full https:// link or an uploaded photo, GIF or video.";
+  }
+  if (product.animation && !(isUploadedFile(product.animation) && isGifSource(product.animation))) {
+    productErrors.gallery ||= "The product's GIF isn't valid. Please save the product again.";
   }
   if (hasErrors(productErrors)) {
     return NextResponse.json({ error: firstError(productErrors) }, { status: 400 });
   }
   if (
-    !Number.isInteger(product.stockQuantity) ||
-    (product.stockQuantity as number) < 0 ||
+    typeof product.stockQuantity !== "number" ||
+    (product.saleUnit !== "kg" && !Number.isInteger(product.stockQuantity)) ||
+    product.stockQuantity < 0 ||
     !product.image.trim()
   ) {
     return NextResponse.json({ error: "A primary image and nonnegative stock quantity are required." }, { status: 400 });
   }
 
+  await ensureSchema();
   const client = await getDb().connect();
   try {
     await client.query("BEGIN");
@@ -89,8 +106,8 @@ export async function POST(request: Request) {
     const productId = product.id && /^[0-9a-f-]{36}$/i.test(product.id) ? product.id : randomUUID();
     await client.query(
       `INSERT INTO products
-         (id, category_id, name, description, price, stock_quantity, background_color, tag)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         (id, category_id, name, description, price, stock_quantity, background_color, tag, sale_unit, unit_step, animation, gift_fit)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
        ON CONFLICT (id) DO UPDATE SET
          category_id = EXCLUDED.category_id,
          name = EXCLUDED.name,
@@ -98,7 +115,11 @@ export async function POST(request: Request) {
          price = EXCLUDED.price,
          stock_quantity = EXCLUDED.stock_quantity,
          background_color = EXCLUDED.background_color,
-         tag = EXCLUDED.tag`,
+         tag = EXCLUDED.tag,
+         sale_unit = EXCLUDED.sale_unit,
+         unit_step = EXCLUDED.unit_step,
+         animation = EXCLUDED.animation,
+         gift_fit = COALESCE(EXCLUDED.gift_fit, products.gift_fit)`,
       [
         productId,
         categoryId,
@@ -108,6 +129,10 @@ export async function POST(request: Request) {
         product.stockQuantity,
         product.color,
         product.tag || null,
+        product.saleUnit === "kg" ? "kg" : "piece",
+        product.saleUnit === "kg" ? quantityStep(product) : 1,
+        product.animation || null,
+        checkedFit?.fit ?? null,
       ],
     );
 
