@@ -20,7 +20,10 @@ export async function loadHolidaySale(db: Db = getDb()): Promise<HolidaySale | n
 /** The sale that changes prices today, or null. */
 export async function loadActiveSale(db: Db = getDb()): Promise<HolidaySale | null> {
   const sale = await loadHolidaySale(db);
-  return sale && saleIsOn(sale, todayInEthiopia()) ? sale : null;
+  if (!sale || !saleIsOn(sale, todayInEthiopia())) return null;
+  // Shop owners' products keep their price: the owner's earnings don't depend on Mesbo's sale.
+  const owned = await db.query<{ id: string }>("SELECT id::text FROM products WHERE owner_id IS NOT NULL");
+  return owned.rowCount ? { ...sale, excludedProductIds: [...sale.excludedProductIds, ...owned.rows.map((row) => row.id)] } : sale;
 }
 
 /** The products on the shop, by category, for the admin to choose from. */
@@ -29,7 +32,7 @@ export async function loadSaleCatalog(db: Db = getDb()): Promise<SaleCatalogCate
     `SELECT categories.id::text AS id, categories.name,
             json_agg(json_build_object('id', products.id::text, 'name', products.name, 'price', products.price::float8) ORDER BY products.name) AS products
        FROM categories
-       JOIN products ON products.category_id = categories.id AND products.is_active
+       JOIN products ON products.category_id = categories.id AND products.is_active AND products.owner_id IS NULL
       GROUP BY categories.id ORDER BY categories.name`,
   );
   return result.rows;

@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { checkService } from "../../../lib/services";
 import { requireServiceOwner } from "../../../lib/server/serviceOwnerAccess";
 import { listOwnerServices, loadServiceSale, saveService } from "../../../lib/server/services";
+import { papersAccepted } from "../../../lib/server/trust";
+import { policyAgreed, policyNeeded } from "../../../lib/server/sellerPolicy";
 
 // A service owner's own services and packages.
 
@@ -20,6 +22,10 @@ export async function GET() {
 export async function POST(request: Request) {
   const access = await requireServiceOwner();
   if (!access.ok) return access.response;
+  if (!(await policyAgreed(access.ownerId, "service"))) return policyNeeded();
+  if (!(await papersAccepted(access.ownerId, "service"))) {
+    return NextResponse.json({ error: "Mesbo needs to check your business licence and national ID before you can add services. Send them in the Papers tab." }, { status: 403 });
+  }
   const checked = checkService(await request.json().catch(() => null));
   if ("error" in checked) return NextResponse.json({ error: checked.error }, { status: 400 });
   try {

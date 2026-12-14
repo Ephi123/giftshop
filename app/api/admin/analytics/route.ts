@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireRoles } from "../../../lib/server/access";
+import { requireAdmin } from "../../../lib/server/access";
 import { ensureSchema, getDb } from "../../../lib/server/db";
 import { analyticsRanges, type AnalyticsRange, type SalesAnalytics, type SalesPoint } from "../../../lib/analytics";
 import { HOLIDAY_WINDOW_DAYS, holidaysInYear, type HolidayKey } from "../../../lib/holidays";
@@ -19,7 +19,7 @@ const mondayOf = (date: string) => {
 };
 
 export async function GET(request: Request) {
-  const access = await requireRoles("admin");
+  const access = await requireAdmin("sales");
   if (!access.ok) return access.response;
   const asked = new URL(request.url).searchParams.get("range") || "30";
   const range: AnalyticsRange = (analyticsRanges as readonly string[]).includes(asked) ? (asked as AnalyticsRange) : "30";

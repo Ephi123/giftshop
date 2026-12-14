@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
-import { requireRoles } from "../../../../lib/server/access";
+import { requireAdmin } from "../../../../lib/server/access";
+import { isFullAdmin } from "../../../../lib/adminAccess";
 import { resetAccountPasswordByAdmin } from "../../../../lib/server/accounts";
 import { getDb } from "../../../../lib/server/db";
+import { notifyUser } from "../../../../lib/server/notify";
 
 type UserAction = "reset-password" | "suspend" | "restore" | "delete";
 
@@ -9,7 +11,7 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const access = await requireRoles("admin");
+  const access = await requireAdmin("users");
   if (!access.ok) return access.response;
 
   const { id } = await context.params;
@@ -32,9 +34,16 @@ export async function POST(
   }
   const action = body.action as UserAction;
 
+  // Only a full admin resets, suspends, restores or deletes another admin's account.
+  if (!isFullAdmin(access.session.user)) {
+    const target = await getDb().query("SELECT 1 FROM user_roles WHERE user_id = $1 AND role = 'admin'", [id]);
+    if (target.rowCount) return NextResponse.json({ error: "Only a full admin can change another admin's account." }, { status: 403 });
+  }
+
   if (action === "reset-password") {
     try {
       const temporaryPassword = await resetAccountPasswordByAdmin(id);
+      await notifyUser(id, "password_reset", "Mesbo reset your password. Sign in with the temporary password Mesbo gave you, then choose your own.").catch(() => undefined);
       return NextResponse.json({ updated: true, temporaryPassword });
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
@@ -84,6 +93,10 @@ export async function POST(
       await client.query("ROLLBACK");
       return NextResponse.json({ error: "This account cannot be deleted." }, { status: 409 });
     }
+    if (user.isAdmin && !isFullAdmin(access.session.user)) {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ error: "Only a full admin can change another admin's account." }, { status: 403 });
+    }
     if (action !== "restore" && id === access.session.user.id) {
       await client.query("ROLLBACK");
       return NextResponse.json({ error: "You cannot suspend or delete your own administrator account." }, { status: 409 });
@@ -96,12 +109,13 @@ export async function POST(
            JOIN app_users ON app_users.id = user_roles.user_id
           WHERE user_roles.role = 'admin'
             AND app_users.account_status = 'active'
+            AND NOT EXISTS (SELECT 1 FROM admin_permissions WHERE admin_permissions.user_id = app_users.id)
             AND app_users.id <> $1`,
         [id],
       );
       if (Number(remainingAdmins.rows[0]?.total || 0) === 0) {
         await client.query("ROLLBACK");
-        return NextResponse.json({ error: "The last active administrator cannot be suspended or deleted." }, { status: 409 });
+        return NextResponse.json({ error: "The last full administrator cannot be suspended or deleted." }, { status: 409 });
       }
     }
 
@@ -110,11 +124,13 @@ export async function POST(
         "UPDATE app_users SET account_status = 'suspended', updated_at = now() WHERE id = $1",
         [id],
       );
+      await notifyUser(id, "account_status", "Mesbo suspended your account. Contact Mesbo to ask why.", client);
     } else if (action === "restore") {
       await client.query(
         "UPDATE app_users SET account_status = 'active', updated_at = now() WHERE id = $1",
         [id],
       );
+      await notifyUser(id, "account_status", "Mesbo turned your account back on. Welcome back.", client);
     } else {
       await client.query(
         `DELETE FROM email_login_attempts

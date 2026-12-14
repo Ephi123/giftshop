@@ -9,12 +9,17 @@ export async function requireServiceOwner(): Promise<
   const access = await requireRoles("service_owner");
   if (!access.ok) return access;
   await ensureSchema();
-  const result = await getDb().query<{ businessName: string; serviceType: string }>(
-    `SELECT business_name AS "businessName", service_type AS "serviceType" FROM service_owner_profiles WHERE user_id = $1 AND active`,
+  const result = await getDb().query<{ businessName: string; serviceType: string; active: boolean; offReason: string | null }>(
+    `SELECT business_name AS "businessName", service_type AS "serviceType", active, off_reason AS "offReason"
+       FROM service_owner_profiles WHERE user_id = $1`,
     [access.session.user.id],
   );
-  if (!result.rows[0]) {
-    return { ok: false, response: NextResponse.json({ error: "Your service account is turned off. Contact Mesbo." }, { status: 403 }) };
+  const owner = result.rows[0];
+  if (!owner?.active) {
+    const error = owner?.offReason
+      ? `Your service account is turned off: ${owner.offReason} Contact Mesbo.`
+      : "Your service account is turned off. Contact Mesbo.";
+    return { ok: false, response: NextResponse.json({ error }, { status: 403 }) };
   }
-  return { ok: true, ownerId: access.session.user.id, ...result.rows[0] };
+  return { ok: true, ownerId: access.session.user.id, businessName: owner.businessName, serviceType: owner.serviceType };
 }

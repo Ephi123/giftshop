@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireRoles } from "../../../lib/server/access";
+import { requireAdmin } from "../../../lib/server/access";
 import { ensureSchema, getDb } from "../../../lib/server/db";
 import { mapMusicCard, musicCardSelect } from "../../../lib/server/musicCards";
 import { parseMusicAudio, validateMusicCard } from "../../../lib/musicCards";
@@ -16,7 +16,7 @@ type Context = { params: Promise<{ id: string }> };
 const isId = (id: string) => /^[0-9a-f-]{36}$/i.test(id);
 
 export async function PATCH(request: Request, context: Context) {
-  const access = await requireRoles("admin");
+  const access = await requireAdmin("catalog");
   if (!access.ok) return access.response;
   const { id } = await context.params;
   if (!isId(id)) return NextResponse.json({ error: "Song not found." }, { status: 404 });
@@ -97,7 +97,7 @@ export async function PATCH(request: Request, context: Context) {
 }
 
 export async function DELETE(_request: Request, context: Context) {
-  const access = await requireRoles("admin");
+  const access = await requireAdmin("catalog");
   if (!access.ok) return access.response;
   const { id } = await context.params;
   if (!isId(id)) return NextResponse.json({ error: "Song not found." }, { status: 404 });

@@ -1,0 +1,214 @@
+import type { Pool, PoolClient } from "pg";
+import { NextResponse } from "next/server";
+import { checkTransactionRef, checkWithdrawal, shopLimits, type ShopBalance, type ShopWithdrawal } from "../shopOwners";
+import { formatPrice } from "../shop";
+import { checkFile, type CheckedFile } from "../trust";
+import { getDb } from "./db";
+import type { OwnerKind } from "./trust";
+
+// Shop owners' and service owners' money: what they earned, and taking it out. Asking holds the
+// amount (it can't be asked for twice); it leaves the balance when the admin sends it and enters
+// the transaction number and the bill. Refused, it is free to ask for again.
+
+type Db = Pool | PoolClient;
+type Owner = { ok: true; ownerId: string } | { ok: false; response: NextResponse };
+
+const profiles: Record<OwnerKind, string> = { shop: "shop_owner_profiles", service: "service_owner_profiles" };
+const counted = "orders.payment_status IN ('paid', 'unpaid')";
+
+/** What the owner earned, and the part of it they can take out now. */
+export async function loadBalance(ownerId: string, kind: OwnerKind, db: Db = getDb()): Promise<ShopBalance> {
+  // Shop: from delivered orders. Services: from bookings the owner finished.
+  const earnedSql = kind === "shop"
+    ? `SELECT COALESCE(sum(sales.quantity * sales.owner_price), 0) AS earned,
+              COALESCE(sum(sales.quantity * sales.owner_price) FILTER (WHERE orders.status = 'delivered'), 0) AS ready
+         FROM shop_sales sales JOIN orders ON orders.id = sales.order_id WHERE sales.owner_id = $1 AND ${counted}`
+    : `SELECT COALESCE(sum(COALESCE(booked.owner_price, booked.price)), 0) AS earned,
+              COALESCE(sum(COALESCE(booked.owner_price, booked.price)) FILTER (WHERE booked.status = 'done'), 0) AS ready
+         FROM service_bookings booked JOIN orders ON orders.id = booked.order_id WHERE booked.owner_id = $1 AND ${counted}`;
+  const result = await db.query<{ earned: number; ready: number; withdrawn: number; requested: number }>(
+    `SELECT money.earned::float8 AS earned, money.ready::float8 AS ready,
+            COALESCE((SELECT sum(amount) FROM shop_withdrawals WHERE owner_id = $1 AND kind = $2 AND status = 'paid'), 0)::float8 AS withdrawn,
+            COALESCE((SELECT sum(amount) FROM shop_withdrawals WHERE owner_id = $1 AND kind = $2 AND status = 'requested'), 0)::float8 AS requested
+       FROM (${earnedSql}) money`,
+    [ownerId, kind],
+  );
+  const row = result.rows[0];
+  const cents = (value: number) => Math.round(value * 100) / 100;
+  return {
+    earned: cents(row.earned),
+    balance: cents(row.ready - row.withdrawn),
+    pending: cents(row.earned - row.ready),
+    withdrawn: cents(row.withdrawn),
+    requested: cents(row.requested),
+    available: cents(row.ready - row.withdrawn - row.requested),
+  };
+}
+
+export async function listWithdrawals(ownerId: string, kind: OwnerKind): Promise<ShopWithdrawal[]> {
+  const result = await getDb().query<ShopWithdrawal & { requestedAt: Date; decidedAt: Date | null }>(
+    `SELECT id::text, amount::float8 AS amount, method, account, status, note, transaction_ref AS "transactionRef",
+            receipt_base64 IS NOT NULL AS "hasReceipt", created_at AS "requestedAt", decided_at AS "decidedAt"
+       FROM shop_withdrawals WHERE owner_id = $1 AND kind = $2 ORDER BY created_at DESC LIMIT 100`,
+    [ownerId, kind],
+  );
+  return result.rows.map((row) => ({ ...row, requestedAt: row.requestedAt.toISOString(), decidedAt: row.decidedAt ? row.decidedAt.toISOString() : null }));
+}
+
+/** Takes money out of the owner's balance at once; the admin then sends it. Says what is wrong, or "". */
+export async function requestWithdrawal(ownerId: string, kind: OwnerKind, request: { amount: number; method: string; account: string }): Promise<string> {
+  const client = await getDb().connect();
+  try {
+    await client.query("BEGIN");
+    // One request at a time per owner, so two at once can't both spend the same balance.
+    const owner = await client.query<{ business_name: string }>(
+      `SELECT business_name FROM ${profiles[kind]} WHERE user_id = $1 AND active FOR UPDATE`, [ownerId],
+    );
+    if (!owner.rows[0]) {
+      await client.query("ROLLBACK");
+      return kind === "shop" ? "Your shop account is turned off. Contact Mesbo." : "Your service account is turned off. Contact Mesbo.";
+    }
+    const balance = await loadBalance(ownerId, kind, client);
+    if (request.amount > balance.available + 1e-9) {
+      await client.query("ROLLBACK");
+      if (balance.available >= shopLimits.withdrawal.min) return `You can withdraw up to ${formatPrice(balance.available)}.`;
+      return kind === "shop"
+        ? "You can withdraw once you have at least 50 birr from delivered orders."
+        : "You can withdraw once you have at least 50 birr from finished bookings.";
+    }
+    await client.query(
+      "INSERT INTO shop_withdrawals (owner_id, kind, amount, method, account) VALUES ($1, $2, $3, $4, $5)",
+      [ownerId, kind, request.amount, request.method, request.account],
+    );
+    await client.query(
+      "INSERT INTO user_notifications (recipient_role, event_type, message) VALUES ('admin', $2, $1)",
+      [`${owner.rows[0].business_name} asks to withdraw ${formatPrice(request.amount)} to ${request.method} ${request.account}. Send it in Admin → Withdrawals.`, `${kind}_withdrawal_requested`],
+    );
+    await client.query("COMMIT");
+    return "";
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export type PayoutAnswer = { paid: true; transactionRef: string; receipt: CheckedFile; note: string } | { paid: false; note: string };
+
+/** What the admin sends: sent (with the transaction number and the bill), or not sent (with why). */
+export function checkPayout(value: unknown): PayoutAnswer | { error: string } {
+  const raw = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  const note = typeof raw.note === "string" ? raw.note.replace(/\s+/g, " ").trim().slice(0, 200) : "";
+  if (raw.paid === false) return note ? { paid: false, note } : { error: "Tell the owner why it wasn't sent." };
+  if (raw.paid !== true) return { error: "Say whether the money was sent." };
+  const transactionRef = checkTransactionRef(raw.transactionRef);
+  if (!transactionRef) return { error: "Enter the transaction number from the bank or telebirr (4–60 letters and digits)." };
+  const receipt = (typeof raw.receipt === "object" && raw.receipt !== null ? raw.receipt : {}) as Record<string, unknown>;
+  if (!receipt.data) return { error: "Attach the bill: a photo or PDF of the transfer receipt." };
+  const file = checkFile(receipt.fileName, receipt.data);
+  if ("error" in file) return file;
+  return { paid: true, transactionRef, receipt: file, note };
+}
+
+/** The withdrawal's kind, so the right admins may answer it. */
+export async function withdrawalKind(id: string): Promise<OwnerKind | null> {
+  const result = await getDb().query<{ kind: OwnerKind }>("SELECT kind FROM shop_withdrawals WHERE id = $1", [id]);
+  return result.rows[0]?.kind ?? null;
+}
+
+/** The admin sent the money, or refused (the amount goes back to the owner's balance). */
+export async function decideWithdrawal(id: string, adminId: string, answer: PayoutAnswer): Promise<boolean> {
+  const client = await getDb().connect();
+  try {
+    await client.query("BEGIN");
+    const paid = answer.paid;
+    const result = await client.query<{ owner_id: string; amount: number; method: string; account: string }>(
+      `UPDATE shop_withdrawals SET status = $2, note = NULLIF($3, ''), decided_at = now(), decided_by = $4,
+              transaction_ref = $5, receipt_type = $6, receipt_name = $7, receipt_base64 = $8
+        WHERE id = $1 AND status = 'requested' RETURNING owner_id::text, amount::float8 AS amount, method, account`,
+      [id, paid ? "paid" : "rejected", answer.note, adminId,
+        paid ? answer.transactionRef : null, paid ? answer.receipt.contentType : null, paid ? answer.receipt.fileName : null, paid ? answer.receipt.base64 : null],
+    );
+    const row = result.rows[0];
+    if (!row) {
+      await client.query("ROLLBACK");
+      return false;
+    }
+    const kindOf = await client.query<{ kind: OwnerKind }>("SELECT kind FROM shop_withdrawals WHERE id = $1", [id]);
+    const now = await loadBalance(row.owner_id, kindOf.rows[0].kind, client);
+    await client.query(
+      "INSERT INTO user_notifications (recipient_user_id, event_type, message) VALUES ($1, 'withdrawal_decided', $2)",
+      [row.owner_id, paid
+        ? `Mesbo sent your ${formatPrice(row.amount)} to ${row.method} ${row.account}. Transaction number: ${answer.transactionRef}. Your balance is now ${formatPrice(now.balance)}.${answer.note ? ` ${answer.note}` : ""}`
+        : `Your withdrawal of ${formatPrice(row.amount)} wasn't sent; you can ask for it again. ${answer.note}`],
+    );
+    await client.query("COMMIT");
+    return true;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/** The bill of a sent withdrawal, shown in the browser, never run as a page. */
+export async function receiptResponse(id: string, ownerId: string | null) {
+  const result = await getDb().query<{ receipt_type: string; receipt_base64: string; transaction_ref: string }>(
+    `SELECT receipt_type, receipt_base64, transaction_ref FROM shop_withdrawals
+      WHERE id = $1 AND receipt_base64 IS NOT NULL AND ($2::uuid IS NULL OR owner_id = $2::uuid)`,
+    [id, ownerId],
+  );
+  const row = result.rows[0];
+  if (!row) return NextResponse.json({ error: "Bill not found." }, { status: 404 });
+  const extension = row.receipt_type === "application/pdf" ? "pdf" : "jpg";
+  return new NextResponse(Buffer.from(row.receipt_base64, "base64"), {
+    headers: {
+      "Content-Type": row.receipt_type,
+      "Content-Disposition": `inline; filename="bill-${row.transaction_ref.replace(/[^A-Z0-9-]/g, "")}.${extension}"`,
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, no-store",
+    },
+  });
+}
+
+const isUuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+
+/** The owner's own money routes: the balance and their withdrawals, asking for more, and a bill. */
+export function ownerMoneyRoutes(kind: OwnerKind, requireOwner: () => Promise<Owner>) {
+  return {
+    async GET() {
+      const owner = await requireOwner();
+      if (!owner.ok) return owner.response;
+      try {
+        const [balance, withdrawals] = await Promise.all([loadBalance(owner.ownerId, kind), listWithdrawals(owner.ownerId, kind)]);
+        return NextResponse.json({ balance, withdrawals }, { headers: { "Cache-Control": "no-store" } });
+      } catch (error) {
+        console.error("[mesbo] Withdrawals could not be loaded:", error instanceof Error ? error.message : error);
+        return NextResponse.json({ error: "Your balance could not be loaded." }, { status: 500 });
+      }
+    },
+    async POST(request: Request) {
+      const owner = await requireOwner();
+      if (!owner.ok) return owner.response;
+      const checked = checkWithdrawal(await request.json().catch(() => null));
+      if ("error" in checked) return NextResponse.json({ error: checked.error }, { status: 400 });
+      try {
+        const problem = await requestWithdrawal(owner.ownerId, kind, checked);
+        if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+        return NextResponse.json({ requested: true }, { status: 201 });
+      } catch (error) {
+        console.error("[mesbo] Withdrawal could not be requested:", error instanceof Error ? error.message : error);
+        return NextResponse.json({ error: "The withdrawal could not be requested." }, { status: 500 });
+      }
+    },
+    async receipt(_request: Request, context: { params: Promise<{ id: string }> }) {
+      const owner = await requireOwner();
+      if (!owner.ok) return owner.response;
+      const { id } = await context.params;
+      if (!isUuid(id)) return NextResponse.json({ error: "Bill not found." }, { status: 404 });
+      return receiptResponse(id, owner.ownerId);
+    },
+  };
+}

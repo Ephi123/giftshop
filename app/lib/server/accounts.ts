@@ -277,13 +277,22 @@ export function createServiceOwnerAccount(
   return createStaffAccount(name, email, phone, password, business);
 }
 
-/** An account the admin makes: a delivery person, or with a business, a service owner. */
+/** An account for someone who sells their own products of one kind (a shop category). */
+export function createShopOwnerAccount(
+  name: string, email: string, phone: string, password: string,
+  shop: { businessName: string; categoryId: string },
+) {
+  return createStaffAccount(name, email, phone, password, null, shop);
+}
+
+/** An account the admin makes: a delivery person, or with a business, a service or shop owner. */
 async function createStaffAccount(
   nameValue: string,
   emailValue: string,
   phoneValue: string,
   password: string,
   business: { businessName: string; serviceType: string } | null,
+  shop: { businessName: string; categoryId: string } | null = null,
 ) {
   const name = nameValue.trim();
   const email = normalizeEmail(emailValue);
@@ -314,9 +323,14 @@ async function createStaffAccount(
     );
     await client.query(
       "INSERT INTO user_roles (user_id, role) VALUES ($1, $2)",
-      [userId, business ? "service_owner" : "delivery"],
+      [userId, business ? "service_owner" : shop ? "shop_owner" : "delivery"],
     );
-    if (business) {
+    if (shop) {
+      await client.query(
+        "INSERT INTO shop_owner_profiles (user_id, business_name, category_id) VALUES ($1, $2, $3)",
+        [userId, shop.businessName, shop.categoryId],
+      );
+    } else if (business) {
       await client.query(
         "INSERT INTO service_owner_profiles (user_id, business_name, service_type) VALUES ($1, $2, $3)",
         [userId, business.businessName, business.serviceType],

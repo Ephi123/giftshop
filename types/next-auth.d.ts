@@ -10,7 +10,9 @@ declare module "next-auth" {
       mustChangePassword: boolean;
       accountStatus: "active" | "suspended" | "deleted";
       authMethod: "google" | "phone" | "email";
-      roles: Array<"customer" | "admin" | "delivery" | "service_owner">;
+      roles: Array<"customer" | "admin" | "delivery" | "service_owner" | "shop_owner">;
+      /** The parts of Admin this admin may use; null for a full admin (and for non-admins). */
+      adminAreas: string[] | null;
     } & DefaultSession["user"];
   }
 }

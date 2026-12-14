@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { requireRoles } from "../../../lib/server/access";
+import { requireAdmin } from "../../../lib/server/access";
 import { createDeliveryAccount } from "../../../lib/server/accounts";
 import { getDb } from "../../../lib/server/db";
 
 export async function POST(request: Request) {
-  const access = await requireRoles("admin");
+  const access = await requireAdmin("orders");
   if (!access.ok) return access.response;
   let body: unknown;
   try {
@@ -37,7 +37,7 @@ export async function POST(request: Request) {
 }
 
 export async function GET() {
-  const access = await requireRoles("admin");
+  const access = await requireAdmin("orders");
   if (!access.ok) return access.response;
   try {
     const result = await getDb().query(
@@ -56,7 +56,7 @@ export async function GET() {
 }
 
 export async function PATCH(request: Request) {
-  const access = await requireRoles("admin");
+  const access = await requireAdmin("orders");
   if (!access.ok) return access.response;
   let body: unknown;
   try {

@@ -110,7 +110,7 @@ export default function ServicesBrowser() {
       <section className="portal-hero">
         <p className="eyebrow"><span className="eyebrow-mark">✳</span> {t("A day to remember")}</p>
         <h1>{t("Give them")}<br /><em>{t("time for themselves.")}</em></h1>
-        <p>{t("Choose a service and a date, and add a flower. We text them the place, the time and their service code.")}</p>
+        <p>{t("Choose a service and a date, and add a gift if you like. We text them the place, the time and their service code.")}</p>
       </section>
       {error ? <p className="portal-error" role="alert">{t(error)}</p> : services === null ? (
         <div className="orders-empty"><Spinner /><p>{t("Loading…")}</p></div>

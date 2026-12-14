@@ -57,7 +57,7 @@ export default function ServicesSection() {
           <h2 id="services-title">{t("Services")}{lang === "en" && <> <em lang="am">አገልግሎቶች</em></>}</h2>
         </div>
         <div className="section-aside packages-aside">
-          <p>{t("Book a spa day, a photo session and more, for yourself or someone you love. They get a flower with your message there.")}</p>
+          <p>{t("Book a spa day, a photo session and more, for yourself or someone you love. Add a gift from the shop if you like.")}</p>
           <a className="button button-dark" href="/services">{t("See all services")} <span>→</span></a>
         </div>
       </div>

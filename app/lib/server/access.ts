@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import type { Session } from "next-auth";
 import { auth } from "../../../auth";
+import { canAdmin, isFullAdmin, type AdminArea } from "../adminAccess";
 
-export type AccountRole = "customer" | "admin" | "delivery" | "service_owner";
+export type AccountRole = "customer" | "admin" | "delivery" | "service_owner" | "shop_owner";
 
 export type AccessResult =
   | { ok: true; session: Session }
@@ -50,4 +51,22 @@ export async function requireRoles(...roles: AccountRole[]): Promise<AccessResul
     };
   }
   return result;
+}
+
+const notAllowed = () => NextResponse.json({ error: "Your admin access doesn't include this part of Admin." }, { status: 403 });
+
+/** An admin who may use this part of Admin. */
+export async function requireAdmin(area: AdminArea): Promise<AccessResult> {
+  const result = await requireRoles("admin");
+  if (!result.ok) return result;
+  return canAdmin(result.session.user, area) ? result : { ok: false, response: notAllowed() };
+}
+
+/** A full admin: only they give or change admin access. */
+export async function requireFullAdmin(): Promise<AccessResult> {
+  const result = await requireRoles("admin");
+  if (!result.ok) return result;
+  return isFullAdmin(result.session.user)
+    ? result
+    : { ok: false, response: NextResponse.json({ error: "Only a full admin can do this." }, { status: 403 }) };
 }

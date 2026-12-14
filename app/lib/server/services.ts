@@ -15,7 +15,7 @@ type ServiceRow = {
   id: string; name: string; description: string; price: number; images: string[];
   address_line_1: string; city: string; region: string; latitude: number; longitude: number;
   open_days: number[]; open_from: string; open_to: string; duration_minutes: number | null;
-  includes: { id: string; name: string }[] | null; business_name: string; service_type: string;
+  includes: { id: string; name: string }[] | null; product_ids: string[]; business_name: string; service_type: string;
   is_active: boolean; hidden_by_admin: boolean; admin_fee: number; approved: boolean; review_note: string | null; updated_at: Date;
   sale: { name: string; nameAm: string; percent: number; endsOn: string } | null;
   rating: { average: number; count: number } | null;
@@ -39,14 +39,15 @@ const toService = (row: ServiceRow): Service => ({
   images: row.images,
   addressLine1: row.address_line_1, city: row.city, region: row.region, latitude: row.latitude, longitude: row.longitude,
   openDays: row.open_days, openFrom: row.open_from, openTo: row.open_to, durationMinutes: row.duration_minutes,
-  includes: row.includes || [], businessName: row.business_name, serviceType: row.service_type,
+  includes: row.includes || [], productIds: row.product_ids || [], businessName: row.business_name, serviceType: row.service_type,
 });
 
 // Photos are kept in the database, so lists carry only the main one.
 const columns = (images: string) => `services.id::text, services.name, services.description, services.price::float8 AS price, ${images} AS images,
   services.address_line_1, services.city, services.region, services.latitude, services.longitude,
   services.open_days, services.open_from, services.open_to, services.duration_minutes, services.is_active, services.hidden_by_admin,
-  services.admin_fee::float8 AS admin_fee, services.approved_at IS NOT NULL AS approved, services.review_note, services.updated_at,
+  services.product_ids::text[] AS product_ids,
+  COALESCE((SELECT service_settings.admin_fee FROM service_settings), 0)::float8 AS admin_fee, services.approved_at IS NOT NULL AS approved, services.review_note, services.updated_at,
   (SELECT json_agg(json_build_object('id', parts.id, 'name', parts.name) ORDER BY array_position(services.included_service_ids, parts.id))
      FROM services parts WHERE parts.id = ANY(services.included_service_ids)) AS includes,
   (SELECT json_build_object('name', sales.name, 'nameAm', sales.name_am, 'percent', sales.percent, 'endsOn', to_char(sales.ends_on, 'YYYY-MM-DD'))
@@ -59,7 +60,7 @@ const columns = (images: string) => `services.id::text, services.name, services.
   owners.business_name, owners.service_type`;
 
 const bookable = `services.removed_at IS NULL AND services.is_active AND NOT services.hidden_by_admin AND services.approved_at IS NOT NULL
-  AND owners.active AND users.account_status = 'active'
+  AND owners.active AND owners.documents_status = 'approved' AND users.account_status = 'active'
   AND EXISTS (SELECT 1 FROM user_roles WHERE user_roles.user_id = owners.user_id AND user_roles.role::text = 'service_owner')`;
 
 const tables = `services
@@ -103,12 +104,29 @@ export async function listOwnerServices(ownerId: string, db: Db = getDb()): Prom
   }));
 }
 
+/** What Mesbo adds to every service's price, in birr. */
+export async function loadServiceFee(db: Db = getDb()): Promise<number> {
+  const result = await db.query<{ admin_fee: number }>("SELECT admin_fee::float8 AS admin_fee FROM service_settings");
+  return Number(result.rows[0]?.admin_fee ?? 0);
+}
+
+/** Changes what Mesbo adds; every service's price changes with it at once. Bookings keep what they paid. */
+export async function saveServiceFee(fee: number, db: Db = getDb()) {
+  await db.query(
+    `INSERT INTO service_settings (id, admin_fee, updated_at) VALUES (true, $1, now())
+     ON CONFLICT (id) DO UPDATE SET admin_fee = EXCLUDED.admin_fee, updated_at = now()`,
+    [fee],
+  );
+}
+
 /** Services waiting for the admin's approval, oldest first. */
 export async function listServicesForReview(): Promise<ServiceForReview[]> {
-  const result = await getDb().query<ServiceRow & { owner_name: string; owner_phone: string | null; ever_approved: boolean }>(
-    `SELECT ${columns("services.images")}, users.display_name AS owner_name,
+  const result = await getDb().query<ServiceRow & { owner_name: string; owner_phone: string | null; was_approved: boolean; product_names: string[] | null; papers_ok: boolean }>(
+    `SELECT ${columns("services.images")}, users.display_name AS owner_name, owners.documents_status = 'approved' AS papers_ok,
             (SELECT phone_e164 FROM customer_profiles WHERE user_id = services.owner_id) AS owner_phone,
-            EXISTS (SELECT 1 FROM service_bookings WHERE service_bookings.service_id = services.id) AS ever_approved
+            services.was_approved,
+            (SELECT array_agg(products.name ORDER BY array_position(services.product_ids, products.id))
+               FROM products WHERE products.id = ANY(services.product_ids)) AS product_names
        FROM ${tables}
       WHERE services.removed_at IS NULL AND services.approved_at IS NULL AND services.review_note IS NULL AND owners.active
       ORDER BY services.updated_at`,
@@ -117,7 +135,7 @@ export async function listServicesForReview(): Promise<ServiceForReview[]> {
     const { regularPrice: _regular, sale: _sale, rating: _rating, ...service } = toService({ ...row, sale: null, rating: null });
     return {
       ...service, price: Number(row.price), ownerName: row.owner_name, ownerPhone: row.owner_phone || "",
-      adminFee: Number(row.admin_fee), updatedAt: row.updated_at.toISOString(), changed: row.ever_approved || Number(row.admin_fee) > 0,
+      adminFee: Number(row.admin_fee), updatedAt: row.updated_at.toISOString(), changed: row.was_approved, productNames: row.product_names || [], papersOk: row.papers_ok,
     };
   });
 }
@@ -179,17 +197,21 @@ export async function saveService(ownerId: string, service: ServiceInput, id?: s
     if (parts.rowCount !== service.includedServiceIds.length) return "Choose the services in this package again.";
     if (id && await packageHolding(ownerId, id)) return "This service is already part of a package, so it can't become a package.";
   }
+  if (service.productIds.length) {
+    const products = await db.query("SELECT 1 FROM products WHERE is_active AND id = ANY($1::uuid[])", [service.productIds]);
+    if (products.rowCount !== service.productIds.length) return "One of the gifts you chose is no longer in the shop. Choose them again.";
+  }
   let submitted = false;
   const values = [
     ownerId, service.name, service.description, service.price, service.images, service.includedServiceIds,
     service.addressLine1, service.city, service.region, service.latitude, service.longitude,
-    service.openDays, service.openFrom, service.openTo, service.durationMinutes, service.isActive,
+    service.openDays, service.openFrom, service.openTo, service.durationMinutes, service.isActive, service.productIds,
   ];
   if (!id) {
     await db.query(
       `INSERT INTO services (owner_id, name, description, price, images, included_service_ids, address_line_1, city, region,
-                             latitude, longitude, open_days, open_from, open_to, duration_minutes, is_active)
-       VALUES ($1, $2, $3, $4, $5, $6::uuid[], $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+                             latitude, longitude, open_days, open_from, open_to, duration_minutes, is_active, product_ids)
+       VALUES ($1, $2, $3, $4, $5, $6::uuid[], $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::uuid[])`,
       values,
     );
     await askForReview(ownerId, service.name, false);
@@ -199,14 +221,14 @@ export async function saveService(ownerId: string, service: ServiceInput, id?: s
   const updated = await db.query<{ submitted: boolean }>(
     `UPDATE services SET name = $2, description = $3, price = $4, images = $5, included_service_ids = $6::uuid[],
             address_line_1 = $7, city = $8, region = $9, latitude = $10, longitude = $11, open_days = $12,
-            open_from = $13, open_to = $14, duration_minutes = $15, is_active = $16, updated_at = now(),
+            open_from = $13, open_to = $14, duration_minutes = $15, is_active = $16, product_ids = $17::uuid[], updated_at = now(),
             approved_at = CASE WHEN same.unchanged THEN services.approved_at END,
             review_note = CASE WHEN same.unchanged THEN services.review_note END
        FROM (SELECT (name, description, price, images, included_service_ids, address_line_1, city, region, latitude, longitude,
-                     open_days, open_from, open_to, duration_minutes)
-                    IS NOT DISTINCT FROM ($2, $3, $4::numeric, $5::text[], $6::uuid[], $7, $8, $9, $10::float8, $11::float8, $12::integer[], $13, $14, $15::integer) AS unchanged
-               FROM services WHERE id = $17) same
-      WHERE owner_id = $1 AND id = $17 AND removed_at IS NULL
+                     open_days, open_from, open_to, duration_minutes, product_ids)
+                    IS NOT DISTINCT FROM ($2, $3, $4::numeric, $5::text[], $6::uuid[], $7, $8, $9, $10::float8, $11::float8, $12::integer[], $13, $14, $15::integer, $17::uuid[]) AS unchanged
+               FROM services WHERE id = $18) same
+      WHERE owner_id = $1 AND id = $18 AND removed_at IS NULL
       RETURNING NOT same.unchanged AS submitted`,
     [...values, id],
   );

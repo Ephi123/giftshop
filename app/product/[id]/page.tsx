@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import ProductMedia from "../../components/ProductMedia";
+import ProductReviews from "../../components/ProductReviews";
+import { RatingMark } from "../../components/ServiceRating";
 import { RegularPrice, SaleBadge } from "../../components/SalePrice";
 import SiteHeader from "../../components/SiteHeader";
 import { isGifSource, isVideoSource } from "../../lib/productMedia";
@@ -199,6 +201,7 @@ export default function ProductDetailPage() {
           <div className="detail-origin"><span>{t("GOOD THINGS, THOUGHTFULLY GATHERED")}</span><i /></div>
           <p className="detail-category">{t(product.category)}</p>
           <h1>{t(product.name)}</h1>
+          {product.seller && <p className="detail-seller">{t("Sold by {name}", { name: product.seller })} <RatingMark rating={product.rating} /></p>}
           <div className="detail-price-row"><span className="detail-price">{price(product.price)}{byKg && <small className="price-unit"> {t("per kg")}</small>}</span><RegularPrice item={product} price={price} /><SaleBadge item={product} /><span className={`detail-stock-status${stockQuantity <= 0 ? " sold-out" : ""}`}>{stockQuantity <= 0 ? t("Sold out") : t("{count} in stock", { count: formatQuantity(stockQuantity, product.saleUnit) })}</span><span className="detail-tax-note">{t("Taxes calculated at checkout")}</span></div>
           <p className="detail-description">{t(product.description)} {t("Chosen with care, wrapped with intention, and ready to make somebody's day.")}</p>
 
@@ -282,6 +285,7 @@ export default function ProductDetailPage() {
         <a href="/#story">{t("Add a personal video or voice note")} <span>↗</span></a>
       </section>
 
+      {product.seller && <ProductReviews productId={product.id} rating={product.rating} />}
       <section className="related-section">
         <div className="related-heading">
           <div><p className="eyebrow">{t("A few more lovely things")}</p><h2>{t("More to make them")} <em>{t("smile.")}</em></h2></div>

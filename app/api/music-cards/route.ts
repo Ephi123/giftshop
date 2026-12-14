@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireRoles } from "../../lib/server/access";
+import { requireAdmin } from "../../lib/server/access";
 import { ensureSchema, getDb } from "../../lib/server/db";
 import { mapMusicCard, musicCardSelect } from "../../lib/server/musicCards";
 import { parseMusicAudio, validateMusicCard } from "../../lib/musicCards";
@@ -14,7 +14,7 @@ import { songSeconds, trimSong } from "../../lib/server/audioTrim";
 export async function GET(request: Request) {
   const adminView = new URL(request.url).searchParams.get("admin") === "1";
   if (adminView) {
-    const access = await requireRoles("admin");
+    const access = await requireAdmin("catalog");
     if (!access.ok) return access.response;
   }
   try {
@@ -35,7 +35,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const access = await requireRoles("admin");
+  const access = await requireAdmin("catalog");
   if (!access.ok) return access.response;
   let input: Record<string, unknown>;
   try {

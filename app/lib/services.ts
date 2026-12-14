@@ -4,7 +4,7 @@ import { tKey } from "./i18n";
 
 // Services (spa, hair, photography…) that service owners sell through Mesbo. A
 // customer books one for a day and time, for themselves or someone else, together
-// with a flower or another product from the shop.
+// with products from the shop that its owner offers, if the customer likes.
 
 /** Offered when the admin creates a service owner; "Other" lets them type one. */
 export const serviceTypes = [
@@ -36,7 +36,7 @@ export const weekDays = [tKey("Sunday"), tKey("Monday"), tKey("Tuesday"), tKey("
 export const serviceLimits = {
   businessName: { min: 2, max: 80 }, serviceType: { min: 2, max: 40 },
   name: { min: 2, max: 80 }, description: { min: 10, max: 1000 },
-  images: 6, maxPrice: 1_000_000, packageItems: 12, daysAhead: 180, review: 500,
+  images: 6, maxPrice: 1_000_000, packageItems: 12, products: 12, daysAhead: 180, review: 500,
 } as const;
 
 export type ServicePoint = { latitude: number; longitude: number };
@@ -67,6 +67,8 @@ export type Service = {
   durationMinutes: number | null;
   /** A service package: the owner's services in it. Empty for a single service. */
   includes: { id: string; name: string }[];
+  /** Shop products the owner offers with it; customers may add them, or not. */
+  productIds: string[];
   businessName: string;
   serviceType: string;
 };
@@ -90,6 +92,10 @@ export type OwnerService = Omit<Service, "regularPrice" | "sale"> & {
 /** A service waiting for the admin, with everything they need to judge it. */
 export type ServiceForReview = Omit<Service, "regularPrice" | "sale" | "rating"> & {
   ownerName: string; ownerPhone: string; adminFee: number; updatedAt: string; changed: boolean;
+  /** Whether Mesbo accepted the owner's papers: until then an approved service still isn't shown. */
+  papersOk: boolean;
+  /** The shop products offered with it. */
+  productNames: string[];
 };
 
 /** The admin's amount on top of the owner's price, in birr. */
@@ -155,7 +161,7 @@ export type OwnerBooking = {
   recipientPhone: string;
   status: BookingStatus;
   completedAt: string | null;
-  /** The flower or products that come with it, and whether they have reached the owner. */
+  /** The products that come with it (maybe none), and whether they have reached the owner. */
   products: { name: string; quantity: number; unit: "piece" | "kg"; image: string }[];
   productsArrived: boolean;
   hasMessage: boolean;
@@ -165,7 +171,7 @@ export type OwnerBooking = {
 
 /** The chosen service, kept in the browser until the order is placed. */
 export type ServiceBookingDraft = {
-  service: Pick<Service, "id" | "name" | "price" | "regularPrice" | "businessName" | "addressLine1" | "city" | "region" | "latitude" | "longitude">;
+  service: Pick<Service, "id" | "name" | "price" | "regularPrice" | "businessName" | "addressLine1" | "city" | "region" | "latitude" | "longitude" | "productIds">;
   date: string;
   time: string;
   forSelf: boolean;
@@ -183,7 +189,8 @@ export function readBookingDraft(): ServiceBookingDraft | null {
     if (!value || !isUuid(value.service?.id) || typeof value.service.price !== "number" || typeof value.service.name !== "string" ||
         typeof value.service.latitude !== "number" || typeof value.service.longitude !== "number" ||
         typeof value.date !== "string" || !clock.test(value.time)) return null;
-    return { ...value, forSelf: value.forSelf === true };
+    const productIds = Array.isArray(value.service.productIds) ? value.service.productIds.filter(isUuid) : [];
+    return { ...value, service: { ...value.service, productIds }, forSelf: value.forSelf === true };
   } catch {
     return null;
   }
@@ -196,7 +203,7 @@ export const ethiopiaTime = (date: string, time: string) => new Date(`${date}T${
 export const ethiopiaDay = (daysFromNow = 0, now = Date.now()) =>
   new Date(now + 3 * 3_600_000 + daysFromNow * 86_400_000).toISOString().slice(0, 10);
 
-/** Bookings start tomorrow, so the flower has time to reach the service. */
+/** Bookings start tomorrow, so any products have time to reach the service. */
 export const firstBookingDay = () => ethiopiaDay(1);
 export const lastBookingDay = () => ethiopiaDay(serviceLimits.daysAhead);
 
@@ -217,7 +224,7 @@ export function startTimes(service: Pick<Service, "openFrom" | "openTo" | "durat
 export function checkBookingTime(service: Pick<Service, "openDays" | "openFrom" | "openTo" | "durationMinutes">, date: unknown, time: unknown): string {
   if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date)) ||
       new Date(date).toISOString().slice(0, 10) !== date) return "Choose the date of the service.";
-  if (date < firstBookingDay()) return "Choose a date from tomorrow on, so the flower can get there in time.";
+  if (date < firstBookingDay()) return "Choose a date from tomorrow on.";
   if (date > lastBookingDay()) return "Choose a date within the next 6 months.";
   if (!service.openDays.includes(new Date(`${date}T12:00:00Z`).getUTCDay())) return "They're closed on that day. Choose another one.";
   if (typeof time !== "string" || !startTimes(service).includes(time)) return "Choose a time from the list.";
@@ -286,6 +293,10 @@ export function checkService(value: unknown): { service: ServiceInput } | { erro
   const ids = Array.isArray(raw.includedServiceIds) ? raw.includedServiceIds : [];
   if (!ids.every(isUuid) || new Set(ids).size !== ids.length || ids.length > serviceLimits.packageItems) return { error: "Choose the services in this package again." };
   if (raw.isPackage === true && ids.length < 2) return { error: "A package needs at least two of your services." };
+  const productIds = Array.isArray(raw.productIds) ? raw.productIds : [];
+  if (!productIds.every(isUuid) || new Set(productIds).size !== productIds.length || productIds.length > serviceLimits.products) {
+    return { error: "Choose up to 12 gifts to offer with it." };
+  }
   const addressLine1 = words(raw.addressLine1);
   const city = words(raw.city);
   const region = words(raw.region);
@@ -293,7 +304,7 @@ export function checkService(value: unknown): { service: ServiceInput } | { erro
   if (city.length < limits.city.min || city.length > limits.city.max) return { error: "Enter the city." };
   if (region.length < limits.region.min || region.length > limits.region.max) return { error: "Enter the sub-city or region." };
   if (typeof latitude !== "number" || typeof longitude !== "number" || !(Math.abs(latitude) <= 90) || !(Math.abs(longitude) <= 180)) {
-    return { error: "Pin the place on the map, so people and the flower can find it." };
+    return { error: "Pin the place on the map, so people can find it." };
   }
   if (!Array.isArray(openDays) || !openDays.length || new Set(openDays).size !== openDays.length ||
       !openDays.every((day) => Number.isInteger(day) && day >= 0 && day <= 6)) return { error: "Choose at least one open day." };
@@ -307,7 +318,7 @@ export function checkService(value: unknown): { service: ServiceInput } | { erro
   if (duration !== null && duration > toMinutes(openTo) - toMinutes(openFrom)) return { error: "The service takes longer than the opening hours." };
   return {
     service: {
-      name, description, price, images: raw.images, includedServiceIds: ids, addressLine1, city, region,
+      name, description, price, images: raw.images, includedServiceIds: ids, productIds, addressLine1, city, region,
       latitude: Math.round(latitude * 1e6) / 1e6, longitude: Math.round(longitude * 1e6) / 1e6,
       openDays: [...openDays].sort(), openFrom, openTo, durationMinutes: duration, isActive: raw.isActive !== false,
     },

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireRoles } from "../../../../lib/server/access";
+import { canAdmin } from "../../../../lib/adminAccess";
 import { ensureSchema, getDb } from "../../../../lib/server/db";
 import { LIVE_FOR_MS, distanceMeters } from "../../../../lib/server/tracking";
 import type { OrderTracking, TrackingStepKey } from "../../../../lib/tracking";
@@ -60,7 +61,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   }
 
   const roles = session.user.roles;
-  const isAdmin = roles.includes("admin");
+  const isAdmin = canAdmin(session.user, "orders");
   const allowed = row && (isAdmin || row.customer_id === session.user.id ||
     (roles.includes("delivery") && row.delivery_person_id === session.user.id));
   if (!row || !allowed) return NextResponse.json({ error: "Order not found." }, { status: 404 });

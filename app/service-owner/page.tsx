@@ -10,13 +10,21 @@ import { bookingTime, clockLabel, type OwnerBooking, type OwnerService, type Ser
 import { salePrice } from "../lib/holidaySale";
 import { formatPrice } from "../lib/shop";
 import { formatQuantity } from "../lib/units";
+import PapersView, { papersMessage } from "../components/PapersView";
+import MoneyView, { type Money } from "../components/MoneyView";
+import { AgreeToPolicy, PolicyAgreed, type Policy } from "../components/SellerPolicy";
+import { type OwnerDocuments } from "../lib/trust";
 import SaleForm from "./SaleForm";
 import ServiceForm from "./ServiceForm";
+import { notificationLink, notificationPlace } from "../lib/notificationLinks";
 
-// The service owner's dashboard: their bookings, and their services and packages.
+// The service owner's dashboard: their bookings, their services and packages, their sale, and
+// their papers (business licence and national ID), which Mesbo checks before they can add services.
 
 type Dashboard = { businessName: string; serviceType: string; services: OwnerService[]; sale: ServiceSale | null };
-type Notice = { id: string; message: string; createdAt: string; readAt: string | null };
+type Notice = { id: string; message: string; eventType?: string; orderId?: string | null; forRole?: string | null; createdAt: string; readAt: string | null };
+type Tab = "bookings" | "services" | "sale" | "money" | "papers";
+const tabs: readonly Tab[] = ["bookings", "services", "sale", "money", "papers"];
 
 async function load<T>(address: string, fallback: string): Promise<T> {
   const response = await fetch(address, { cache: "no-store" });
@@ -31,19 +39,33 @@ export default function ServiceOwnerPage() {
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [bookings, setBookings] = useState<OwnerBooking[]>([]);
   const [news, setNews] = useState<Notice[]>([]);
-  const [tab, setTab] = useState<"bookings" | "services" | "sale">("bookings");
+  const [papers, setPapers] = useState<OwnerDocuments | null>(null);
+  const [policy, setPolicy] = useState<Policy | null>(null);
+  const [money, setMoney] = useState<Money | null>(null);
+  const [tab, setTab] = useState<Tab>("bookings");
+  // Arriving from a notification (?tab=…): open that tab.
+  useEffect(() => {
+    const asked = new URL(window.location.href).searchParams.get("tab") as Tab | null;
+    if (asked && tabs.includes(asked)) setTab(asked);
+  }, []);
   const [form, setForm] = useState<{ editing: OwnerService | null; isPackage: boolean } | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
   const refresh = useCallback(async () => {
-    const [nextDashboard, nextBookings, notifications] = await Promise.all([
+    const [nextDashboard, nextBookings, nextPapers, nextPolicy, nextMoney, notifications] = await Promise.all([
       load<Dashboard>("/api/service-owner/services", "Your services could not be loaded."),
       load<OwnerBooking[]>("/api/service-owner/bookings", "Your bookings could not be loaded."),
+      load<OwnerDocuments>("/api/service-owner/documents", "Your papers could not be loaded."),
+      load<Policy>("/api/service-owner/policy", "Mesbo's seller policy could not be loaded."),
+      load<Money>("/api/service-owner/withdrawals", "Your balance could not be loaded."),
       load<Notice[]>("/api/notifications", "Notifications could not be loaded."),
     ]);
     setDashboard(nextDashboard);
     setBookings(nextBookings);
+    setPapers(nextPapers);
+    setPolicy(nextPolicy);
+    setMoney(nextMoney);
     setNews(notifications.filter((item) => !item.readAt));
   }, []);
 
@@ -56,15 +78,30 @@ export default function ServiceOwnerPage() {
     return () => window.clearInterval(timer);
   }, [isOwner, refresh]);
 
-  // A new owner starts by adding a service.
+  // A new owner starts with their papers, then a service.
+  const papersMissing = papers !== null && papers.status === "missing";
   const nothingYet = dashboard !== null && dashboard.services.length === 0 && bookings.length === 0;
-  useEffect(() => { if (nothingYet) setTab("services"); }, [nothingYet]);
+  useEffect(() => { if (papersMissing) setTab("papers"); else if (nothingYet) setTab("services"); }, [papersMissing, nothingYet]);
 
   async function markRead(item: Notice) {
     const response = await fetch("/api/notifications", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: item.id }) });
     if (!response.ok) return;
     setNews((current) => current.filter((other) => other.id !== item.id));
     window.dispatchEvent(new Event("mesbo:notifications-changed"));
+  }
+
+  /** Opens what a notification is about: its tab here, or the page it belongs to. */
+  function openNotice(item: Notice) {
+    void markRead(item);
+    const link = notificationLink(item, notificationPlace(item, session?.user?.roles || []));
+    const target = new URL(link, window.location.href);
+    if (target.pathname !== window.location.pathname) {
+      window.location.assign(link);
+      return;
+    }
+    const asked = target.searchParams.get("tab") as Tab | null;
+    if (asked && tabs.includes(asked)) setTab(asked);
+    setNotice("");
   }
 
   async function remove(service: OwnerService) {
@@ -115,8 +152,12 @@ export default function ServiceOwnerPage() {
             </>
           )}
         </section>
-      ) : dashboard === null ? (
+      ) : dashboard === null || policy === null ? (
         !error && <div className="orders-empty"><Spinner /><p>{t("Loading…")}</p></div>
+      ) : policy.agreedVersion !== policy.version ? (
+        <section className="account-content">
+          <AgreeToPolicy address="/api/service-owner/policy" again={Boolean(policy.agreedVersion)} onAgreed={() => { setTab("papers"); void refresh().catch(() => undefined); }} />
+        </section>
       ) : form ? (
         <section className="account-content">
           <ServiceForm
@@ -133,21 +174,38 @@ export default function ServiceOwnerPage() {
           {news.length > 0 && (
             <section className="account-notifications" aria-label={t("Notifications")}>
               {news.slice(0, 6).map((item) => (
-                <article className="account-notification" key={item.id}>
+                <article className="account-notification clickable" key={item.id}
+                  role="link" tabIndex={0} onClick={() => openNotice(item)}
+                  onKeyDown={(event) => { if (event.key === "Enter") openNotice(item); }}>
                   <span className="notification-icon" aria-hidden="true">🔔</span>
                   <p>{t(item.message)}</p><span>{new Date(item.createdAt).toLocaleString(lang === "am" ? "am-ET" : [])}</span>
-                  <button type="button" onClick={() => void markRead(item)}>{t("Mark read")}</button>
+                  <button type="button" onClick={(event) => { event.stopPropagation(); void markRead(item); }}>{t("Mark read")}</button>
                 </article>
               ))}
             </section>
+          )}
+          {papers && papers.status !== "approved" && tab !== "papers" && (
+            <div className={`shop-papers-banner state-${papers.status}`}>
+              <p>{papersMessage(papers, t, "service")}</p>
+              {papers.status !== "waiting" && <button type="button" className="button button-dark" onClick={() => setTab("papers")}>{t("Send my papers")} <span>→</span></button>}
+            </div>
           )}
           <div className="order-filter" role="group" aria-label={t("My services")}>
             <button type="button" className={tab === "bookings" ? "selected" : ""} aria-pressed={tab === "bookings"} onClick={() => setTab("bookings")}>{t("Bookings")} <span>{waiting.length}</span></button>
             <button type="button" className={tab === "services" ? "selected" : ""} aria-pressed={tab === "services"} onClick={() => setTab("services")}>{t("Services & packages")} <span>{services.length}</span></button>
             <button type="button" className={tab === "sale" ? "selected" : ""} aria-pressed={tab === "sale"} onClick={() => { setNotice(""); setTab("sale"); }}>{t("Sale")}</button>
+            {money && <button type="button" className={tab === "money" ? "selected" : ""} aria-pressed={tab === "money"} onClick={() => { setNotice(""); setTab("money"); }}>{t("Money")} <span>{formatPrice(money.balance.balance)}</span></button>}
+            {papers && <button type="button" className={tab === "papers" ? "selected" : ""} aria-pressed={tab === "papers"} onClick={() => { setNotice(""); setTab("papers"); }}>{t("Papers")} <span>{papers.status === "approved" ? "✓" : papers.status === "waiting" ? "⏳" : "!"}</span></button>}
           </div>
 
-          {tab === "sale" ? (
+          {tab === "money" && money ? (
+            <MoneyView money={money} kind="service" onDone={(message) => { setNotice(message); void refresh().catch(() => undefined); }} />
+          ) : tab === "papers" && papers ? (
+            <>
+              <PapersView papers={papers} kind="service" onSaved={(next, message) => { setPapers(next); setNotice(message); }} />
+              {policy && <PolicyAgreed policy={policy} />}
+            </>
+          ) : tab === "sale" ? (
             <SaleForm
               key={JSON.stringify(dashboard.sale)}
               sale={dashboard.sale}
@@ -171,9 +229,9 @@ export default function ServiceOwnerPage() {
           ) : (
             <>
               <div className="service-add">
-                <button type="button" className="button button-dark" onClick={() => openForm(null, false)}>{t("Add a service")} <span>+</span></button>
-                <button type="button" className="button button-outline" onClick={() => openForm(null, true)} disabled={singles.length < 2}>{t("Make a package")} <span>🎁</span></button>
-                {singles.length < 2 && <small>{t("Add at least two services, then you can sell them together as a package.")}</small>}
+                <button type="button" className="button button-dark" disabled={papers?.status !== "approved"} onClick={() => openForm(null, false)}>{t("Add a service")} <span>+</span></button>
+                <button type="button" className="button button-outline" onClick={() => openForm(null, true)} disabled={singles.length < 2 || papers?.status !== "approved"}>{t("Make a package")} <span>🎁</span></button>
+                {papers?.status !== "approved" ? <small>{t("You can add services once Mesbo checks your papers.")}</small> : singles.length < 2 && <small>{t("Add at least two services, then you can sell them together as a package.")}</small>}
               </div>
               <div className="owner-services">
                 {services.map((service) => (
@@ -184,10 +242,12 @@ export default function ServiceOwnerPage() {
                       <p>{t("You get")} <b>{formatPrice(service.salePercent ? salePrice(service.price, service.salePercent) : service.price)}</b>{service.salePercent && <> <s>{formatPrice(service.price)}</s> <span className="sale-badge">{t("{percent}% off", { percent: service.salePercent })}</span></>}{service.review === "approved" && <> · {t("customers pay {price}", { price: formatPrice(service.salePercent ? salePrice(service.price, service.salePercent) + service.adminFee : service.customerPrice) })}</>} · {service.region}, {service.city} · {clockLabel(service.openFrom, lang)} – {clockLabel(service.openTo, lang)}</p>
                       <RatingMark rating={service.rating} />
                       {service.includes.length > 0 && <p>{service.includes.map((part) => part.name).join(" + ")}</p>}
-                      <small className={service.hiddenByAdmin || !service.isActive || service.review !== "approved" ? "off" : "on"}>
+                      <small className={service.hiddenByAdmin || !service.isActive || service.review !== "approved" || papers?.status !== "approved" ? "off" : "on"}>
                         {service.review === "waiting" ? `⏳ ${t("Waiting for Mesbo's approval")}`
                           : service.review === "not-approved" ? `✗ ${t("Not approved: {reason}", { reason: service.reviewNote || "" })}`
-                          : service.hiddenByAdmin ? t("Hidden by Mesbo") : service.isActive ? t("Customers can book it") : t("Not shown to customers")}
+                          : service.hiddenByAdmin ? t("Hidden by Mesbo")
+                          : papers?.status !== "approved" ? `⏳ ${t("Approved: customers can book it once Mesbo checks your papers")}`
+                          : service.isActive ? t("Customers can book it") : t("Not shown to customers")}
                       </small>
                     </div>
                     <span className="owner-service-actions">
@@ -239,12 +299,12 @@ function BookingCard({ booking, onDone }: { booking: OwnerBooking; onDone: (mess
       </div>
       {booking.includes.length > 0 && <p className="booking-includes">{booking.includes.join(" + ")}</p>}
       <p className="booking-person"><b>{booking.recipientName}</b> · <a href={`tel:${booking.recipientPhone}`}>{booking.recipientPhone}</a>{!booking.forSelf && <small>{t("A gift from {name}", { name: booking.customerName })}</small>}</p>
-      <div className="booking-products">
+      {booking.products.length > 0 && <div className="booking-products">
         <b>💐 {t("Give them this with the service:")}</b>
         <ul>{booking.products.map((product, index) => <li key={index}>{formatQuantity(product.quantity, product.unit)} × {t(product.name)}</li>)}</ul>
         {booking.hasMessage && <p>♥ {t("It carries a QR card with a private message. Give them the card too.")}</p>}
         <small className={booking.productsArrived ? "on" : "off"}>{booking.productsArrived ? `✓ ${t("It has arrived at your place")}` : t("Mesbo brings it to you before the service")}</small>
-      </div>
+      </div>}
       <form className="booking-finish" onSubmit={(event) => void finish(event)} noValidate>
         <label className="field-label">{t("{name}'s service code", { name: firstName })}
           <input value={code} onChange={(event) => setCode(event.target.value.toUpperCase().slice(0, 12))} placeholder="XXXX-XXXX" autoComplete="off" autoCapitalize="characters" spellCheck={false} aria-invalid={error ? true : undefined} />

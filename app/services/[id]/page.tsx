@@ -19,8 +19,8 @@ import { saleDay } from "../../lib/holidaySale";
 import { readPackageCart } from "../../lib/packages";
 import { usePricing } from "../../lib/usePricing";
 
-// One service: choose the day, the time, who it's for, and the flower (or another
-// product) that goes with it. The rest is the shop's normal checkout.
+// One service: choose the day, the time, who it's for, and, if they like, gifts its owner
+// offers with it. The rest is the shop's normal checkout.
 
 export default function ServicePage() {
   const { t, lang } = usePreferences();
@@ -30,8 +30,11 @@ export default function ServicePage() {
   const [loadError, setLoadError] = useState("");
   const [picture, setPicture] = useState(0);
   const [products, setProducts] = useState<Product[]>([]);
-  const [chosenProduct, setChosenProduct] = useState("");
-  const [bagHasProducts, setBagHasProducts] = useState(false);
+  // The offered gifts picked here; the ones already in the bag start picked.
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [inBag, setInBag] = useState<string[]>([]);
+  // Something in the bag that doesn't go with this service.
+  const [bagHasOthers, setBagHasOthers] = useState(false);
   const [forSelf, setForSelf] = useState(false);
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
@@ -51,11 +54,6 @@ export default function ServicePage() {
       .then((response) => (response.ok ? response.json() : []))
       .then((value: unknown) => { if (active && Array.isArray(value)) setProducts(value as Product[]); })
       .catch(() => undefined);
-    try {
-      setBagHasProducts(Object.keys(readCart()).length + readPackageCart().length > 0);
-    } catch {
-      // Without a readable bag they choose a product here.
-    }
     const draft = readBookingDraft();
     if (draft?.service.id === id) {
       setDate(draft.date);
@@ -65,11 +63,24 @@ export default function ServicePage() {
     return () => { active = false; };
   }, [id]);
 
-  // Flowers first: that is what most people send along.
-  const offered = useMemo(() => products
-    .filter((product) => getProductStock(product) > 0 && product.saleUnit !== "kg")
-    .sort((a, b) => Number(b.category === "Flowers") - Number(a.category === "Flowers"))
-    .slice(0, 16), [products]);
+  // Only what the owner offers with this service, in their order, while in stock.
+  const offered = useMemo(() => (service?.productIds || []).flatMap((productId) => {
+    const product = products.find((item) => item.id === productId);
+    return product && getProductStock(product) > 0 ? [product] : [];
+  }), [products, service]);
+
+  useEffect(() => {
+    if (!service) return;
+    try {
+      const lines = Object.values(readCart());
+      const bagged = [...new Set(lines.map((line) => line.productId).filter((productId) => service.productIds.includes(productId)))];
+      setInBag(bagged);
+      setChosen(bagged);
+      setBagHasOthers(lines.some((line) => !service.productIds.includes(line.productId)) || readPackageCart().length > 0);
+    } catch {
+      // Without a readable bag they choose here.
+    }
+  }, [service]);
 
   const times = service ? startTimes(service) : [];
   const dateProblem = service && date ? checkBookingTime(service, date, time || times[0]) : "";
@@ -79,18 +90,19 @@ export default function ServicePage() {
     setError("");
     const problem = checkBookingTime(service, date, time);
     if (problem) return setError(problem);
-    const product = products.find((item) => item.id === chosenProduct);
-    if (!product && !bagHasProducts) return setError("Choose a flower or another gift to go with the service.");
     setSaving(true);
     try {
-      if (product) {
-        window.localStorage.setItem(cartStorageKey, JSON.stringify(addProductToCart(readCart(), product, defaultProductOptions(product))));
+      // The bag holds exactly the offered gifts picked here: added, or taken out again.
+      let cart = Object.fromEntries(Object.entries(readCart()).filter(([, line]) => !service.productIds.includes(line.productId) || chosen.includes(line.productId)));
+      for (const product of offered) {
+        if (chosen.includes(product.id) && !inBag.includes(product.id)) cart = addProductToCart(cart, product, defaultProductOptions(product));
       }
+      window.localStorage.setItem(cartStorageKey, JSON.stringify(cart));
       const draft: ServiceBookingDraft = {
         service: {
           id: service.id, name: service.name, price: service.price, regularPrice: service.regularPrice, businessName: service.businessName,
           addressLine1: service.addressLine1, city: service.city, region: service.region,
-          latitude: service.latitude, longitude: service.longitude,
+          latitude: service.latitude, longitude: service.longitude, productIds: service.productIds,
         },
         date, time, forSelf,
       };
@@ -173,25 +185,33 @@ export default function ServicePage() {
             </div>
             {dateProblem && <p className="field-error" role="alert">{t(dateProblem)}</p>}
           </fieldset>
-          <fieldset>
-            <legend>{t("A flower or gift to go with it")}</legend>
-            <p className="service-hint">{bagHasProducts
-              ? t("What is already in your bag goes with it. You can add one more.")
-              : t("They get it at the service, with a QR card that plays your video or voice message.")}</p>
-            <div className="service-products" role="group" aria-label={t("A flower or gift to go with it")}>
-              {offered.map((product) => (
-                <button type="button" key={product.id} className={chosenProduct === product.id ? "selected" : ""} aria-pressed={chosenProduct === product.id} onClick={() => setChosenProduct((current) => (current === product.id ? "" : product.id))}>
-                  <ProductMedia src={product.image} alt="" loading="lazy" />
-                  <span>{t(product.name)}</span><b>{price(product.price)}</b>
-                </button>
-              ))}
-            </div>
-          </fieldset>
+          {offered.length > 0 && (
+            <fieldset>
+              <legend>{t("Add a gift with it")} <span className="optional-tag">{t("OPTIONAL")}</span></legend>
+              <p className="service-hint">{forSelf
+                ? t("Ready for you at the service. Skip it if you only want the service.")
+                : t("They get it at the service, with a QR card for your video or voice message. Skip it if you only want to book the service.")}</p>
+              <div className="service-products" role="group" aria-label={t("Add a gift with it")}>
+                {offered.map((product) => {
+                  const picked = chosen.includes(product.id);
+                  return (
+                    <button type="button" key={product.id} className={picked ? "selected" : ""} aria-pressed={picked} onClick={() => setChosen((current) => (picked ? current.filter((value) => value !== product.id) : [...current, product.id]))}>
+                      <ProductMedia src={product.image} alt="" loading="lazy" />
+                      <span>{t(product.name)}</span><b>{price(product.price)}</b>
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+          )}
+          {bagHasOthers && <p className="service-hint service-bag-note">{t("Your bag also has gifts that don't go with this service. Order them on their own: you'll be asked to remove them before paying for this booking.")}</p>}
           {error && <p className="form-error form-error-banner" role="alert">{t(error)}</p>}
+          <p className="service-booking-total"><span>{t("Total")}</span><b>{price(service.price + offered.filter((product) => chosen.includes(product.id)).reduce((sum, product) => sum + product.price, 0))}</b></p>
           <button type="submit" className="button button-dark" disabled={saving}>{t("Continue to your bag")} <span>→</span></button>
           <p className="service-hint">{forSelf
             ? t("Next: pay. We then text you your service code.")
-            : t("Next: their name and phone, your message, and payment. We then text them the place, the time and their service code.")}</p>
+            : chosen.length ? t("Next: their name and phone, your message, and payment. We then text them the place, the time and their service code.")
+              : t("Next: their name and phone, and payment. We then text them the place, the time and their service code.")}</p>
         </form>
       </section>
       <footer className="portal-footer"><a href="/services">← {t("All services")}</a><span>Mesbo · መስቦ</span></footer>

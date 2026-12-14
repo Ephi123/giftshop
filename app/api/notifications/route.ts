@@ -1,11 +1,17 @@
 import { NextResponse } from "next/server";
 import { requireRoles } from "../../lib/server/access";
 import { getDb } from "../../lib/server/db";
+import { canAdmin } from "../../lib/adminAccess";
+import { hiddenAdminEvents } from "../../lib/notificationAreas";
 
 export async function GET(request: Request) {
-  const access = await requireRoles("customer", "admin", "delivery", "service_owner");
+  const access = await requireRoles("customer", "admin", "delivery", "service_owner", "shop_owner");
   if (!access.ok) return access.response;
   const { session } = access;
+  // An admin without orders in their access doesn't get the admins' order news.
+  const hideOrders = session.user.roles.includes("admin") && !canAdmin(session.user, "orders");
+  // …nor the news of other parts of Admin (a full admin sees everything).
+  const hiddenEvents = session.user.roles.includes("admin") ? hiddenAdminEvents((area) => canAdmin(session.user, area)) : [];
   try {
     if (new URL(request.url).searchParams.get("summary") === "1") {
       const result = await getDb().query<{ unreadCount: number; newReplies: number }>(
@@ -18,19 +24,23 @@ export async function GET(request: Request) {
                     AND replies.seen_at IS NULL) AS "newReplies"
            FROM user_notifications
           WHERE read_at IS NULL
-            AND (recipient_user_id = $1 OR recipient_role = ANY($2::account_role[]))`,
-        [session.user.id, session.user.roles],
+            AND (recipient_user_id = $1 OR recipient_role = ANY($2::account_role[]))
+            AND NOT ($3 AND recipient_role = 'admin' AND order_id IS NOT NULL)
+            AND NOT (recipient_role = 'admin' AND event_type = ANY($4::text[]))`,
+        [session.user.id, session.user.roles, hideOrders, hiddenEvents],
       );
       return NextResponse.json(result.rows[0]);
     }
 
     const result = await getDb().query(
-      `SELECT id::text, order_id::text AS "orderId", event_type AS "eventType",
+      `SELECT id::text, order_id::text AS "orderId", event_type AS "eventType", recipient_role::text AS "forRole",
               message, message_am AS "messageAm", created_at AS "createdAt", read_at AS "readAt"
          FROM user_notifications
-        WHERE recipient_user_id = $1 OR recipient_role = ANY($2::account_role[])
+        WHERE (recipient_user_id = $1 OR recipient_role = ANY($2::account_role[]))
+          AND NOT ($3 AND recipient_role = 'admin' AND order_id IS NOT NULL)
+          AND NOT (recipient_role = 'admin' AND event_type = ANY($4::text[]))
         ORDER BY created_at DESC LIMIT 50`,
-      [session.user.id, session.user.roles],
+      [session.user.id, session.user.roles, hideOrders, hiddenEvents],
     );
     return NextResponse.json(result.rows);
   } catch (error) {
@@ -40,7 +50,7 @@ export async function GET(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const access = await requireRoles("customer", "admin", "delivery", "service_owner");
+  const access = await requireRoles("customer", "admin", "delivery", "service_owner", "shop_owner");
   if (!access.ok) return access.response;
   const { session } = access;
   let body: unknown;

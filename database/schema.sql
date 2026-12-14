@@ -5,7 +5,7 @@
 BEGIN;
 
 CREATE TYPE auth_provider AS ENUM ('google', 'phone', 'email_password');
-CREATE TYPE account_role AS ENUM ('customer', 'admin', 'delivery', 'service_owner');
+CREATE TYPE account_role AS ENUM ('customer', 'admin', 'delivery', 'service_owner', 'shop_owner');
 CREATE TYPE order_status AS ENUM ('placed', 'processing', 'shipped', 'delivered');
 CREATE TYPE cart_status AS ENUM ('active', 'converted', 'abandoned');
 CREATE TYPE gift_media_type AS ENUM ('video', 'audio');
@@ -622,7 +622,14 @@ ALTER TABLE user_notifications DROP CONSTRAINT IF EXISTS user_notifications_even
 ALTER TABLE user_notifications ADD CONSTRAINT user_notifications_event_type_check
   CHECK (event_type IN ('order_placed', 'order_status_updated', 'delivery_completed', 'gift_opened', 'gift_replied',
                         'delivery_location_confirmed', 'delivery_assigned', 'driver_nearby', 'driver_arrived', 'holiday_sale',
-                        'service_booked', 'service_gift_arrived', 'service_done', 'service_rated', 'service_submitted', 'service_reviewed'));
+                        'service_booked', 'service_gift_arrived', 'service_done', 'service_rated', 'service_submitted', 'service_reviewed',
+                        'product_submitted', 'product_reviewed', 'shop_sale', 'withdrawal_requested', 'withdrawal_decided',
+                        'documents_submitted', 'documents_reviewed', 'shop_rated', 'owner_reported', 'report_decided', 'owner_warned',
+                        'shop_documents_submitted', 'service_documents_submitted', 'shop_withdrawal_requested',
+                        'service_withdrawal_requested', 'shop_policy_agreed', 'service_policy_agreed', 'shop_id_flagged',
+                        'service_id_flagged', 'shop_rating_low', 'service_rating_low', 'shop_sold_out', 'product_sold_out',
+                        'account_status', 'owner_updated', 'product_hidden', 'service_hidden', 'password_reset',
+                        'fees_changed', 'rating_hidden', 'admin_access', 'delivery_access'));
 -- Off once the customer uses the "stop sale emails" link.
 ALTER TABLE customer_profiles ADD COLUMN IF NOT EXISTS sale_emails boolean NOT NULL DEFAULT true;
 -- When customers were told about the sale; empty again when its name, percent or dates change.
@@ -725,13 +732,199 @@ CREATE TABLE IF NOT EXISTS service_sales (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
--- Mesbo checks every service before customers see it, and adds its own amount to the
--- owner's price. Services that were already on sale count as approved, with nothing added.
+-- Mesbo checks every service before customers see it, and adds one amount, the same for
+-- every service, to the owner's price. Services that were already on sale count as approved.
+CREATE TABLE IF NOT EXISTS service_settings (
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  admin_fee numeric(12, 2) NOT NULL DEFAULT 0 CHECK (admin_fee >= 0),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO service_settings (id) VALUES (true) ON CONFLICT (id) DO NOTHING;
+-- Not used: Mesbo's amount is service_settings.admin_fee for every service.
 ALTER TABLE services ADD COLUMN IF NOT EXISTS admin_fee numeric(12, 2) NOT NULL DEFAULT 0 CHECK (admin_fee >= 0);
 ALTER TABLE services ADD COLUMN IF NOT EXISTS approved_at timestamptz DEFAULT now();
 ALTER TABLE services ALTER COLUMN approved_at DROP DEFAULT;
 -- Why it wasn't approved; the owner sees it. Empty while waiting or approved.
 ALTER TABLE services ADD COLUMN IF NOT EXISTS review_note text;
+-- Approved at least once, so a change made after that shows as "changed" to the admin.
+ALTER TABLE services ADD COLUMN IF NOT EXISTS was_approved boolean NOT NULL DEFAULT false;
+UPDATE services SET was_approved = true WHERE approved_at IS NOT NULL AND NOT was_approved;
 -- What a booking pays the owner, and what Mesbo added (empty for older bookings: all the owner's).
 ALTER TABLE service_bookings ADD COLUMN IF NOT EXISTS owner_price numeric(12, 2);
 ALTER TABLE service_bookings ADD COLUMN IF NOT EXISTS admin_fee numeric(12, 2);
+
+-- The shop products an owner offers with a service. Customers may add them to the booking, or not.
+ALTER TABLE services ADD COLUMN IF NOT EXISTS product_ids uuid[] NOT NULL DEFAULT '{}';
+
+-- Shop owners sell their own products of one kind (a shop category). The admin makes the
+-- account; each new or changed product waits for approval. Customers pay the owner's price
+-- plus Mesbo's percents; each sale keeps what the owner earns, and owners withdraw it.
+CREATE TABLE IF NOT EXISTS shop_owner_profiles (
+  user_id uuid PRIMARY KEY REFERENCES app_users(id) ON DELETE CASCADE,
+  business_name text NOT NULL,
+  category_id uuid NOT NULL REFERENCES categories(id) ON DELETE RESTRICT,
+  active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS shop_fee_settings (
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  service_percent numeric(5, 2) NOT NULL DEFAULT 0 CHECK (service_percent BETWEEN 0 AND 100),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO shop_fee_settings (id) VALUES (true) ON CONFLICT (id) DO NOTHING;
+-- A shop owner's product: price is what customers pay (their price plus Mesbo's service percent).
+-- is_active is kept as: shown by the owner, approved, not hidden by the admin, not removed.
+ALTER TABLE products ADD COLUMN IF NOT EXISTS owner_id uuid REFERENCES app_users(id) ON DELETE RESTRICT;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS owner_price numeric(12, 2) CHECK (owner_price > 0);
+-- Shipping is charged per kilometre at checkout, so Mesbo adds only its service percent.
+ALTER TABLE shop_fee_settings DROP COLUMN IF EXISTS shipping_percent;
+-- Mesbo's charge by price band: a fixed amount below low_limit, service_percent up to
+-- high_limit, a fixed amount above. It starts as 300 birr below 5,000, 10% to 7,000, 700 above.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'shop_fee_settings' AND column_name = 'low_limit') THEN
+    ALTER TABLE shop_fee_settings
+      ADD COLUMN low_limit numeric(12, 2) NOT NULL DEFAULT 5000 CHECK (low_limit > 0),
+      ADD COLUMN low_fee numeric(12, 2) NOT NULL DEFAULT 300 CHECK (low_fee >= 0),
+      ADD COLUMN high_limit numeric(12, 2) NOT NULL DEFAULT 7000,
+      ADD COLUMN high_fee numeric(12, 2) NOT NULL DEFAULT 700 CHECK (high_fee >= 0),
+      ADD CONSTRAINT shop_fee_settings_limits CHECK (high_limit >= low_limit);
+    UPDATE shop_fee_settings SET service_percent = 10;
+  END IF;
+END $$;
+UPDATE products SET price = products.owner_price + CASE WHEN products.owner_price < fees.low_limit THEN fees.low_fee
+    WHEN products.owner_price <= fees.high_limit THEN round(products.owner_price * fees.service_percent) / 100
+    ELSE fees.high_fee END
+  FROM shop_fee_settings fees WHERE products.owner_id IS NOT NULL;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS owner_active boolean NOT NULL DEFAULT true;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS approved_at timestamptz DEFAULT now();
+ALTER TABLE products ALTER COLUMN approved_at DROP DEFAULT;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS review_note text;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS was_approved boolean NOT NULL DEFAULT false;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS hidden_by_admin boolean NOT NULL DEFAULT false;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS removed_at timestamptz;
+CREATE INDEX IF NOT EXISTS products_owner_idx ON products(owner_id) WHERE owner_id IS NOT NULL;
+-- Each shop owner's product in an order (on its own or in a package), with what they earn.
+CREATE TABLE IF NOT EXISTS shop_sales (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id uuid NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  product_id uuid NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  owner_id uuid NOT NULL REFERENCES app_users(id) ON DELETE RESTRICT,
+  product_name text NOT NULL,
+  quantity numeric(12, 3) NOT NULL CHECK (quantity > 0),
+  owner_price numeric(12, 2) NOT NULL,
+  customer_price numeric(12, 2) NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS shop_sales_owner_idx ON shop_sales(owner_id, created_at);
+CREATE INDEX IF NOT EXISTS shop_sales_order_idx ON shop_sales(order_id);
+-- Money an owner asked to take out. Held while waiting; it leaves their balance when sent.
+CREATE TABLE IF NOT EXISTS shop_withdrawals (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL REFERENCES app_users(id) ON DELETE RESTRICT,
+  amount numeric(12, 2) NOT NULL CHECK (amount > 0),
+  method text NOT NULL,
+  account text NOT NULL,
+  status text NOT NULL DEFAULT 'requested' CHECK (status IN ('requested', 'paid', 'rejected')),
+  note text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  decided_at timestamptz,
+  decided_by uuid REFERENCES app_users(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS shop_withdrawals_owner_idx ON shop_withdrawals(owner_id, created_at);
+-- Service owners withdraw too (kind), and money marked sent carries the transaction number and
+-- the bill (a photo or PDF) the admin attached.
+ALTER TABLE shop_withdrawals ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'shop' CHECK (kind IN ('shop', 'service'));
+ALTER TABLE shop_withdrawals ADD COLUMN IF NOT EXISTS transaction_ref text;
+ALTER TABLE shop_withdrawals ADD COLUMN IF NOT EXISTS receipt_type text CHECK (receipt_type IN ('image/jpeg', 'application/pdf'));
+ALTER TABLE shop_withdrawals ADD COLUMN IF NOT EXISTS receipt_name text;
+ALTER TABLE shop_withdrawals ADD COLUMN IF NOT EXISTS receipt_base64 text;
+
+-- Shop owners' and service owners' papers: a business licence and a national ID (a photo or
+-- a PDF). They can add products or services, and customers can buy them, only once the admin
+-- has checked both.
+CREATE TABLE IF NOT EXISTS owner_documents (
+  owner_id uuid NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  kind text NOT NULL CHECK (kind IN ('licence', 'national_id')),
+  content_type text NOT NULL CHECK (content_type IN ('image/jpeg', 'application/pdf')),
+  file_name text NOT NULL,
+  data_base64 text NOT NULL,
+  size_bytes integer NOT NULL CHECK (size_bytes > 0),
+  uploaded_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (owner_id, kind)
+);
+ALTER TABLE shop_owner_profiles ADD COLUMN IF NOT EXISTS documents_status text NOT NULL DEFAULT 'missing'
+  CHECK (documents_status IN ('missing', 'waiting', 'approved', 'not-approved'));
+ALTER TABLE shop_owner_profiles ADD COLUMN IF NOT EXISTS documents_note text;
+ALTER TABLE shop_owner_profiles ADD COLUMN IF NOT EXISTS documents_checked_at timestamptz;
+ALTER TABLE service_owner_profiles ADD COLUMN IF NOT EXISTS documents_status text NOT NULL DEFAULT 'missing'
+  CHECK (documents_status IN ('missing', 'waiting', 'approved', 'not-approved'));
+ALTER TABLE service_owner_profiles ADD COLUMN IF NOT EXISTS documents_note text;
+ALTER TABLE service_owner_profiles ADD COLUMN IF NOT EXISTS documents_checked_at timestamptz;
+-- Papers sent before service owners had them too were kept in shop_owner_documents.
+DO $$ BEGIN
+  IF to_regclass('shop_owner_documents') IS NOT NULL THEN
+    INSERT INTO owner_documents (owner_id, kind, content_type, file_name, data_base64, size_bytes, uploaded_at)
+    SELECT owner_id, kind, content_type, file_name, data_base64, size_bytes, uploaded_at FROM shop_owner_documents
+    ON CONFLICT (owner_id, kind) DO NOTHING;
+    DROP TABLE shop_owner_documents;
+  END IF;
+END $$;
+-- Admins: none of these rows means full access. A row limits an admin to these parts of the
+-- admin area (see app/lib/adminAccess.ts); only full admins give or change admin access.
+CREATE TABLE IF NOT EXISTS admin_permissions (
+  user_id uuid PRIMARY KEY REFERENCES app_users(id) ON DELETE CASCADE,
+  areas text[] NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  updated_by uuid REFERENCES app_users(id) ON DELETE SET NULL
+);
+-- What Google Gemini thought of an uploaded national ID (an opinion for the admin, who decides).
+ALTER TABLE owner_documents ADD COLUMN IF NOT EXISTS ai_check jsonb;
+ALTER TABLE owner_documents ADD COLUMN IF NOT EXISTS ai_checked_at timestamptz;
+-- Which version of Mesbo's seller policy the owner agreed to, and when.
+ALTER TABLE shop_owner_profiles ADD COLUMN IF NOT EXISTS policy_version text;
+ALTER TABLE shop_owner_profiles ADD COLUMN IF NOT EXISTS policy_agreed_at timestamptz;
+ALTER TABLE service_owner_profiles ADD COLUMN IF NOT EXISTS policy_version text;
+ALTER TABLE service_owner_profiles ADD COLUMN IF NOT EXISTS policy_agreed_at timestamptz;
+-- Why the admin turned an owner off (after a report), shown to the owner.
+ALTER TABLE shop_owner_profiles ADD COLUMN IF NOT EXISTS off_reason text;
+ALTER TABLE service_owner_profiles ADD COLUMN IF NOT EXISTS off_reason text;
+-- Products of owners whose papers aren't checked yet are not for sale.
+UPDATE products SET is_active = false
+ WHERE owner_id IS NOT NULL AND is_active
+   AND NOT EXISTS (SELECT 1 FROM shop_owner_profiles owners WHERE owners.user_id = products.owner_id AND owners.documents_status = 'approved');
+-- Buyers rate a shop owner's product once their order is delivered; the admin can hide one.
+CREATE TABLE IF NOT EXISTS shop_ratings (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id uuid NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  product_id uuid NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  owner_id uuid NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  customer_id uuid NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  stars integer NOT NULL CHECK (stars BETWEEN 1 AND 5),
+  review text,
+  hidden boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (order_id, product_id)
+);
+CREATE INDEX IF NOT EXISTS shop_ratings_product_idx ON shop_ratings(product_id, updated_at DESC) WHERE NOT hidden;
+CREATE INDEX IF NOT EXISTS shop_ratings_owner_idx ON shop_ratings(owner_id, updated_at DESC);
+-- A customer reports a shop owner or service owner they bought from; the admin answers it.
+CREATE TABLE IF NOT EXISTS owner_reports (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  owner_kind text NOT NULL CHECK (owner_kind IN ('shop', 'service')),
+  business_name text NOT NULL,
+  reporter_id uuid NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  order_id uuid NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  reason text NOT NULL CHECK (reason IN ('not-as-described', 'poor-quality', 'not-delivered', 'rude-or-unsafe', 'fraud', 'other')),
+  details text NOT NULL CHECK (btrim(details) <> ''),
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
+  action text CHECK (action IN ('none', 'warned', 'hidden', 'suspended')),
+  admin_note text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  decided_at timestamptz,
+  decided_by uuid REFERENCES app_users(id) ON DELETE SET NULL,
+  UNIQUE (order_id, owner_id, reporter_id)
+);
+CREATE INDEX IF NOT EXISTS owner_reports_open_idx ON owner_reports(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS owner_reports_owner_idx ON owner_reports(owner_id);

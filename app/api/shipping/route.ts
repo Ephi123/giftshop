@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireRoles } from "../../lib/server/access";
+import { requireAdmin } from "../../lib/server/access";
 import { ensureSchema, getDb } from "../../lib/server/db";
 import { loadShippingRates } from "../../lib/server/shipping";
 import { validateShippingRates } from "../../lib/shipping";
@@ -16,7 +16,7 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
-  const access = await requireRoles("admin");
+  const access = await requireAdmin("settings");
   if (!access.ok) return access.response;
   let input: unknown;
   try {

@@ -1,6 +1,85 @@
 # Changes — Music cards: songs with lyrics to send with a gift
 
 - **✨ Songs that fit the note:** as soon as the customer finishes the gift note (or picks a word card), a pop-up asks "Send {name} a song that fits your note?" and shows up to 3 songs, with "See all songs" and "No, thanks". A "Suggest songs for my note" button under the note asks again after changes. Up to 3 songs that fit it, each with a short reason in English and Amharic. With GEMINI_API_KEY set, Google Gemini picks them (the pop-up says the note is sent to Google); without a key, or if Gemini fails, a built-in matcher that knows feeling words in both languages answers instead.
+- **Clicking a notification opens what it's about:** in My orders, Admin, My shop and My services,
+  each notification is clickable (it's also marked read). Order news scrolls to that order (in
+  Admin it finds it in the orders list); owner news opens the right tab (sales, products,
+  bookings, services, money, papers); admin news opens its tab (shop owners, services,
+  withdrawals, reports); thank-you replies open Gift messages; a sale opens the shop. The pop-up
+  under the bell leads to the same place.
+- **Notifications for every change, and counts in Admin:** owners are told when Mesbo turns
+  their account off or on, changes their details, hides or shows a product or service, resets
+  their password, changes its charge, or hides a rating, and when a product sells out. Users are
+  told when they're suspended or restored, and when their admin or delivery access changes.
+  Admins are told when an owner agrees to the policy, sends papers, asks to withdraw, gets 1–2
+  stars, or sells out, and when the AI doubts an ID. A limited admin only gets the news of their
+  parts. Admin's top shows "Needs you": services and products to approve, papers to check,
+  withdrawals to send and reports to answer, each opening its tab; the tabs carry the same counts
+  and refresh every 30 seconds.
+- **Admin → Withdrawals:** one tab for every withdrawal, shops and services together, with the
+  number waiting on the tab. Filter by shops or services; each request shows the owner's
+  balance now and after sending. The admin's notification points there. A limited admin sees
+  only the kinds they may answer (shops part, services part).
+- **Admin sees every owner's sales:** Admin → Sales has an "Owners' sales" part under the
+  shop's own figures: every shop sale and service booking with what the customer paid, the
+  owner's part and Mesbo's part, who sells most, and each owner's balance now, what they asked
+  for and what was sent. Filter by shops or services, time range, or one owner.
+- **Withdrawals with a transaction number and the bill:** service owners now have a Money tab
+  too (money from finished bookings), like shop owners (money from delivered orders). Asking
+  holds the amount so it can't be asked for twice; it leaves the balance when the admin marks
+  it sent (the admin sees the balance now and after sending). To mark it sent, the admin must enter the
+  transaction number and attach the bill (a photo or PDF of the receipt); the owner sees both
+  in their withdrawals and is told the number and their new balance. Not sending it frees the
+  amount to ask for again.
+- **Seller policy:** shop owners and service owners must read Mesbo's seller policy and tick
+  "I agree" before their page opens; until then the server refuses their papers, products and
+  services. The admin sees on each owner's card when they agreed. Change `sellerPolicyVersion`
+  in `app/lib/sellerPolicy.ts` when the text changes, and every owner is asked to agree again.
+- **AI check of national IDs:** when an owner sends their national ID, Google Gemini takes a
+  first look (with `GEMINI_API_KEY` set): whether it looks like a real Ethiopian ID, the name on
+  it and whether it matches the owner, and what it noticed. The admin sees this beside the ID
+  in "Papers to check", can ask it to check again, and still decides. Owners are told Google's
+  AI looks at their ID.
+- **Admin access levels:** in Admin → Users a full admin makes someone a full admin, or an
+  admin for only some parts of Admin (orders and delivery, products and packages, services,
+  shop owners, reports, sales numbers, shipping and holiday sale, users). A limited admin sees
+  only those tabs, and the server refuses the rest. Only a full admin gives or changes admin
+  access or edits another admin; nobody can limit themselves, and the last full admin can't be
+  removed or limited. Existing admins stay full admins.
+- **Owners' papers, before anything else:** shop owners and service owners both send their
+  business licence and national ID (a photo or a PDF) in the Papers tab of `/shop-owner` or
+  `/service-owner`. They can add products or services only after the admin accepts both
+  papers ("Papers to check" in Admin → Shop owners or Admin → Services), and each product or
+  service is still approved one by one before customers see it. The admin can send papers back
+  with a reason, or ask for new ones later, which takes what the owner sells off the shop again.
+- **Ratings of shop owners' products:** once an order is delivered, the buyer rates each shop
+  owner's product in it (1–5 stars, a few words) from their orders page, and can change it.
+  The product page shows "Sold by …", the stars and what buyers said; the owner sees their
+  rating and the latest ones on their Sales tab; the admin can hide a rating.
+- **Reports on sellers:** on their orders page a customer can report a shop owner or the
+  service's owner they bought from (what went wrong, what happened). Admin → Reports lists
+  them with the owner's record (reports, rating) and both phone numbers. The admin answers with
+  no action, a warning, taking the reported products or service off the shop, or turning the
+  owner off (with the reason, which the owner sees); the customer is told the answer.
+  Migration `031-trust.sql` (applied by the app itself).
+- **Kinds of product for shop owners:** Admin → Shop owners has a "Kinds of product" box:
+  the admin adds a new kind (any language), renames one, or deletes one that no shop owner or
+  product uses. New kinds can be chosen when creating a shop owner, and show to customers as a
+  shop category once they have products.
+- **Shop owners who sell products:** Admin → Shop owners creates accounts for sellers with
+  their business name and the kind of product they sell. At `/shop-owner` they add products
+  (photos, price, description, stock), change stock or hide a product without waiting, and
+  see their sales: today, 7 and 30 days, all time, a chart per day, per weekday and per hour,
+  and which products sell most. New products and changes to name, price, description or photos
+  wait for the admin's approval (one by one or "Approve all"). Mesbo adds a service charge to the
+  owner's price by price band: 300 birr below 5,000 birr, 10% from 5,000 to 7,000 birr, and
+  700 birr above 7,000 birr. The admin can change all five numbers any time in Admin → Shop
+  owners, and every owner price follows. Shipping is the normal fee by distance (km) at checkout.
+  Owners withdraw money from delivered orders to telebirr or a bank; it leaves their balance
+  when the admin marks it sent, or the admin refuses it and it can be asked for again. The admin can
+  turn an owner off, change their category, hide a product and reset their password. Owner
+  products are left out of the holiday sale and of the admin's own product list. Migration
+  `030-shop-owners.sql` (applied by the app itself).
 - **Services:** Admin → Services creates accounts for service owners (spa, hair, photography…)
   with their kind of service. Owners have a dashboard at `/service-owner`: services and
   service packages with photos, price, description, place and opening hours, and their
@@ -10,18 +89,27 @@
   and the owner and the recipient are texted; the recipient's SMS has their service code and a
   link (`/s/<code>`). The owner types that code after the service, and from then on the QR card
   on the flower opens the gift message. Migration `026-services.sql` (applied by the app itself).
-- **Approve all, and service owners' passwords:** when several services wait, the admin can
-  approve them all at once with the same amount added to each (one the owner changed meanwhile
-  stays waiting). Each service owner in Admin → Services has "Change password": the admin types
-  a temporary password or lets the shop make one, sees it once to give the owner privately, and
-  the owner must choose their own at the next sign-in; the old password stops working.
-- **Services are approved by the admin, who adds Mesbo's amount:** owners set their own
+- **Products with a service are optional, and only ones that go with it:** a service can be
+  booked on its own, for yourself or for someone else; buying a product with it is the
+  customer's choice. Each owner picks up to 12 shop products that go with their service
+  (checked by the admin with the rest of it), and only those are offered when booking and
+  allowed in the same order. A booking with no products has no shipping and nothing for a
+  delivery person to bring. Migration `029-service-products.sql` (applied by the app itself).
+- **One Mesbo amount for every service:** the admin sets what Mesbo adds once, at the top of
+  Admin → Services, and every service's price changes with it at once (bookings already made
+  keep their price). Approving a service no longer asks for an amount.
+- **Approve all, and resetting service owners' passwords:** when several services wait, the
+  admin can approve them all at once (one the owner changed meanwhile stays waiting). Each
+  service owner in Admin → Services has "Reset password": the shop makes a new temporary
+  password, the admin sees it once to give the owner privately, and the owner must choose
+  their own at the next sign-in; the old password stops working.
+- **Services are approved by the admin, and Mesbo adds its amount:** owners set their own
   price. A new service, or a change other than showing or hiding it, waits in Admin → Services
-  (with photos, text, place and hours) until the admin approves it with what Mesbo adds, or
+  (with photos, text, place and hours) until the admin approves it, or
   sends it back with a reason; the owner and admins are notified. Customers pay the owner's
   price plus Mesbo's amount; the owner's own sale only lowers their part. Each booking keeps
-  both parts, so the admin sees what is owed to each owner and what Mesbo earned. The amount on
-  an approved service can be changed. Services already on sale stay approved, with nothing added.
+  both parts, so the admin sees what is owed to each owner and what Mesbo earned. Services
+  already on sale stay approved.
   Migration `028-service-approval.sql` (applied by the app itself).
 - **Services in the menu, with categories:** "Services" in the menu bar opens the kinds of
   services that can be booked now (with how many), packages and what is on sale; the phone menu

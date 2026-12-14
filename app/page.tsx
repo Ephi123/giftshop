@@ -116,7 +116,7 @@ export default function Home() {
   useEffect(() => { latestCart.current = cart; }, [cart]);
   // Packages in the bag (admin packages and the customer's own), kept beside the products.
   const [packageCart, setPackageCart] = useState<PackageCartEntry[]>([]);
-  // A service chosen on its own page; the products in the bag go with it.
+  // A service chosen on its own page; any products in the bag (only ones its owner offers) go with it.
   const [booking, setBooking] = useState<ServiceBookingDraft | null>(null);
   const [textRecipient, setTextRecipient] = useState(true);
   const [cartOpen, setCartOpen] = useState(false);
@@ -147,7 +147,7 @@ export default function Home() {
   const [sale, setSale] = useState<PublicSale | null>(null);
   // The admin's shipping prices; null until loaded.
   const [shippingRates, setShippingRates] = useState<ShippingRates | null>(null);
-  // With a service, the flower is brought there; only the recipient's name and phone are asked.
+  // With a service, any products are brought there; only the recipient's name and phone are asked.
   const orderDelivery: DeliveryAddress = useMemo(() => (booking ? {
     ...delivery, addressLine1: booking.service.addressLine1, addressLine2: "", city: booking.service.city, region: booking.service.region,
     postalCode: "", country: emptyDelivery.country, latitude: booking.service.latitude, longitude: booking.service.longitude,
@@ -385,7 +385,14 @@ export default function Home() {
     ? { latitude: orderDelivery.latitude, longitude: orderDelivery.longitude }
     : null;
   // null while the prices load or the delivery spot still has to be pinned.
-  const shipping = shippingRates ? quoteShipping(shippingRates, deliveryPin) : null;
+  // Only a service: nothing to bring, so no shipping.
+  const serviceOnly = Boolean(booking) && cartItems.length === 0 && packageCart.length === 0;
+  const shipping = serviceOnly ? { fee: 0, km: null } : shippingRates ? quoteShipping(shippingRates, deliveryPin) : null;
+  // With a service, only what its owner offers can be in the same order.
+  const misfits = booking ? [
+    ...cartItems.filter((item) => !booking.service.productIds.includes(item.product.id)).map((item) => t(item.product.name)),
+    ...packageCart.map((entry) => t(entry.name)),
+  ] : [];
   const pinNeeded = shippingRates !== null && shippingNeedsPin(shippingRates);
   const orderTotal = Math.round((cartTotal + (shipping?.fee ?? 0)) * 100) / 100;
   const bagEmpty = cartItems.length === 0 && packageCart.length === 0;
@@ -427,6 +434,7 @@ export default function Home() {
       changeBooking({ ...saved, service: {
         id: service.id, name: service.name, price: service.price, regularPrice: service.regularPrice, businessName: service.businessName,
         addressLine1: service.addressLine1, city: service.city, region: service.region, latitude: service.latitude, longitude: service.longitude,
+        productIds: service.productIds,
       } });
     } catch {
       // The order checks the service again.
@@ -541,10 +549,11 @@ export default function Home() {
       window.location.href = "/account?return=checkout";
       return;
     }
-    if (bagEmpty) {
+    if (bagEmpty && !booking) {
       setNotice(t("Add a gift to your bag before checking out."));
       return;
     }
+    if (misfits.length) return;
     // Booking for themselves: their own name and phone, unless they typed others.
     if (booking?.forSelf) {
       setDelivery((current) => ({
@@ -616,7 +625,7 @@ export default function Home() {
       setCheckoutError(t("Sign in to your account before placing an order."));
       return;
     }
-    if (!Object.keys(cart).length && !packageCart.length) {
+    if (!Object.keys(cart).length && !packageCart.length && !booking) {
       setCheckoutError(t("Your bag is empty. Add a gift before checking out."));
       return;
     }
@@ -1177,8 +1186,8 @@ export default function Home() {
                       </div>
                     </div>
                   )}
-                  {booking && bagEmpty && (
-                    <p className="cart-service-hint">💐 {t("A service always comes with a flower or another gift. Add one to continue.")} <button type="button" className="text-button" onClick={() => { setCartOpen(false); document.querySelector("#shop")?.scrollIntoView({ behavior: "smooth" }); }}>{t("Choose one")} →</button></p>
+                  {misfits.length > 0 && booking && (
+                    <p className="cart-service-hint" role="alert">⚠ {t("{names} can't be in the same order as {service}: only the gifts offered with it can. Remove them to book, or remove the service to order them on their own.", { names: misfits.join(", "), service: booking.service.name })}</p>
                   )}
                   {cartItems.map(({ key, line, product }) => (
                     <div className="cart-item" key={key}>
@@ -1199,7 +1208,7 @@ export default function Home() {
                     </div>
                   ))}
                 </div>
-                <div className="cart-summary"><div><span>{t("Subtotal")}</span><b>{price(cartTotal)}</b></div>{shippingRates !== null && (shippingRates.initialPrice > 0 || shippingRates.pricePerKm > 0) && <p className="cart-shipping-note">{shippingRates.pricePerKm > 0 ? t("Shipping is added at checkout: {initial} + {perKm} per km.", { initial: price(shippingRates.initialPrice), perKm: price(shippingRates.pricePerKm) }) : t("Shipping is added at checkout: {initial}.", { initial: price(shippingRates.initialPrice) })}</p>}<p>{customer ? booking ? t("Next: who it's for, and your message.") : t("Add their delivery details before placing your order.") : t("Create an account and verify your phone before checkout.")}</p><button type="button" className="button button-dark checkout-button" disabled={bagEmpty} onClick={beginCheckout}>{customer ? booking ? t("Continue") : t("Add delivery details") : t("Sign in to checkout")} <span>↗</span></button><small>{pricing.onlinePayment ? (pricing.currency === "USD" ? t("Pay securely with Chapa in US dollars") : t("Pay securely with Chapa in birr")) : t("Online payment isn\u2019t connected yet")}</small></div>
+                <div className="cart-summary"><div><span>{t("Subtotal")}</span><b>{price(cartTotal)}</b></div>{!serviceOnly && shippingRates !== null && (shippingRates.initialPrice > 0 || shippingRates.pricePerKm > 0) && <p className="cart-shipping-note">{shippingRates.pricePerKm > 0 ? t("Shipping is added at checkout: {initial} + {perKm} per km.", { initial: price(shippingRates.initialPrice), perKm: price(shippingRates.pricePerKm) }) : t("Shipping is added at checkout: {initial}.", { initial: price(shippingRates.initialPrice) })}</p>}<p>{customer ? booking ? serviceOnly ? t("Next: who it's for.") : t("Next: who it's for, and your message.") : t("Add their delivery details before placing your order.") : t("Create an account and verify your phone before checkout.")}</p><button type="button" className="button button-dark checkout-button" disabled={(bagEmpty && !booking) || misfits.length > 0} onClick={beginCheckout}>{customer ? booking ? t("Continue") : t("Add delivery details") : t("Sign in to checkout")} <span>↗</span></button><small>{pricing.onlinePayment ? (pricing.currency === "USD" ? t("Pay securely with Chapa in US dollars") : t("Pay securely with Chapa in birr")) : t("Online payment isn\u2019t connected yet")}</small></div>
               </>
             )}
           </aside>
@@ -1217,7 +1226,7 @@ export default function Home() {
               {booking ? (
                 <>
                   <h2 id="checkout-title">{t("Who is this")}<br /><em>{t("service for?")}</em></h2>
-                  <p>{t("The flower or gift waits for them at the service.")}</p>
+                  <p>{serviceOnly ? t("We text them the place, the time and their service code.") : t("The gift waits for them at the service.")}</p>
                 </>
               ) : (
                 <>
@@ -1297,6 +1306,7 @@ export default function Home() {
                 </>}
               </div>
 
+              {!serviceOnly && <>
               <div className="delivery-section-heading gift-attach-heading">
                 <span>02</span><b>{t("Add a private video or voice note")}</b><em>{t("OPTIONAL")}</em>
               </div>
@@ -1312,10 +1322,11 @@ export default function Home() {
               ) : (
                 <button type="button" className="attach-gift-button" onClick={openGiftComposer}>
                   <span className="attach-gift-plus">+</span>
-                  <span><b>{t("Add a message for them")}</b><small>{booking ? t("Record a video or voice note, or send a song. They scan the QR card on the flower to open it.") : t("Record a video or voice note, or send a song. They scan the QR on the parcel to open it.")}</small></span>
+                  <span><b>{t("Add a message for them")}</b><small>{booking ? t("Record a video or voice note, or send a song. They scan the QR card on the gift to open it.") : t("Record a video or voice note, or send a song. They scan the QR on the parcel to open it.")}</small></span>
                   <span className="attach-gift-arrow">↗</span>
                 </button>
               )}
+              </>}
 
               <div className="checkout-order-total checkout-order-part"><span>{cartCount === 1 ? t("1 item") : t("{count} items", { count: cartCount })}</span><b>{price(cartTotal)}</b></div>
               <div className="checkout-order-total checkout-order-part" aria-live="polite">
@@ -1469,7 +1480,7 @@ export default function Home() {
                   </label>}
                   {formError && (mediaFile || selectedSong) && <p className="form-error" role="alert">{formError}</p>}
                   <button className="button button-dark form-submit" type="submit">{t("Review message")} <span>↗</span></button>
-                  <p className="privacy-note">{booking ? t("It opens at the service: they get the flower, scan its QR card and type the code we text to their phone.") : t("It opens only after delivery: they scan the QR card and type the code we text to their phone.")}</p>
+                  <p className="privacy-note">{booking ? t("It opens at the service: they get the gift, scan its QR card and type the code we text to their phone.") : t("It opens only after delivery: they scan the QR card and type the code we text to their phone.")}</p>
                 </form>
               </>
             ) : (
@@ -1481,7 +1492,7 @@ export default function Home() {
                   <b>{[gift.mediaName, gift.songTitle ? `♪ ${gift.songTitle}` : ""].filter(Boolean).join(" + ")}</b>
                   <span>{t("For {name}", { name: gift.recipient || delivery.recipientName || t("your recipient") })}</span>
                   <span>{t("Opens {date}", { date: new Date(gift.unlockAt).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" }) })}</span>
-                  <span>{booking ? t("They open it at the service, with the QR card on the flower") : gift.notifyRecipient === false ? t("No SMS: it stays a complete surprise") : t("We'll text them when it's on its way, with a link to confirm where to deliver it")}</span>
+                  <span>{booking ? t("They open it at the service, with the QR card on the gift") : gift.notifyRecipient === false ? t("No SMS: it stays a complete surprise") : t("We'll text them when it's on its way, with a link to confirm where to deliver it")}</span>
                 </div>
                 <div className="created-actions">
                   <button type="button" className="button button-outline" onClick={() => setGift(null)}>{t("Edit")}</button>

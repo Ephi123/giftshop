@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireRoles } from "../../../lib/server/access";
+import { requireAdmin } from "../../../lib/server/access";
 import { ensureSchema, getDb } from "../../../lib/server/db";
 import { siteOrigin } from "../../../lib/server/payments";
 import { sendSms } from "../../../lib/server/sms";
@@ -17,7 +17,7 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const access = await requireRoles("admin");
+  const access = await requireAdmin("orders");
   if (!access.ok) return access.response;
   const { session } = access;
   const { id } = await context.params;
@@ -78,6 +78,14 @@ export async function PATCH(
         { error: "Delivered orders cannot be edited or reopened." },
         { status: 409 },
       );
+    }
+    // Only a service, no products: there is nothing for a delivery person to bring.
+    if (body.deliveryPersonId || body.status === "Shipped") {
+      const things = await client.query("SELECT 1 FROM order_items WHERE order_id = $1 AND NOT is_service LIMIT 1", [id]);
+      if (!things.rowCount) {
+        await client.query("ROLLBACK");
+        return NextResponse.json({ error: "This order is only a service: there is nothing to deliver." }, { status: 400 });
+      }
     }
     if (body.deliveryPersonId) {
       const driver = await client.query(

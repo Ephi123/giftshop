@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { ChartCard, RankedBars, barPath, niceTicks, useWidth, type BarRow } from "../components/VizCharts";
 import { readApiError } from "../components/form";
 import { analyticsRanges, isSalesAnalytics, type AnalyticsRange, type SalesAnalytics, type SalesPoint } from "../lib/analytics";
 import { HOLIDAY_WINDOW_DAYS, holidayNames } from "../lib/holidays";
@@ -13,59 +14,6 @@ const birr = (value: number) => `${Math.round(value).toLocaleString()} ETB`;
 const count = (value: number) => value.toLocaleString();
 const shortDate = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString([], { month: "short", day: "numeric" });
 const longDate = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString([], { dateStyle: "medium" });
-
-/** Width of an element, kept up to date, so SVG text stays at its real size. */
-function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
-  const ref = useRef<T>(null);
-  const [width, setWidth] = useState(0);
-  useLayoutEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const observer = new ResizeObserver(([entry]) => setWidth(Math.floor(entry.contentRect.width)));
-    observer.observe(element);
-    setWidth(Math.floor(element.getBoundingClientRect().width));
-    return () => observer.disconnect();
-  }, []);
-  return [ref, width];
-}
-
-/** Round axis ticks: 0 and about four steps up to just past the max. */
-function niceTicks(max: number): number[] {
-  if (max <= 0) return [0, 1];
-  const rough = max / 4;
-  const power = 10 ** Math.floor(Math.log10(rough));
-  const step = [1, 2, 2.5, 5, 10].map((m) => m * power).find((s) => s >= rough) ?? 10 * power;
-  const whole = Math.max(1, step);
-  const ticks: number[] = [];
-  for (let value = 0; value < max + whole; value += whole) ticks.push(value);
-  return ticks;
-}
-
-/** A bar with its data end rounded (4px) and its base square on the baseline. */
-function barPath(x: number, y: number, width: number, height: number, horizontal = false): string {
-  const r = Math.min(4, width / 2, height);
-  if (height <= 0 || width <= 0) return "";
-  if (horizontal) {
-    // y..y+width is the bar's thickness; x..x+height its length, rounded at the right.
-    return `M${x},${y} H${x + height - r} Q${x + height},${y} ${x + height},${y + r} V${y + width - r} Q${x + height},${y + width} ${x + height - r},${y + width} H${x} Z`;
-  }
-  return `M${x},${y + height} V${y + r} Q${x},${y} ${x + r},${y} H${x + width - r} Q${x + width},${y} ${x + width},${y + r} V${y + height} Z`;
-}
-
-function ChartCard({ title, subtitle, table, children }: { title: string; subtitle: string; table: ReactNode; children: ReactNode }) {
-  const [asTable, setAsTable] = useState(false);
-  return (
-    <section className="viz-card">
-      <header className="viz-card-head">
-        <div><h3>{title}</h3><p>{subtitle}</p></div>
-        <button type="button" className="viz-table-toggle" aria-pressed={asTable} onClick={() => setAsTable((value) => !value)}>
-          {asTable ? "Show chart" : "Show as table"}
-        </button>
-      </header>
-      {asTable ? <div className="viz-table-wrap">{table}</div> : children}
-    </section>
-  );
-}
 
 function SalesOverTime({ data }: { data: SalesAnalytics }) {
   const [box, width] = useWidth<HTMLDivElement>();
@@ -117,48 +65,6 @@ function SalesOverTime({ data }: { data: SalesAnalytics }) {
           <span><i>Products sold</i> {count(hovered.items)}</span>
           <span><i>Orders</i> {count(hovered.orders)}</span>
           <span><i>Sales</i> {birr(hovered.revenue)}</span>
-        </div>
-      )}
-    </div>
-  );
-}
-
-type BarRow = { key: string; label: string; sublabel?: string; value: number; note: string; tooltip: ReactNode };
-
-function RankedBars({ rows, ariaLabel }: { rows: BarRow[]; ariaLabel: string }) {
-  const [box, width] = useWidth<HTMLDivElement>();
-  const [hover, setHover] = useState<number | null>(null);
-  const labelWidth = Math.min(170, Math.max(110, width * 0.32));
-  const noteWidth = Math.min(150, width * 0.3);
-  const rowHeight = 30;
-  const thickness = 14;
-  const plotWidth = Math.max(10, width - labelWidth - noteWidth - 12);
-  const max = Math.max(...rows.map((row) => row.value), 1);
-  const height = rows.length * rowHeight + 4;
-  const hovered = hover !== null ? rows[hover] : null;
-
-  return (
-    <div className="viz-plot" ref={box} onMouseLeave={() => setHover(null)}>
-      {width > 0 && (
-        <svg width={width} height={height} role="img" aria-label={ariaLabel}>
-          <line className="viz-baseline" x1={labelWidth} x2={labelWidth} y1={0} y2={height} />
-          {rows.map((row, index) => {
-            const top = index * rowHeight + (rowHeight - thickness) / 2;
-            const length = (row.value / max) * plotWidth;
-            return (
-              <g key={row.key}>
-                <text className="viz-label" x={labelWidth - 9} y={top + thickness / 2} dy="0.32em" textAnchor="end">{row.label}</text>
-                {row.value > 0 && <path className={`viz-bar${hover === index ? " active" : ""}`} d={barPath(labelWidth, top, thickness, length, true)} />}
-                <text className="viz-value" x={labelWidth + length + 7} y={top + thickness / 2} dy="0.32em">{row.note}</text>
-                <rect x={0} y={index * rowHeight} width={width} height={rowHeight} fill="transparent" onMouseEnter={() => setHover(index)} />
-              </g>
-            );
-          })}
-        </svg>
-      )}
-      {hovered && hover !== null && (
-        <div className="viz-tooltip" style={{ left: Math.min(labelWidth + 90, width - 90), top: hover * rowHeight + rowHeight + 4 }}>
-          {hovered.tooltip}
         </div>
       )}
     </div>

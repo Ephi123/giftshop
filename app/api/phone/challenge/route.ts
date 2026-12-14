@@ -26,7 +26,7 @@ export async function POST(request: Request) {
 
   let userId: string | undefined;
   if (body.purpose === "profile") {
-    const access = await requireRoles("customer", "admin", "delivery", "service_owner");
+    const access = await requireRoles("customer", "admin", "delivery", "service_owner", "shop_owner");
     if (!access.ok) return access.response;
     userId = access.session.user.id;
   }

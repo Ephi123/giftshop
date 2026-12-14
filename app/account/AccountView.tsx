@@ -13,6 +13,7 @@ import { FieldError, FieldHint, PasswordInput, PasswordStrengthMeter, SubmitButt
 import { customerStorageKey, deliveryMapLink } from "../lib/shop";
 import { bookingTime } from "../lib/services";
 import { Stars } from "../components/ServiceRating";
+import OrderSellers from "../components/OrderSellers";
 import { convertFromEtb, formatForBuyer, formatMoney } from "../lib/money";
 import {
   limits,
@@ -27,11 +28,12 @@ import {
 } from "../lib/validation";
 import type { CustomerAccount, ShopOrder } from "../lib/shop";
 import { formatQuantity, lineTotal } from "../lib/units";
+import { notificationLink, notificationPlace } from "../lib/notificationLinks";
 
 const orderStatuses = ["Placed", "Processing", "Shipped", "Delivered"] as const;
 const maxProfileSourceBytes = 10 * 1024 * 1024;
 const maxProfileImageCharacters = 600_000;
-type AccountNotification = { id: string; orderId: string | null; eventType?: string; message: string; messageAm?: string | null; createdAt: string; readAt: string | null };
+type AccountNotification = { id: string; orderId: string | null; eventType?: string; forRole?: string | null; message: string; messageAm?: string | null; createdAt: string; readAt: string | null };
 
 const notificationIcons: Record<string, string> = {
   order_placed: "✳",
@@ -70,11 +72,12 @@ async function compressProfileImage(file: File): Promise<string> {
 
 function getAccountDestination(returnTo: string | null, roles: readonly string[] = []): string {
   if (returnTo === "checkout") return "/?checkout=1";
-  if (returnTo === "/delivery" || returnTo === "/service-owner" || returnTo === "/account/messages") return returnTo;
+  if (returnTo === "/delivery" || returnTo === "/service-owner" || returnTo === "/shop-owner" || returnTo === "/account/messages") return returnTo;
   if (returnTo && /^\/gift\/[\w-]+$/.test(returnTo)) return returnTo;
   // Delivery accounts can't shop, so their deliveries are their home page.
   if (roles.includes("delivery") && !roles.includes("customer")) return "/delivery";
   if (roles.includes("service_owner") && !roles.includes("customer")) return "/service-owner";
+  if (roles.includes("shop_owner") && !roles.includes("customer")) return "/shop-owner";
   return "/account/orders";
 }
 
@@ -259,6 +262,12 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
         }),
     [customer, orders, selectedOrder],
   );
+
+  // Opened from a notification (?order=…): bring that order into view once the orders are in.
+  useEffect(() => {
+    if (!ordersLoaded || !selectedOrder) return;
+    document.getElementById(`order-${selectedOrder}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [ordersLoaded, selectedOrder]);
 
   async function payAgain(orderId: string) {
     setPayingOrderId(orderId);
@@ -616,6 +625,20 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
     }
   }
 
+  /** Opens what a notification is about: its order on this page, or the page it belongs to. */
+  function openNotification(notification: AccountNotification) {
+    if (!notification.readAt) void markNotificationRead(notification);
+    const link = notificationLink(notification, notificationPlace(notification, session?.user?.roles || []));
+    const target = new URL(link, window.location.href);
+    if (target.pathname === window.location.pathname) {
+      const orderId = target.searchParams.get("order") || "";
+      window.history.replaceState(null, "", link);
+      setSelectedOrder(orderId);
+      return;
+    }
+    window.location.assign(link);
+  }
+
   if (status === "loading") {
     return <main className="portal-shell"><p className="eyebrow">{t("Loading your account…")}</p></main>;
   }
@@ -904,12 +927,13 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
             <section className="account-notifications" aria-label={t("Notifications")}>
               <p className="eyebrow">{t("Notifications")}</p>
               {notifications.map((notification) => (
-                <article className={`account-notification${notification.readAt ? " read" : ""} event-${notification.eventType || "update"}`} key={notification.id}>
+                <article className={`account-notification clickable${notification.readAt ? " read" : ""} event-${notification.eventType || "update"}`} key={notification.id}
+                  role="link" tabIndex={0} onClick={() => openNotification(notification)}
+                  onKeyDown={(event) => { if (event.key === "Enter") openNotification(notification); }}>
                   <span className="notification-icon" aria-hidden="true">{notificationIcons[notification.eventType || ""] || "•"}</span>
                   <p>{(lang === "am" && notification.messageAm) || t(notification.message)}</p>
                   <span>{new Date(notification.createdAt).toLocaleString(dateLocale)}</span>
-                  {notification.eventType === "gift_replied" && <a href="/account/messages">{t("Open the reply")}</a>}
-                  {!notification.readAt && <button type="button" onClick={() => void markNotificationRead(notification)}>{t("Mark read")}</button>}
+                  {!notification.readAt && <button type="button" onClick={(event) => { event.stopPropagation(); void markNotificationRead(notification); }}>{t("Mark read")}</button>}
                 </article>
               ))}
             </section>
@@ -919,7 +943,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
           ) : (
             <div className="customer-order-list">
               {customerOrders.map((order) => (
-                <article className={`customer-order${selectedOrder === order.id ? " selected" : ""}`} key={order.id}>
+                <article className={`customer-order${selectedOrder === order.id ? " selected" : ""}`} key={order.id} id={`order-${order.id}`}>
                   <div className="customer-order-heading">
                     <div><span className="order-number">{order.orderNumber}</span><span className="order-date">{new Date(order.placedAt).toLocaleDateString(dateLocale, { dateStyle: "long" })}</span></div>
                     <span className={`status-pill status-${order.status.toLowerCase()}`}>{t(order.status)}</span>
@@ -951,6 +975,10 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                         ? <span><Stars count={order.service.stars} /> {order.service.ratingLink && <a href={order.service.ratingLink}>{t("Change it")}</a>}</span>
                         : order.service.ratingLink && <a className="button button-outline" href={order.service.ratingLink}>{t("Rate this service")} <span>★</span></a>}
                     </section>
+                  )}
+                  {order.sellers && (
+                    <OrderSellers orderId={order.id} sellers={order.sellers} delivered={order.status === "Delivered"}
+                      placed={order.paymentStatus !== "pending" && order.paymentStatus !== "cancelled"} />
                   )}
                   {order.gift && (
                     <section className="customer-gift-message" aria-label={t("Gift message preview")}>
@@ -1007,7 +1035,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                       {order.delivery.locationConfirmedAt && <span className="route-confirmed-badge">✓ {t("{name} confirmed the delivery location", { name: order.delivery.recipientName.split(" ")[0] })}</span>}
                     </div>
                   )}
-                  {order.status === "Delivered" && <p className="delivered-banner">✓ {order.service ? t("The flower or gift is at {name}.", { name: order.service.businessName }) : t("Delivered and confirmed by {name} with their phone code.", { name: order.delivery?.recipientName || t("the recipient") })}</p>}
+                  {order.status === "Delivered" && <p className="delivered-banner">✓ {order.service ? order.items.some((item) => !item.isService) ? t("The gift is at {name}.", { name: order.service.businessName }) : t("Done at {name}.", { name: order.service.businessName }) : t("Delivered and confirmed by {name} with their phone code.", { name: order.delivery?.recipientName || t("the recipient") })}</p>}
                   {order.trackingNumber && <p className="tracking-info">{t("Carrier tracking:")} <b>{order.trackingNumber}</b></p>}
                   {order.sale && (
                     <div className="customer-order-total customer-order-shipping">

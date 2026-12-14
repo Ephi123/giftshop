@@ -82,6 +82,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     async session({ session, token }) {
       if (!session.user) return session;
       session.user.roles = [];
+      session.user.adminAreas = null;
       session.user.accountStatus = "deleted";
       if (!token.sub) return session;
       const result = await getDb().query<{
@@ -121,8 +122,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       const account = result.rows[0];
       if (account) {
         const validRoles = account.roles.filter(
-          (role): role is "customer" | "admin" | "delivery" | "service_owner" =>
-            role === "customer" || role === "admin" || role === "delivery" || role === "service_owner",
+          (role): role is "customer" | "admin" | "delivery" | "service_owner" | "shop_owner" =>
+            role === "customer" || role === "admin" || role === "delivery" || role === "service_owner" || role === "shop_owner",
         );
         session.user.id = token.sub;
         session.user.name = account.display_name;
@@ -138,6 +139,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         session.user.roles = account.account_status !== "active" || account.must_change_password
           ? []
           : validRoles;
+        if (session.user.roles.includes("admin")) {
+          // No row means a full admin. Before the table exists, nobody has limits yet.
+          const limits = await getDb()
+            .query<{ areas: string[] }>("SELECT areas FROM admin_permissions WHERE user_id = $1", [token.sub])
+            .catch(() => null);
+          session.user.adminAreas = limits?.rows[0]?.areas ?? null;
+        }
       }
       return session;
     },

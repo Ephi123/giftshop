@@ -2,6 +2,7 @@ import { randomBytes, randomUUID, scrypt as scryptCallback } from "node:crypto";
 import { promisify } from "node:util";
 import { NextResponse } from "next/server";
 import { requireRoles } from "../../lib/server/access";
+import { canAdmin } from "../../lib/adminAccess";
 import { isGiftRecord } from "../../lib/gifts";
 import { formatGiftCode } from "../../lib/giftCode";
 import { newGiftCode } from "../../lib/server/giftCode";
@@ -28,6 +29,8 @@ import { loadActiveSale } from "../../lib/server/holidaySale";
 import { quoteShipping } from "../../lib/shipping";
 import { checkBookingTime, ethiopiaTime, isUuid } from "../../lib/services";
 import { addBooking, loadBookableService, ratingPath, textAboutBooking } from "../../lib/server/services";
+import { recordShopSales } from "../../lib/server/shopOwners";
+import { sellersForOrders } from "../../lib/server/trust";
 import { loadShippingRates } from "../../lib/server/shipping";
 
 const scrypt = promisify(scryptCallback);
@@ -238,7 +241,8 @@ export async function GET(request: Request) {
   const access = await requireRoles("admin", "delivery", "customer");
   if (!access.ok) return access.response;
   const { session } = access;
-  const isAdmin = session.user.roles.includes("admin");
+  // An admin whose access doesn't include orders sees only their own, like any customer.
+  const isAdmin = canAdmin(session.user, "orders");
   const isDriver = session.user.roles.includes("delivery");
   const filters = [];
   if (isDriver) {
@@ -254,6 +258,9 @@ export async function GET(request: Request) {
   }
   if (session.user.roles.includes("customer")) {
     filters.push("orders.customer_id = $1");
+  }
+  if (!isAdmin && filters.length === 0) {
+    return NextResponse.json({ error: "Your admin access doesn't include this part of Admin." }, { status: 403 });
   }
   const filter = isAdmin ? "" : `WHERE (${filters.join(" OR ")})`;
   try {
@@ -358,7 +365,11 @@ export async function GET(request: Request) {
         ).catch(() => undefined);
       }
     }
+    // The customer's own orders: the shop owners and service owner in each, to rate or report.
+    const ownOrderIds = orderResult.rows.filter((row) => row.customer_id === session.user.id).map((row) => row.id);
+    const sellersByOrder = await sellersForOrders(ownOrderIds, session.user.id);
     const orders: ShopOrder[] = orderResult.rows.map((row) => ({
+      ...(sellersByOrder.has(row.id) ? { sellers: sellersByOrder.get(row.id) } : {}),
       id: row.id,
       orderNumber: row.order_number,
       placedAt: new Date(row.placed_at).toISOString(),
@@ -452,6 +463,14 @@ export async function GET(request: Request) {
   }
 }
 
+/** With a service, only the products its owner offers with it go in the same order. */
+function offeredOnly(service: { name: string; productIds: string[] }, items: RequestedItem[], packages: unknown[]): string {
+  if (packages.length || items.some((item) => !service.productIds.includes(item.productId))) {
+    return `Only the gifts offered with ${service.name} can be in the same order. Remove the others from your bag, or order them on their own.`;
+  }
+  return "";
+}
+
 export async function POST(request: Request) {
   const access = await requireRoles("customer");
   if (!access.ok) return access.response;
@@ -470,13 +489,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Order details must be valid JSON." }, { status: 400 });
   }
   const packageRequests = parsePackages(body.packages);
-  const items = parseItems(body.items ?? [], Boolean(packageRequests?.length));
   const serviceRequest = parseServiceRequest(body.service);
   if (serviceRequest === "invalid") return NextResponse.json({ error: "Choose the service again." }, { status: 400 });
-  if (serviceRequest && Array.isArray(body.items) && !body.items.length && !packageRequests?.length) {
-    return NextResponse.json({ error: "Add a flower or another gift to go with the service." }, { status: 400 });
-  }
-  if (!items || !packageRequests || (!items.length && !packageRequests.length)) {
+  // A service can be booked on its own: products with it are the customer's choice.
+  const items = parseItems(body.items ?? [], Boolean(packageRequests?.length) || Boolean(serviceRequest));
+  if (!items || !packageRequests || (!items.length && !packageRequests.length && !serviceRequest)) {
     return NextResponse.json({ error: "Your bag is empty or contains an invalid item." }, { status: 400 });
   }
   let deliveryDetails = body.delivery;
@@ -489,7 +506,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Your order couldn't be saved. Please try again in a moment." }, { status: 500 });
     }
     if (!service) return NextResponse.json({ error: "This service is no longer available." }, { status: 409 });
-    // The flower is brought to the service; the customer only says who it's for.
+    const misfit = offeredOnly(service, items, packageRequests);
+    if (misfit) return NextResponse.json({ error: misfit }, { status: 409 });
+    // Any products are brought to the service; the customer only says who it's for.
     const person = (typeof body.delivery === "object" && body.delivery !== null ? body.delivery : {}) as Record<string, unknown>;
     deliveryDetails = {
       recipientName: person.recipientName, phone: person.phone,
@@ -544,9 +563,11 @@ export async function POST(request: Request) {
   void releaseStalePendingOrders(origin).catch(() => undefined);
   const payOnline = chapaConfigured();
   const pricing = await pricingFor(request.headers);
+  // Only a service: nothing to bring, so no shipping.
+  const serviceOnly = Boolean(serviceRequest) && !items.length && !packageRequests.length;
   let shipping;
   try {
-    shipping = quoteShipping(
+    shipping = serviceOnly ? { fee: 0, km: null } : quoteShipping(
       await loadShippingRates(),
       delivery.latitude !== null && delivery.longitude !== null ? { latitude: delivery.latitude, longitude: delivery.longitude } : null,
     );
@@ -597,7 +618,8 @@ export async function POST(request: Request) {
     const service = serviceRequest ? await loadBookableService(serviceRequest.id, client) : null;
     if (serviceRequest) {
       const problem = !service || service.latitude !== delivery.latitude || service.longitude !== delivery.longitude
-        ? "This service is no longer available." : checkBookingTime(service, serviceRequest.date, serviceRequest.time);
+        ? "This service is no longer available."
+        : checkBookingTime(service, serviceRequest.date, serviceRequest.time) || offeredOnly(service, items, packageRequests);
       if (problem) {
         await client.query("ROLLBACK");
         return NextResponse.json({ error: problem }, { status: 409 });
@@ -761,6 +783,8 @@ export async function POST(request: Request) {
         [productId, quantity],
       );
     }
+    // What each shop owner earns from it (their products, on their own or in packages).
+    await recordShopSales(client, orderId, quantities);
     if (gift && giftId) {
       // The gift opens with its gift code now; the old password column gets an unguessable value.
       const passwordHash = await hashGiftPassword(randomBytes(24).toString("base64url"));

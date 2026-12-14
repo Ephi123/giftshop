@@ -1,7 +1,7 @@
 "use client";
 
 import { formatMoney } from "../lib/money";
-import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
+import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { useSession } from "next-auth/react";
 import SiteHeader from "../components/SiteHeader";
@@ -12,9 +12,14 @@ import GiftFitFields from "./GiftFitFields";
 import { checkGiftFit, describeGiftFit, everyone, type GiftFit } from "../lib/giftFinder";
 import PackagesAdmin from "./PackagesAdmin";
 import AdminSales from "./AdminSales";
+import OwnerSales from "./OwnerSales";
+import Withdrawals, { withdrawalKinds } from "./Withdrawals";
+import type { AdminAttention } from "../lib/adminAttention";
 import ShippingAdmin from "./ShippingAdmin";
 import HolidaySaleAdmin from "./HolidaySaleAdmin";
 import ServicesAdmin from "./ServicesAdmin";
+import ShopOwnersAdmin from "./ShopOwnersAdmin";
+import ReportsAdmin from "./ReportsAdmin";
 import { bookingTime } from "../lib/services";
 import ProductMedia from "../components/ProductMedia";
 import ProductPictures, { MAX_VIEWS, pictureFileTypes } from "./ProductPictures";
@@ -40,7 +45,9 @@ import {
   deliveryMapLink,
 } from "../lib/shop";
 import type { OrderStatus, Product, ProductColor, ShopOrder } from "../lib/shop";
+import { adminAreas, canAdmin, isFullAdmin, type AdminArea } from "../lib/adminAccess";
 import { formatQuantity, lineTotal, quantityStep, roundQuantity, soldByKg } from "../lib/units";
+import { notificationLink, notificationPlace } from "../lib/notificationLinks";
 
 type ProductDraft = {
   name: string;
@@ -71,7 +78,7 @@ type OrderDraft = {
 
 type DeliveryAccountDraft = { name: string; email: string; phone: string; password: string };
 type DeliveryPerson = { id: string; name: string; phone: string; active: boolean };
-type AdminUserRole = "customer" | "admin" | "delivery" | "service_owner";
+type AdminUserRole = "customer" | "admin" | "delivery" | "service_owner" | "shop_owner";
 type AdminUser = {
   id: string;
   name: string;
@@ -83,10 +90,22 @@ type AdminUser = {
   deliveryActive: boolean | null;
   createdAt: string;
   roles: AdminUserRole[];
+  /** For an admin: the parts of Admin they may use; null for a full admin. */
+  adminAreas: AdminArea[] | null;
 };
-type AdminUserDraft = { name: string; roles: AdminUserRole[] };
+/** adminAreas left out: unchanged. */
+type AdminUserDraft = { name: string; roles: AdminUserRole[]; adminAreas?: AdminArea[] | null };
 type UserAction = "reset-password" | "suspend" | "restore" | "delete";
-type AdminNotification = { id: string; orderId: string; eventType?: string; message: string; createdAt: string; readAt: string | null };
+// The admin bell's icons: what kind of news it is.
+const adminIcons: Record<string, string> = {
+  order_placed: "✳", order_status_updated: "→", delivery_completed: "✓", gift_opened: "♥", gift_replied: "✉", service_done: "🎀",
+  product_submitted: "🛍", service_submitted: "🎀", shop_documents_submitted: "📄", service_documents_submitted: "📄", documents_submitted: "📄",
+  shop_withdrawal_requested: "💸", service_withdrawal_requested: "💸", withdrawal_requested: "💸",
+  shop_policy_agreed: "✍", service_policy_agreed: "✍", shop_id_flagged: "⚠", service_id_flagged: "⚠",
+  shop_rating_low: "☆", service_rating_low: "☆", shop_sold_out: "📦", owner_reported: "⚑",
+};
+
+type AdminNotification = { id: string; orderId: string | null; eventType?: string; forRole?: string | null; message: string; createdAt: string; readAt: string | null };
 const emptyDraft: ProductDraft = {
   name: "",
   category: "",
@@ -108,6 +127,10 @@ const emptyDeliveryAccount: DeliveryAccountDraft = { name: "", email: "", phone:
 const maxProductImageCharacters = 2_000_000;
 const productsPerPage = 8;
 const usersPerPage = 10;
+type AdminTab = "orders" | "products" | "packages" | "services" | "shop-owners" | "withdrawals" | "reports" | "delivery" | "users" | "sales" | "shipping" | "holiday-sale" | "cards" | "music";
+/** Which part of admin access each tab needs, in the order the tabs are shown. */
+const tabArea: Record<AdminTab, AdminArea> = {orders:"orders", products:"catalog", packages:"catalog", services:"services", "shop-owners":"shops", withdrawals:"shops", reports:"reports", delivery:"orders", users:"users", sales:"sales", shipping:"settings", "holiday-sale":"settings", cards:"catalog", music:"catalog"};
+
 const statuses: Exclude<OrderStatus, "Delivered">[] = ["Placed", "Processing", "Shipped"];
 
 function draftFromProduct(product: Product): ProductDraft {
@@ -161,7 +184,46 @@ export default function AdminPage() {
   const [temporaryPassword, setTemporaryPassword] = useState<{ userId: string; value: string } | null>(null);
   const [siteOrigin, setSiteOrigin] = useState("");
   const [orderDrafts, setOrderDrafts] = useState<Record<string, OrderDraft>>({});
-  const [activeTab, setActiveTab] = useState<"products" | "packages" | "orders" | "delivery" | "users" | "cards" | "music" | "sales" | "shipping" | "holiday-sale" | "services">("orders");
+  const [activeTab, setActiveTab] = useState<AdminTab>("orders");
+  // A limited admin sees only the parts of Admin they were given.
+  // Withdrawals: shop owners' ones need the shops part, service owners' ones the services part.
+  const allowedTab = (tab: AdminTab) => tab === "withdrawals"
+    ? canAdmin(session?.user, "shops") || canAdmin(session?.user, "services")
+    : canAdmin(session?.user, tabArea[tab]);
+  const can = (area: AdminArea) => canAdmin(session?.user, area);
+  const firstTab = (Object.keys(tabArea) as AdminTab[]).find(allowedTab);
+  useEffect(() => {
+    if (firstTab && !allowedTab(activeTab)) setActiveTab(firstTab);
+  });
+  // What waits for an admin: the "Needs you" counts and the numbers on the tabs. Checked again
+  // every 30 seconds, when the tab changes, when the window comes back, and after each action.
+  const [attention, setAttention] = useState<AdminAttention>({});
+  const loadAttention = useCallback(() => {
+    void fetch("/api/admin/attention", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() as Promise<AdminAttention> : null))
+      .then((counts) => { if (counts) setAttention(counts); })
+      .catch(() => undefined);
+  }, []);
+  const isAdminUser = Boolean(session?.user?.roles?.includes("admin"));
+  useEffect(() => {
+    if (!isAdminUser) return;
+    loadAttention();
+    const timer = window.setInterval(loadAttention, 30_000);
+    window.addEventListener("focus", loadAttention);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", loadAttention); };
+  }, [isAdminUser, loadAttention, activeTab]);
+  const sum = (...values: (number | undefined)[]) => values.reduce<number>((total, value) => total + (value ?? 0), 0);
+  const openReports = attention.reportsOpen ?? 0;
+  const waitingWithdrawals = sum(attention.shopWithdrawals, attention.serviceWithdrawals);
+  const needs: { key: string; label: string; count: number; tab: AdminTab }[] = [
+    ...(attention.servicesWaiting !== undefined ? [{ key: "services", label: "Services to approve", count: attention.servicesWaiting, tab: "services" as const }] : []),
+    ...(attention.servicePapers !== undefined ? [{ key: "service-papers", label: "Service owners' papers", count: attention.servicePapers, tab: "services" as const }] : []),
+    ...(attention.productsWaiting !== undefined ? [{ key: "products", label: "Shop products to approve", count: attention.productsWaiting, tab: "shop-owners" as const }] : []),
+    ...(attention.shopPapers !== undefined ? [{ key: "shop-papers", label: "Shop owners' papers", count: attention.shopPapers, tab: "shop-owners" as const }] : []),
+    ...(attention.shopWithdrawals !== undefined || attention.serviceWithdrawals !== undefined ? [{ key: "withdrawals", label: "Withdrawals to send", count: waitingWithdrawals, tab: "withdrawals" as const }] : []),
+    ...(attention.reportsOpen !== undefined ? [{ key: "reports", label: "Reports to answer", count: openReports, tab: "reports" as const }] : []),
+  ];
+  const needsTotal = needs.reduce((total, item) => total + item.count, 0);
   const [productPage, setProductPage] = useState(1);
   const [printingOrderId, setPrintingOrderId] = useState("");
   // Orders whose live tracking panel is open.
@@ -208,6 +270,22 @@ export default function AdminPage() {
   const [productStock, setProductStock] = useState<"all" | "low" | "out">("all");
   const [orderSearch, setOrderSearch] = useState("");
   const [orderPayment, setOrderPayment] = useState<"all" | "paid" | "unpaid" | "pending" | "cancelled">("all");
+  // The order a notification (or a ?order= link) asked to show; found once the orders are in.
+  const [focusOrder, setFocusOrder] = useState("");
+  // Arriving from a notification pop-up (/admin?tab=…&order=…): open that place once signed in.
+  const adminReady = authStatus === "authenticated" && Boolean(session?.user?.roles.includes("admin"));
+  useEffect(() => {
+    if (adminReady) showAdminPlace(new URL(window.location.href).searchParams);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [adminReady]);
+  useEffect(() => {
+    if (!focusOrder) return;
+    const order = orders.find((item) => item.id === focusOrder);
+    if (!order) return;
+    setOrderSearch(order.orderNumber);
+    setFocusOrder("");
+    window.setTimeout(() => document.getElementById(`admin-order-${order.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  }, [focusOrder, orders]);
   const [userSearch, setUserSearch] = useState("");
   const [userQuery, setUserQuery] = useState(""); // what the users list was last searched for
   const [userRole, setUserRole] = useState<"" | AdminUserRole>("");
@@ -270,7 +348,7 @@ export default function AdminPage() {
   useEffect(() => {
     setSiteOrigin(window.location.origin);
     if (authStatus !== "authenticated" || !session?.user?.roles.includes("admin")) return;
-    void fetch("/api/products?admin=1")
+    if (canAdmin(session.user, "catalog")) void fetch("/api/products?admin=1")
       .then(async (response) => {
         const result: unknown = await response.json();
         if (!response.ok) {
@@ -287,7 +365,7 @@ export default function AdminPage() {
       .catch((loadError: unknown) => {
         setError(loadError instanceof Error ? loadError.message : "The product catalog could not be loaded.");
       });
-    void fetch("/api/orders")
+    if (canAdmin(session.user, "orders")) void fetch("/api/orders")
       .then(async (response) => {
         const result: unknown = await response.json();
         if (!response.ok) throw new Error("Orders could not be loaded.");
@@ -297,7 +375,7 @@ export default function AdminPage() {
       .catch((loadError: unknown) => {
         setError(loadError instanceof Error ? loadError.message : "Orders could not be loaded.");
       });
-    void fetch("/api/delivery/people")
+    if (canAdmin(session.user, "orders")) void fetch("/api/delivery/people")
       .then(async (response) => {
         const result: unknown = await response.json();
         if (!response.ok) throw new Error("Delivery people could not be loaded.");
@@ -337,6 +415,7 @@ export default function AdminPage() {
         const latest = result as AdminNotification[];
         if (latest[0]?.id === newestNotification) return;
         setNotifications(latest);
+        if (!canAdmin(session?.user, "orders")) return;
         const refreshed = await fetch("/api/orders", { cache: "no-store" });
         const nextOrders: unknown = await refreshed.json();
         if (refreshed.ok && Array.isArray(nextOrders)) setOrders(nextOrders as ShopOrder[]);
@@ -734,7 +813,11 @@ export default function AdminPage() {
       const response = await fetch("/api/admin/users", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: user.id, ...userDraft }),
+        body: JSON.stringify({
+          userId: user.id, name: userDraft.name, roles: userDraft.roles,
+          // Only a full admin may send admin access; a new admin with no choice is a full admin.
+          ...(isFullAdmin(session?.user) && userDraft.roles.includes("admin") && userDraft.adminAreas !== undefined ? { adminAreas: userDraft.adminAreas } : {}),
+        }),
       });
       const result: unknown = await response.json();
       if (!response.ok) {
@@ -746,6 +829,7 @@ export default function AdminPage() {
         ...user,
         name: userDraft.name.trim(),
         roles: userDraft.roles,
+        adminAreas: !userDraft.roles.includes("admin") ? null : userDraft.adminAreas !== undefined ? userDraft.adminAreas : user.roles.includes("admin") ? user.adminAreas : null,
         deliveryActive: userDraft.roles.includes("delivery"),
       };
       setUsers((current) => current.map((item) => item.id === user.id ? updatedUser : item));
@@ -825,6 +909,33 @@ export default function AdminPage() {
     }
   }
 
+  /** Opens the place an admin address (/admin?tab=…&order=…) points to, without leaving the page. */
+  function showAdminPlace(params: URLSearchParams) {
+    const tab = params.get("tab") as AdminTab | null;
+    const orderId = params.get("order");
+    if (tab && tab in tabArea && allowedTab(tab)) setActiveTab(tab);
+    if (orderId) {
+      setActiveTab("orders");
+      setOrderFilter("all");
+      setOrderPayment("all");
+      setFocusOrder(orderId);
+    }
+  }
+
+  /** Opens what a notification is about: its tab or order here, or the page it belongs to. */
+  function openAdminNotification(notification: AdminNotification) {
+    if (!notification.readAt) void markAdminNotificationRead(notification);
+    const link = notificationLink(notification, notificationPlace(notification, session?.user?.roles || []));
+    const target = new URL(link, window.location.href);
+    if (target.pathname !== window.location.pathname) {
+      window.location.assign(link);
+      return;
+    }
+    window.history.replaceState(null, "", link);
+    showAdminPlace(target.searchParams);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   async function markAdminNotificationRead(notification: AdminNotification) {
     try {
       const response = await fetch("/api/notifications", {
@@ -877,28 +988,46 @@ export default function AdminPage() {
         <p className="eyebrow"><span className="eyebrow-mark">✳</span> Shop management</p>
         <h1>Good things,<br /><em>behind the scenes.</em></h1>
         <p>Manage the product catalog, orders, stock, and delivery assignments.</p>
-        <div className="admin-stats">
-          <div><b>{orders.filter((order) => order.status === "Placed").length}</b><span>New orders</span></div>
-          <div><b>{orders.filter((order) => order.status === "Processing" || order.status === "Shipped").length}</b><span>In progress</span></div>
-          <div><b>{orders.filter((order) => order.status === "Delivered").length}</b><span>Delivered</span></div>
-          <div><b>{products.filter((product) => getProductStock(product) <= 3).length}</b><span>Low stock</span></div>
-        </div>
+        {(can("orders") || can("catalog")) && <div className="admin-stats">
+          {can("orders") && <>
+            <div><b>{orders.filter((order) => order.status === "Placed").length}</b><span>New orders</span></div>
+            <div><b>{orders.filter((order) => order.status === "Processing" || order.status === "Shipped").length}</b><span>In progress</span></div>
+            <div><b>{orders.filter((order) => order.status === "Delivered").length}</b><span>Delivered</span></div>
+          </>}
+          {can("catalog") && <div><b>{products.filter((product) => getProductStock(product) <= 3).length}</b><span>Low stock</span></div>}
+        </div>}
+        {needs.length > 0 && (
+          <div className="admin-needs" aria-label="Needs you">
+            <p className="eyebrow">{needsTotal ? `Needs you · ${needsTotal}` : "Nothing waiting for you"}</p>
+            <div>
+              {needs.map((item) => (
+                <button type="button" key={item.key} className={item.count ? "waiting" : ""} onClick={() => setActiveTab(item.tab)}>
+                  <b>{item.count}</b><span>{item.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {session.user.adminAreas && <p className="admin-limited">Your admin access: {adminAreas.filter((area) => session.user.adminAreas?.includes(area.id)).map((area) => area.label).join(" · ")}</p>}
       </section>
 
       <section className="admin-workspace">
         <div className="admin-toolbar">
           <div className="admin-tabs" role="tablist" aria-label="Admin sections">
-            <button type="button" className={activeTab === "orders" ? "selected" : ""} onClick={() => setActiveTab("orders")} role="tab" aria-selected={activeTab === "orders"}>Orders <span>{orders.length}</span></button>
-            <button type="button" className={activeTab === "products" ? "selected" : ""} onClick={() => setActiveTab("products")} role="tab" aria-selected={activeTab === "products"}>Products <span>{products.length}</span></button>
-            <button type="button" className={activeTab === "packages" ? "selected" : ""} onClick={() => setActiveTab("packages")} role="tab" aria-selected={activeTab === "packages"}>Packages</button>
-            <button type="button" className={activeTab === "services" ? "selected" : ""} onClick={() => setActiveTab("services")} role="tab" aria-selected={activeTab === "services"}>Services</button>
-            <button type="button" className={activeTab === "delivery" ? "selected" : ""} onClick={() => setActiveTab("delivery")} role="tab" aria-selected={activeTab === "delivery"}>Delivery people <span>{deliveryPeople.filter((person) => !person.active).length}</span></button>
-            <button type="button" className={activeTab === "users" ? "selected" : ""} onClick={() => { setUserPage(1); setActiveTab("users"); }} role="tab" aria-selected={activeTab === "users"}>Users <span>{usersTotal}</span></button>
-            <button type="button" className={activeTab === "sales" ? "selected" : ""} onClick={() => setActiveTab("sales")} role="tab" aria-selected={activeTab === "sales"}>Sales</button>
-            <button type="button" className={activeTab === "shipping" ? "selected" : ""} onClick={() => setActiveTab("shipping")} role="tab" aria-selected={activeTab === "shipping"}>Shipping</button>
-            <button type="button" className={activeTab === "holiday-sale" ? "selected" : ""} onClick={() => setActiveTab("holiday-sale")} role="tab" aria-selected={activeTab === "holiday-sale"}>Holiday sale</button>
-            <button type="button" className={activeTab === "cards" ? "selected" : ""} onClick={() => setActiveTab("cards")} role="tab" aria-selected={activeTab === "cards"}>Word cards</button>
-            <button type="button" className={activeTab === "music" ? "selected" : ""} onClick={() => setActiveTab("music")} role="tab" aria-selected={activeTab === "music"}>Music cards</button>
+            {allowedTab("orders") && <button type="button" className={activeTab === "orders" ? "selected" : ""} onClick={() => setActiveTab("orders")} role="tab" aria-selected={activeTab === "orders"}>Orders <span>{orders.length}</span></button>}
+            {allowedTab("products") && <button type="button" className={activeTab === "products" ? "selected" : ""} onClick={() => setActiveTab("products")} role="tab" aria-selected={activeTab === "products"}>Products <span>{products.length}</span></button>}
+            {allowedTab("packages") && <button type="button" className={activeTab === "packages" ? "selected" : ""} onClick={() => setActiveTab("packages")} role="tab" aria-selected={activeTab === "packages"}>Packages</button>}
+            {allowedTab("services") && <button type="button" className={activeTab === "services" ? "selected" : ""} onClick={() => setActiveTab("services")} role="tab" aria-selected={activeTab === "services"}>Services <span>{sum(attention.servicesWaiting, attention.servicePapers)}</span></button>}
+            {allowedTab("shop-owners") && <button type="button" className={activeTab === "shop-owners" ? "selected" : ""} onClick={() => setActiveTab("shop-owners")} role="tab" aria-selected={activeTab === "shop-owners"}>Shop owners <span>{sum(attention.productsWaiting, attention.shopPapers)}</span></button>}
+            {allowedTab("withdrawals") && <button type="button" className={activeTab === "withdrawals" ? "selected" : ""} onClick={() => setActiveTab("withdrawals")} role="tab" aria-selected={activeTab === "withdrawals"}>Withdrawals <span>{waitingWithdrawals}</span></button>}
+            {allowedTab("reports") && <button type="button" className={activeTab === "reports" ? "selected" : ""} onClick={() => setActiveTab("reports")} role="tab" aria-selected={activeTab === "reports"}>Reports <span>{openReports}</span></button>}
+            {allowedTab("delivery") && <button type="button" className={activeTab === "delivery" ? "selected" : ""} onClick={() => setActiveTab("delivery")} role="tab" aria-selected={activeTab === "delivery"}>Delivery people <span>{deliveryPeople.filter((person) => !person.active).length}</span></button>}
+            {allowedTab("users") && <button type="button" className={activeTab === "users" ? "selected" : ""} onClick={() => { setUserPage(1); setActiveTab("users"); }} role="tab" aria-selected={activeTab === "users"}>Users <span>{usersTotal}</span></button>}
+            {allowedTab("sales") && <button type="button" className={activeTab === "sales" ? "selected" : ""} onClick={() => setActiveTab("sales")} role="tab" aria-selected={activeTab === "sales"}>Sales</button>}
+            {allowedTab("shipping") && <button type="button" className={activeTab === "shipping" ? "selected" : ""} onClick={() => setActiveTab("shipping")} role="tab" aria-selected={activeTab === "shipping"}>Shipping</button>}
+            {allowedTab("holiday-sale") && <button type="button" className={activeTab === "holiday-sale" ? "selected" : ""} onClick={() => setActiveTab("holiday-sale")} role="tab" aria-selected={activeTab === "holiday-sale"}>Holiday sale</button>}
+            {allowedTab("cards") && <button type="button" className={activeTab === "cards" ? "selected" : ""} onClick={() => setActiveTab("cards")} role="tab" aria-selected={activeTab === "cards"}>Word cards</button>}
+            {allowedTab("music") && <button type="button" className={activeTab === "music" ? "selected" : ""} onClick={() => setActiveTab("music")} role="tab" aria-selected={activeTab === "music"}>Music cards</button>}
           </div>
           {activeTab === "products" && <button type="button" className="button button-dark" onClick={startNewProduct}>Add a product <span>+</span></button>}
         </div>
@@ -1125,7 +1254,10 @@ export default function AdminPage() {
         ) : activeTab === "music" ? (
           <MusicCardsAdmin />
         ) : activeTab === "sales" ? (
-          <AdminSales />
+          <>
+            <AdminSales />
+            <OwnerSales />
+          </>
         ) : activeTab === "shipping" ? (
           <ShippingAdmin />
         ) : activeTab === "holiday-sale" ? (
@@ -1143,6 +1275,7 @@ export default function AdminPage() {
                 <option value="customer">Customers</option>
                 <option value="delivery">Delivery people</option>
                 <option value="service_owner">Service owners</option>
+                <option value="shop_owner">Shop owners</option>
                 <option value="admin">Admins</option>
               </select>
               {(userSearch || userRole) && <button type="button" className="text-button" onClick={() => { setUserSearch(""); setUserQuery(""); setUserRole(""); setUserPage(1); }}>Clear</button>}
@@ -1157,12 +1290,17 @@ export default function AdminPage() {
                   const userDraft = userDrafts[user.id] || { name: user.name, roles: user.roles };
                   const rolesChanged = userDraft.roles.length !== user.roles.length ||
                     userDraft.roles.some((role) => !user.roles.includes(role));
-                  const hasChanges = userDraft.name.trim() !== user.name || rolesChanged;
+                  const draftAreas = userDraft.adminAreas !== undefined ? userDraft.adminAreas : user.adminAreas;
+                  const areasChanged = userDraft.roles.includes("admin") && JSON.stringify(draftAreas) !== JSON.stringify(user.roles.includes("admin") ? user.adminAreas : null);
+                  const hasChanges = userDraft.name.trim() !== user.name || rolesChanged || areasChanged;
+                  // Only a full admin changes an admin's account.
+                  const locked = user.roles.includes("admin") && !isFullAdmin(session.user);
+                  const setAreas = (areas: AdminArea[] | null) => setUserDrafts((current) => ({ ...current, [user.id]: { ...(current[user.id] || userDraft), adminAreas: areas } }));
                   return (
                     <article className="admin-user-card" key={user.id}>
                       <div className="admin-user-details">
                         <div className="admin-user-title">
-                          <div><h3>{user.name}</h3><span>{user.roles.length ? user.roles.join(" · ") : "No access role"}</span></div>
+                          <div><h3>{user.name}</h3><span>{user.roles.length ? user.roles.join(" · ") : "No access role"}{user.roles.includes("admin") && (user.adminAreas ? ` (limited: ${adminAreas.filter((area) => user.adminAreas?.includes(area.id)).map((area) => area.label).join(", ")})` : " (full)")}</span></div>
                           <div className="admin-user-badges">
                             <span className={`admin-user-status status-${user.status}`}>{user.status}</span>
                             {user.mustChangePassword && <span className="admin-user-password-warning">Password change required</span>}
@@ -1180,7 +1318,8 @@ export default function AdminPage() {
                             <span>Copy it now and share it privately. It will not be shown again after leaving this page.</span>
                           </div>
                         )}
-                        {user.status !== "deleted" && (
+                        {locked && <p className="admin-user-locked">Only a full admin can change an admin&apos;s account.</p>}
+                        {user.status !== "deleted" && !locked && (
                           <div className="admin-user-actions">
                             <button type="button" disabled={userActionId === user.id} onClick={() => void performUserAction(user, "reset-password")}>
                               Reset password
@@ -1210,7 +1349,7 @@ export default function AdminPage() {
                           <input
                             value={userDraft.name}
                             maxLength={70}
-                            disabled={user.status === "deleted"}
+                            disabled={user.status === "deleted" || locked}
                             onChange={(event) => setUserDrafts((current) => ({
                               ...current,
                               [user.id]: { ...userDraft, name: event.target.value },
@@ -1220,15 +1359,19 @@ export default function AdminPage() {
                         <fieldset className="admin-user-roles">
                           <legend>Account access</legend>
                           {([
-                            "customer", "admin", "delivery",
+                            "customer",
+                            // Only a full admin gives admin access.
+                            ...(isFullAdmin(session.user) || user.roles.includes("admin") ? ["admin" as const] : []),
+                            "delivery",
                             // Given with the business details in the Services tab; here it can only be taken away.
                             ...(user.roles.includes("service_owner") ? ["service_owner" as const] : []),
+                            ...(user.roles.includes("shop_owner") ? ["shop_owner" as const] : []),
                           ] as const).map((role) => (
                             <label key={role}>
                               <input
                                 type="checkbox"
                                 checked={userDraft.roles.includes(role)}
-                                disabled={user.status === "deleted"}
+                                disabled={user.status === "deleted" || locked}
                                 onChange={(event) => setUserDrafts((current) => {
                                   const currentDraft = current[user.id] || userDraft;
                                   const nextRoles = event.target.checked
@@ -1237,15 +1380,38 @@ export default function AdminPage() {
                                   return { ...current, [user.id]: { ...currentDraft, roles: nextRoles } };
                                 })}
                               />
-                              {role === "admin" ? "Administrator" : role === "delivery" ? "Delivery" : role === "service_owner" ? "Service owner" : "Customer"}
+                              {role === "admin" ? "Administrator" : role === "delivery" ? "Delivery" : role === "service_owner" ? "Service owner" : role === "shop_owner" ? "Shop owner" : "Customer"}
                             </label>
                           ))}
                         </fieldset>
+                        {userDraft.roles.includes("admin") && isFullAdmin(session.user) && (
+                          <fieldset className="admin-user-areas">
+                            <legend>Admin access</legend>
+                            <label><input type="radio" name={`areas-${user.id}`} checked={draftAreas === null} disabled={user.status === "deleted"} onChange={() => setAreas(null)} />
+                              <span><b>Full admin</b><small>Everything, including giving others admin access</small></span></label>
+                            <label><input type="radio" name={`areas-${user.id}`} checked={draftAreas !== null} disabled={user.status === "deleted" || user.id === session.user.id} onChange={() => setAreas(draftAreas || ["orders"])} />
+                              <span><b>Only these parts</b><small>{user.id === session.user.id ? "Another full admin can limit you" : "They see only the parts you tick"}</small></span></label>
+                            {draftAreas !== null && (
+                              <div className="admin-area-list">
+                                {adminAreas.map((area) => (
+                                  <label key={area.id}>
+                                    <input type="checkbox" checked={draftAreas.includes(area.id)} disabled={user.status === "deleted"}
+                                      onChange={(event) => {
+                                        const next = event.target.checked ? [...draftAreas, area.id] : draftAreas.filter((item) => item !== area.id);
+                                        if (next.length) setAreas(adminAreas.map((item) => item.id).filter((id) => next.includes(id)));
+                                      }} />
+                                    <span><b>{area.label}</b><small>{area.hint}</small></span>
+                                  </label>
+                                ))}
+                              </div>
+                            )}
+                          </fieldset>
+                        )}
                         {userErrors[user.id] && <span className="field-error" role="alert">{userErrors[user.id]}</span>}
                         <button
                           type="button"
                           className="button button-dark"
-                          disabled={!hasChanges || user.status === "deleted" || savingUserId === user.id}
+                          disabled={!hasChanges || user.status === "deleted" || savingUserId === user.id || locked}
                           onClick={() => void saveUser(user)}
                         >
                           {savingUserId === user.id ? "Saving…" : "Save user changes"} <span>→</span>
@@ -1290,7 +1456,13 @@ export default function AdminPage() {
             </nav>
           </section>
         ) : activeTab === "services" ? (
-          <ServicesAdmin />
+          <ServicesAdmin onChange={loadAttention} />
+        ) : activeTab === "shop-owners" ? (
+          <ShopOwnersAdmin onChange={loadAttention} />
+        ) : activeTab === "withdrawals" ? (
+          <Withdrawals kinds={withdrawalKinds(session?.user)} onCount={loadAttention} />
+        ) : activeTab === "reports" ? (
+          <ReportsAdmin onCount={loadAttention} />
         ) : activeTab === "delivery" ? (
           <div className="admin-delivery-people">
             <form className="delivery-account-form" onSubmit={(event) => void createDeliveryPerson(event)} noValidate>
@@ -1350,10 +1522,12 @@ export default function AdminPage() {
                 <p className="eyebrow">Notifications · {notifications.filter((item) => !item.readAt).length} unread</p>
               </div>
               {notifications.slice(0, 8).map((notification) => (
-                <article className={`account-notification${notification.readAt ? " read" : ""} event-${notification.eventType || "update"}`} key={notification.id}>
-                  <span className="notification-icon" aria-hidden="true">{{ order_placed: "✳", order_status_updated: "→", delivery_completed: "✓", gift_opened: "♥", gift_replied: "✉", service_done: "🎀" }[notification.eventType || ""] || "•"}</span>
+                <article className={`account-notification clickable${notification.readAt ? " read" : ""} event-${notification.eventType || "update"}`} key={notification.id}
+                  role="link" tabIndex={0} onClick={() => openAdminNotification(notification)}
+                  onKeyDown={(event) => { if (event.key === "Enter") openAdminNotification(notification); }}>
+                  <span className="notification-icon" aria-hidden="true">{adminIcons[notification.eventType || ""] || "•"}</span>
                   <p>{notification.message}</p><span>{new Date(notification.createdAt).toLocaleString()}</span>
-                  {!notification.readAt && <button type="button" onClick={() => void markAdminNotificationRead(notification)}>Mark read</button>}
+                  {!notification.readAt && <button type="button" onClick={(event) => { event.stopPropagation(); void markAdminNotificationRead(notification); }}>Mark read</button>}
                 </article>
               ))}
             </section>
@@ -1389,7 +1563,7 @@ export default function AdminPage() {
               const changes = getOrderDraft(order);
               const total = Math.round((order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), 0) + (order.shippingFee ?? 0)) * 100) / 100;
               return (
-                <article className="admin-order-card" key={order.id}>
+                <article className="admin-order-card" key={order.id} id={`admin-order-${order.id}`}>
                   <div className="admin-order-main">
                     <div className="admin-order-heading">
                       <div><p className="eyebrow">Order received</p><h2>{order.orderNumber}</h2><span>{new Date(order.placedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</span></div>
@@ -1417,7 +1591,7 @@ export default function AdminPage() {
                     )}
                     {order.delivery && (
                       <div className="admin-delivery-details">
-                        <p className="eyebrow">{order.service ? "Bring the flower or products to" : "Deliver to"}</p>
+                        <p className="eyebrow">{order.service ? order.items.some((item) => !item.isService) ? "Bring the products to" : "The service is at (nothing to deliver)" : "Deliver to"}</p>
                         <b>{order.service?.businessName ?? order.delivery.recipientName}</b>
                         <span>{order.service?.businessPhone || order.delivery.phone}</span>
                         <address>
@@ -1451,7 +1625,9 @@ export default function AdminPage() {
                       <div className="admin-order-total"><span>Total</span><b>{formatPrice(total)}</b></div>
                     </div>
                     {order.status === "Delivered" ? (
-                      <p className="delivery-complete-note">{order.service ? "The flower or products are with the service. Order updates are locked." : "Recipient confirmed delivery. Order updates are locked."}</p>
+                      <p className="delivery-complete-note">{order.service ? "The service is finished. Order updates are locked." : "Recipient confirmed delivery. Order updates are locked."}</p>
+                    ) : order.service && !order.items.some((item) => !item.isService) ? (
+                      <p className="delivery-complete-note">Only the service, no products: nothing to deliver. The order is finished when {order.service.businessName} types the service code.</p>
                     ) : <div className="delivery-editor">
                       <label className="field-label">Delivery status
                         <select value={changes.status} aria-invalid={orderErrors[order.id]?.status ? true : undefined} onChange={(event) => setOrderDrafts({ ...orderDrafts, [order.id]: { ...changes, status: event.target.value as OrderDraft["status"] } })}>

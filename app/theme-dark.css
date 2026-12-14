@@ -578,6 +578,74 @@ html[data-theme="dark"] .admin-user-roles label {
 html[data-theme="dark"] .admin-user-roles input {
     accent-color: #7f977b
 }
+html[data-theme="dark"] .seller-policy {
+    border: 1px solid #22221d;
+    background: #1b201c
+}
+html[data-theme="dark"] .seller-policy > p {
+    color: #879089
+}
+html[data-theme="dark"] .seller-policy-text section {
+    background: #171612
+}
+html[data-theme="dark"] .seller-policy-text h3 span {
+    color: #141815
+}
+html[data-theme="dark"] .seller-policy-text ul {
+    color: #aab3a9
+}
+html[data-theme="dark"] .seller-policy-agree {
+    border: 1px solid #282d23;
+    background: #1e231f
+}
+html[data-theme="dark"] .seller-policy-agree input {
+    accent-color: #7f977b
+}
+html[data-theme="dark"] .seller-policy-read {
+    border: 1px solid #22221d;
+    background: #1b201c
+}
+html[data-theme="dark"] .ai-id-check {
+    border: 1px solid #262620;
+    background: #141411;
+    color: #aab3a9
+}
+html[data-theme="dark"] .ai-id-check.verdict-looks-real {
+    border-left-color: #649067
+}
+html[data-theme="dark"] .ai-id-check.verdict-doubtful {
+    border-left-color: #d49d42
+}
+html[data-theme="dark"] .ai-id-check.verdict-not-an-id {
+    border-left-color: #c95b4d
+}
+html[data-theme="dark"] .ai-id-check small {
+    color: #7e847c
+}
+html[data-theme="dark"] .admin-user-areas {
+    border-top: 1px solid #1f1e19
+}
+html[data-theme="dark"] .admin-user-areas legend {
+    color: #6f736b
+}
+html[data-theme="dark"] .admin-user-areas label {
+    color: #99a197
+}
+html[data-theme="dark"] .admin-user-areas input {
+    accent-color: #7f977b
+}
+html[data-theme="dark"] .admin-user-areas small {
+    color: #676c62
+}
+html[data-theme="dark"] .admin-area-list {
+    background: #171612
+}
+html[data-theme="dark"] .admin-user-locked {
+    color: #9c7d4d
+}
+html[data-theme="dark"] .admin-limited {
+    color: #899085
+}
 html[data-theme="dark"] .admin-users-loading {
     color: #74796f
 }
@@ -2507,7 +2575,17 @@ html[data-theme="dark"] .service-review-price input {
     background: #1e231f;
     color: #bdc5bc
 }
-html[data-theme="dark"] .service-fee-editor input {
+html[data-theme="dark"] .service-fee-box {
+    border: 1px solid #262822;
+    background: #11100e
+}
+html[data-theme="dark"] .service-fee-box label {
+    color: #bdc5bc
+}
+html[data-theme="dark"] .service-fee-box small {
+    color: #879089
+}
+html[data-theme="dark"] .service-fee-box input {
     border: 1px solid #262822;
     background: #1e231f;
     color: #bdc5bc
@@ -2519,4 +2597,233 @@ html[data-theme="dark"] .service-approve-all input {
     border: 1px solid #262822;
     background: #1e231f;
     color: #bdc5bc
+}
+html[data-theme="dark"] .optional-tag {
+    color: #6f756e
+}
+html[data-theme="dark"] .service-booking > .service-bag-note {
+    background: #18140a;
+    color: #b09767
+}
+html[data-theme="dark"] .service-booking-total {
+    border-top: 1px solid #1e1e1a;
+    color: #879089
+}
+html[data-theme="dark"] .service-booking-total b {
+    color: #bdc5bc
+}
+html[data-theme="dark"] .service-product-search {
+    border: 1px solid #22231e;
+    background: #11100e;
+    color: #bdc5bc
+}
+html[data-theme="dark"] .shop-percent {
+    color: #879089
+}
+html[data-theme="dark"] .shop-charge-bands p {
+    background: #181713
+}
+html[data-theme="dark"] .shop-charge-bands p > b {
+    color: #bdc5bc
+}
+html[data-theme="dark"] .shop-charge-input i {
+    color: #879089
+}
+html[data-theme="dark"] .shop-stock label {
+    color: #879089
+}
+html[data-theme="dark"] .shop-stock input {
+    border: 1px solid #22231e;
+    background: #11100e;
+    color: #bdc5bc
+}
+html[data-theme="dark"] .shop-withdrawal {
+    border: 1px solid #242118;
+    background: #0f0e0c
+}
+html[data-theme="dark"] .shop-withdrawal small {
+    color: #879089
+}
+html[data-theme="dark"] .withdrawal-sent-form {
+    background: #171612
+}
+html[data-theme="dark"] .withdrawal-bill-preview {
+    border: 1px solid #22221d;
+    background: #1e231f
+}
+html[data-theme="dark"] .withdrawal-ref {
+    color: #879089
+}
+html[data-theme="dark"] .shop-kinds-list li {
+    border: 1px solid #242118;
+    background: #0f0e0c
+}
+html[data-theme="dark"] .shop-kinds-list small {
+    color: #879089
+}
+html[data-theme="dark"] .shop-kinds .shop-kind-rename input {
+    border: 1px solid #22231e;
+    background: #11100e;
+    color: #bdc5bc
+}
+html[data-theme="dark"] .detail-seller {
+    color: #98a29a
+}
+html[data-theme="dark"] .order-seller {
+    border: 1px solid #22221d;
+    background: #1b201c;
+    color: #bfbdac
+}
+html[data-theme="dark"] .order-seller > small {
+    color: #7e847c
+}
+html[data-theme="dark"] .seller-rate.open {
+    background: #19160e
+}
+html[data-theme="dark"] .seller-rate small,
+html[data-theme="dark"] .seller-report > small {
+    color: #7e847c
+}
+html[data-theme="dark"] .seller-report {
+    border: 1px solid #33251c;
+    background: #13100e
+}
+html[data-theme="dark"] .seller-report .eyebrow {
+    color: #cd6c50
+}
+html[data-theme="dark"] .seller-report-open {
+    color: #c47f68
+}
+html[data-theme="dark"] .seller-report-answer {
+    color: #98a29a
+}
+html[data-theme="dark"] .shop-papers-banner {
+    border: 1px solid #2d2613;
+    background: #16130a;
+    color: #bfbdac
+}
+html[data-theme="dark"] .shop-papers-banner.state-not-approved {
+    border-color: #44291f;
+    background: #1b1511
+}
+html[data-theme="dark"] .shop-papers > small {
+    color: #7e847c
+}
+html[data-theme="dark"] .shop-papers-state {
+    background: #16130a;
+    color: #bfbdac
+}
+html[data-theme="dark"] .shop-papers-state.state-approved {
+    background: #131814;
+    color: #87b89b
+}
+html[data-theme="dark"] .shop-papers-state.state-not-approved {
+    background: #1b1511;
+    color: #e58d77
+}
+html[data-theme="dark"] .shop-paper {
+    border: 1px solid #22221d;
+    background: #0e0e0c
+}
+html[data-theme="dark"] .shop-paper p {
+    color: #98a29a
+}
+html[data-theme="dark"] .shop-paper-file small {
+    color: #7e847c
+}
+html[data-theme="dark"] .shop-paper-file.missing {
+    color: #c47f68
+}
+html[data-theme="dark"] .shop-papers-files img {
+    border: 1px solid #22221d;
+    background: #161512
+}
+html[data-theme="dark"] .shop-paper-none,
+html[data-theme="dark"] .shop-paper-pdf {
+    border: 1px dashed #2d2b22;
+    background: #141815;
+    color: #879089
+}
+html[data-theme="dark"] .shop-paper-pdf {
+    color: #bdc5bc
+}
+html[data-theme="dark"] .shop-papers-files figcaption small {
+    color: #7e847c
+}
+html[data-theme="dark"] .shop-owner-trust .paper-waiting {
+    color: #a57e34
+}
+html[data-theme="dark"] .shop-owner-trust .paper-approved {
+    color: #87b89b
+}
+html[data-theme="dark"] .shop-owner-trust .paper-not-approved,
+html[data-theme="dark"] .shop-owner-trust .paper-missing {
+    color: #cd6c50
+}
+html[data-theme="dark"] .shop-owner-off {
+    color: #cd6c50
+}
+html[data-theme="dark"] .report-card {
+    border: 1px solid #22221d;
+    background: #0e0e0c
+}
+html[data-theme="dark"] .report-card.open {
+    border-color: #44291f;
+    background: #120f0d
+}
+html[data-theme="dark"] .report-card h3 small {
+    color: #cd6c50
+}
+html[data-theme="dark"] .report-card blockquote {
+    border-left: 3px solid #4e2f21;
+    background: #151310;
+    color: #bfbdac
+}
+html[data-theme="dark"] .report-facts dt {
+    color: #7e847c
+}
+html[data-theme="dark"] .report-answer {
+    background: #151714;
+    color: #bdc5bc
+}
+html[data-theme="dark"] .report-decide fieldset label {
+    border: 1px solid #22221d;
+    background: #1e231f
+}
+html[data-theme="dark"] .report-decide fieldset label.selected {
+    border-color: #bdc5bc;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.6)
+}
+html[data-theme="dark"] .report-decide fieldset label small {
+    color: #7e847c
+}
+html[data-theme="dark"] .reports-intro small {
+    color: #879089
+}
+html[data-theme="dark"] .withdrawal-balance {
+    color: #879089
+}
+html[data-theme="dark"] .owner-sales {
+    border-top: 1px solid #22221d
+}
+html[data-theme="dark"] .withdrawal-kind {
+    border: 1px solid #2c291f;
+    color: #879089
+}
+html[data-theme="dark"] .admin-needs button {
+    border: 1px solid #22221d;
+    background: #1b201c;
+    color: #6d7168
+}
+html[data-theme="dark"] .admin-needs button:not(.waiting) b {
+    background: #1b1b17;
+    color: #879089
+}
+html[data-theme="dark"] .admin-needs button.waiting {
+    border-color: #432a00;
+    background: #16120a;
+    color: #b9b09d
+}
+html[data-theme="dark"] .admin-needs button:hover {
+    border-color: #454236
 }

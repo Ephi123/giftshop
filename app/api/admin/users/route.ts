@@ -1,13 +1,15 @@
 import { NextResponse } from "next/server";
-import { requireRoles, type AccountRole } from "../../../lib/server/access";
+import { requireAdmin, type AccountRole } from "../../../lib/server/access";
 import { validatePersonName } from "../../../lib/validation";
-import { getDb } from "../../../lib/server/db";
+import { ensureSchema, getDb } from "../../../lib/server/db";
+import { adminAreas, checkAdminAreas, isFullAdmin } from "../../../lib/adminAccess";
+import { notifyUser } from "../../../lib/server/notify";
 
-const roles: AccountRole[] = ["customer", "admin", "delivery", "service_owner"];
+const roles: AccountRole[] = ["customer", "admin", "delivery", "service_owner", "shop_owner"];
 const pageSizeLimit = 25;
 
 export async function GET(request: Request) {
-  const access = await requireRoles("admin");
+  const access = await requireAdmin("users");
   if (!access.ok) return access.response;
 
   const params = new URL(request.url).searchParams;
@@ -35,6 +37,7 @@ export async function GET(request: Request) {
   const searchParams = [query, like, digits.length >= 3 ? digits : "", role];
 
   try {
+    await ensureSchema();
     const [count, users] = await Promise.all([
       getDb().query<{ total: string }>(
         `SELECT count(*)::text AS total
@@ -55,7 +58,8 @@ export async function GET(request: Request) {
                 COALESCE((
                   SELECT array_agg(user_roles.role::text ORDER BY user_roles.role::text)
                     FROM user_roles WHERE user_roles.user_id = users.id
-                ), ARRAY[]::text[]) AS roles
+                ), ARRAY[]::text[]) AS roles,
+                (SELECT areas FROM admin_permissions WHERE admin_permissions.user_id = users.id) AS "adminAreas"
            FROM app_users users
            LEFT JOIN customer_profiles profiles ON profiles.user_id = users.id
            LEFT JOIN delivery_profiles delivery ON delivery.user_id = users.id
@@ -78,7 +82,7 @@ export async function GET(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const access = await requireRoles("admin");
+  const access = await requireAdmin("users");
   if (!access.ok) return access.response;
 
   let body: unknown;
@@ -100,19 +104,27 @@ export async function PATCH(request: Request) {
 
   const name = body.name.trim();
   const requestedRoles = [...new Set(body.roles as AccountRole[])];
+  // null: a full admin; a list: only those parts of Admin; left out: keep what they have.
+  const askedAreas = "adminAreas" in body ? checkAdminAreas(body.adminAreas) : undefined;
+  if ("adminAreas" in body && askedAreas === undefined) {
+    return NextResponse.json({ error: "Choose full admin, or at least one part of Admin." }, { status: 400 });
+  }
+  const fullAdmin = isFullAdmin(access.session.user);
   if (validatePersonName(name) || requestedRoles.length === 0) {
     return NextResponse.json({ error: "A user needs a name and at least one access role." }, { status: 400 });
   }
 
+  await ensureSchema();
   const client = await getDb().connect();
   try {
     await client.query("BEGIN");
     await client.query("SELECT pg_advisory_xact_lock(827341, 1)");
 
-    const target = await client.query<{ id: string; isAdmin: boolean; status: string }>(
+    const target = await client.query<{ id: string; isAdmin: boolean; limited: boolean; status: string }>(
       `SELECT users.id::text AS id,
               users.account_status AS status,
-              EXISTS (SELECT 1 FROM user_roles WHERE user_id = users.id AND role = 'admin') AS "isAdmin"
+              EXISTS (SELECT 1 FROM user_roles WHERE user_id = users.id AND role = 'admin') AS "isAdmin",
+              EXISTS (SELECT 1 FROM admin_permissions WHERE user_id = users.id) AS limited
          FROM app_users users
         WHERE users.id = $1
         FOR UPDATE`,
@@ -128,20 +140,33 @@ export async function PATCH(request: Request) {
     }
 
     const hasAdminRole = requestedRoles.includes("admin");
+    // Only a full admin gives admin access, changes it, or edits another admin.
+    if (!fullAdmin && (target.rows[0].isAdmin || hasAdminRole || askedAreas !== undefined)) {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ error: "Only a full admin can give or change admin access." }, { status: 403 });
+    }
     if (target.rows[0].id === access.session.user.id && !hasAdminRole) {
       await client.query("ROLLBACK");
       return NextResponse.json({ error: "You cannot remove your own administrator access." }, { status: 409 });
     }
-    if (target.rows[0].isAdmin && !hasAdminRole) {
+    if (target.rows[0].id === access.session.user.id && Array.isArray(askedAreas)) {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ error: "You cannot limit your own admin access. Ask another full admin." }, { status: 409 });
+    }
+    // A new admin with no choice made starts as a full admin; one who stays keeps what they had.
+    const nextAreas = !hasAdminRole ? null : askedAreas !== undefined ? askedAreas : null;
+    const staysFull = hasAdminRole && (askedAreas === undefined ? !target.rows[0].limited : askedAreas === null);
+    if (target.rows[0].isAdmin && !target.rows[0].limited && !staysFull) {
       const adminCount = await client.query<{ total: string }>(
         `SELECT count(*)::text AS total
            FROM user_roles
            JOIN app_users ON app_users.id = user_roles.user_id
-          WHERE user_roles.role = 'admin' AND app_users.account_status = 'active'`,
+          WHERE user_roles.role = 'admin' AND app_users.account_status = 'active'
+            AND NOT EXISTS (SELECT 1 FROM admin_permissions WHERE admin_permissions.user_id = app_users.id)`,
       );
       if (Number(adminCount.rows[0]?.total || 0) <= 1) {
         await client.query("ROLLBACK");
-        return NextResponse.json({ error: "The last administrator cannot be removed." }, { status: 409 });
+        return NextResponse.json({ error: "The last full administrator cannot be removed or limited." }, { status: 409 });
       }
     }
 
@@ -151,6 +176,14 @@ export async function PATCH(request: Request) {
       if (!owner.rowCount) {
         await client.query("ROLLBACK");
         return NextResponse.json({ error: "Create service owners in Admin → Services." }, { status: 400 });
+      }
+    }
+    // Shop owners need a business and a kind of product, so they start in Admin → Shop owners.
+    if (requestedRoles.includes("shop_owner")) {
+      const owner = await client.query("SELECT 1 FROM shop_owner_profiles WHERE user_id = $1", [body.userId]);
+      if (!owner.rowCount) {
+        await client.query("ROLLBACK");
+        return NextResponse.json({ error: "Create shop owners in Admin → Shop owners." }, { status: 400 });
       }
     }
 
@@ -180,6 +213,15 @@ export async function PATCH(request: Request) {
       await client.query("UPDATE delivery_profiles SET active = false WHERE user_id = $1", [body.userId]);
     }
 
+    // What they could do before, to tell them what changed.
+    const accessOf = async () => {
+      const result = await client.query<{ roles: string[]; areas: string[] | null }>(
+        `SELECT ARRAY(SELECT role::text FROM user_roles WHERE user_id = $1 ORDER BY role) AS roles,
+                (SELECT areas FROM admin_permissions WHERE user_id = $1) AS areas`, [body.userId],
+      );
+      return result.rows[0];
+    };
+    const before = await accessOf();
     await client.query("UPDATE app_users SET display_name = $2, updated_at = now() WHERE id = $1", [body.userId, name]);
     await client.query("DELETE FROM user_roles WHERE user_id = $1", [body.userId]);
     await client.query(
@@ -187,6 +229,30 @@ export async function PATCH(request: Request) {
        SELECT $1, role::account_role FROM unnest($2::text[]) AS role`,
       [body.userId, requestedRoles],
     );
+    if (!hasAdminRole || (askedAreas !== undefined && nextAreas === null) || (askedAreas === undefined && !target.rows[0].isAdmin)) {
+      await client.query("DELETE FROM admin_permissions WHERE user_id = $1", [body.userId]);
+    } else if (Array.isArray(nextAreas)) {
+      await client.query(
+        `INSERT INTO admin_permissions (user_id, areas, updated_by) VALUES ($1, $2, $3)
+         ON CONFLICT (user_id) DO UPDATE SET areas = EXCLUDED.areas, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+        [body.userId, nextAreas, access.session.user.id],
+      );
+    }
+    const after = await accessOf();
+    const wasAdmin = before.roles.includes("admin"), isAdmin = after.roles.includes("admin");
+    const areaNames = (areas: string[]) => adminAreas.filter((area) => areas.includes(area.id)).map((area) => area.label).join(", ");
+    if (wasAdmin !== isAdmin || JSON.stringify(before.areas) !== JSON.stringify(after.areas)) {
+      await notifyUser(body.userId, "admin_access", !isAdmin
+        ? "Your Mesbo admin access was removed."
+        : after.areas === null
+          ? `Mesbo gave you full admin access. Open Admin from your menu.`
+          : `${wasAdmin ? "Your Mesbo admin access changed" : "Mesbo gave you admin access"}: ${areaNames(after.areas)}. Open Admin from your menu.`, client);
+    }
+    if (before.roles.includes("delivery") !== after.roles.includes("delivery")) {
+      await notifyUser(body.userId, "delivery_access", after.roles.includes("delivery")
+        ? "You can now deliver Mesbo orders. Open the delivery portal from your menu."
+        : "Your Mesbo delivery access was removed.", client);
+    }
     await client.query("COMMIT");
 
     return NextResponse.json({

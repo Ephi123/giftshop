@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { productMediaLimits } from "../../lib/productMedia";
-import { requireRoles } from "../../lib/server/access";
+import { requireAdmin } from "../../lib/server/access";
 import { ensureSchema, getDb } from "../../lib/server/db";
 import { checkProductMedia, productMediaTypes } from "../../lib/server/productMedia";
 
@@ -9,7 +9,7 @@ import { checkProductMedia, productMediaTypes } from "../../lib/server/productMe
 // itself; the answer is the address to put in the product's pictures.
 
 export async function POST(request: Request) {
-  const access = await requireRoles("admin");
+  const access = await requireAdmin("catalog");
   if (!access.ok) return access.response;
   if (Number(request.headers.get("content-length") || 0) > productMediaLimits.videoBytes) {
     return NextResponse.json({ error: "Videos can be up to 15 MB. Choose a shorter one." }, { status: 413 });

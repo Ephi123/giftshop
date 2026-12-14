@@ -5,6 +5,7 @@ import { convertFromEtb, type Pricing } from "../money";
 import { getDb } from "./db";
 import { chapaConfigured, initializeChapa, verifyChapa } from "./chapa";
 import { addBookingNotification, textAboutBooking } from "./services";
+import { addShopSaleNotifications } from "./shopOwners";
 import { bookingTime } from "../services";
 import { sendSms } from "./sms";
 
@@ -235,6 +236,7 @@ export async function addOrderPlacedNotification(client: PoolClient, orderId: st
       );
     }
     await addBookingNotification(client, orderId);
+    await addShopSaleNotifications(client, orderId);
     await client.query("RELEASE SAVEPOINT order_notification");
   } catch (error) {
     await client.query("ROLLBACK TO SAVEPOINT order_notification");

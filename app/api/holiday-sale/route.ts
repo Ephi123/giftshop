@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireRoles } from "../../lib/server/access";
+import { requireAdmin } from "../../lib/server/access";
 import { ensureSchema, getDb } from "../../lib/server/db";
 import { loadHolidaySale, loadPublicSale, loadSaleCatalog } from "../../lib/server/holidaySale";
 import { siteOrigin } from "../../lib/server/payments";
@@ -15,7 +15,7 @@ const noStore = { headers: { "Cache-Control": "no-store" } };
 export async function GET(request: Request) {
   const adminView = new URL(request.url).searchParams.get("admin") === "1";
   if (adminView) {
-    const access = await requireRoles("admin");
+    const access = await requireAdmin("settings");
     if (!access.ok) return access.response;
   }
   try {
@@ -30,7 +30,7 @@ export async function GET(request: Request) {
 }
 
 export async function PUT(request: Request) {
-  const access = await requireRoles("admin");
+  const access = await requireAdmin("settings");
   if (!access.ok) return access.response;
   let input: unknown;
   try {
@@ -72,7 +72,7 @@ export async function PUT(request: Request) {
 }
 
 export async function DELETE() {
-  const access = await requireRoles("admin");
+  const access = await requireAdmin("settings");
   if (!access.ok) return access.response;
   await ensureSchema();
   const client = await getDb().connect();

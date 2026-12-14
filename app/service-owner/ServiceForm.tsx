@@ -1,12 +1,13 @@
 "use client";
 
-import { type ChangeEvent, type FormEvent, useState } from "react";
+import { type ChangeEvent, type FormEvent, useEffect, useState } from "react";
 import { compressImage } from "../admin/uploadPicture";
 import LocationPicker, { type FoundAddress } from "../components/LocationPicker";
 import { usePreferences } from "../components/Preferences";
+import ProductMedia from "../components/ProductMedia";
 import { CharacterCount, SubmitButton, readApiError } from "../components/form";
 import { checkService, serviceLimits, weekDays, type OwnerService } from "../lib/services";
-import { formatPrice } from "../lib/shop";
+import { formatPrice, type Product } from "../lib/shop";
 import { limits } from "../lib/validation";
 
 type Props = {
@@ -38,6 +39,19 @@ export default function ServiceForm({ editing, isPackage, services, onSaved, onC
   const [openTo, setOpenTo] = useState(base?.openTo || "18:00");
   const [duration, setDuration] = useState(editing?.durationMinutes ? String(editing.durationMinutes) : "");
   const [isActive, setIsActive] = useState(editing?.isActive ?? true);
+  // Shop products offered with it; customers may add them when they book, or not.
+  const [productIds, setProductIds] = useState<string[]>(editing?.productIds || []);
+  const [shopProducts, setShopProducts] = useState<Product[] | null>(null);
+  const [productSearch, setProductSearch] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/products")
+      .then((response) => (response.ok ? response.json() : []))
+      .then((value: unknown) => { if (active) setShopProducts(Array.isArray(value) ? value as Product[] : []); })
+      .catch(() => { if (active) setShopProducts([]); });
+    return () => { active = false; };
+  }, []);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -80,6 +94,8 @@ export default function ServiceForm({ editing, isPackage, services, onSaved, onC
       name, description, price: Number(price), images, isPackage, includedServiceIds: isPackage ? included : [],
       addressLine1, city, region, latitude: pin?.latitude, longitude: pin?.longitude,
       openDays, openFrom, openTo, durationMinutes: duration.trim() ? Number(duration) : null, isActive,
+      // A product taken out of the shop since is left out.
+      productIds: shopProducts ? productIds.filter((id) => shopProducts.some((product) => product.id === id)) : productIds,
     };
     const checked = checkService(draft);
     if ("error" in checked) {
@@ -161,7 +177,7 @@ export default function ServiceForm({ editing, isPackage, services, onSaved, onC
 
       <fieldset>
         <legend>{t("Where is it?")}</legend>
-        <p className="service-hint">{t("Pin the exact door: customers and the flower come here.")}</p>
+        <p className="service-hint">{t("Pin the exact door: customers and any gifts come here.")}</p>
         <div className="location-field"><LocationPicker value={pin} onChange={setPin} onAddressFound={fillAddress} /></div>
         <label className="field-label">{t("Street address or landmark")}
           <input value={addressLine1} onChange={(event) => setAddressLine1(event.target.value)} maxLength={limits.addressLine1.max} placeholder={t("e.g. Bole, near Edna Mall")} />
@@ -194,6 +210,30 @@ export default function ServiceForm({ editing, isPackage, services, onSaved, onC
         <label className="field-label">{t("How long it takes, in minutes")} <span>{t("OPTIONAL")}</span>
           <input type="number" inputMode="numeric" min="5" max="1440" step="5" value={duration} onChange={(event) => setDuration(event.target.value)} placeholder="60" />
         </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>{t("Gifts customers can add")} <span className="optional-tag">{t("OPTIONAL")}</span></legend>
+        <p className="service-hint">{t("Choose shop products that go with this service, up to {count}. Customers may add them when they book, or book the service alone. They are brought to your place.", { count: serviceLimits.products })}</p>
+        {shopProducts === null ? <p className="service-hint">{t("Loading…")}</p> : <>
+          {shopProducts.length > 8 && <input type="search" className="service-product-search" value={productSearch} onChange={(event) => setProductSearch(event.target.value)} placeholder={t("Search the shop")} aria-label={t("Search the shop")} />}
+          <div className="service-products" role="group" aria-label={t("Gifts customers can add")}>
+            {shopProducts
+              .filter((product) => productIds.includes(product.id) || !productSearch.trim() || `${product.name} ${t(product.name)} ${product.category}`.toLowerCase().includes(productSearch.trim().toLowerCase()))
+              .sort((a, b) => Number(productIds.includes(b.id)) - Number(productIds.includes(a.id)))
+              .map((product) => {
+                const picked = productIds.includes(product.id);
+                return (
+                  <button type="button" key={product.id} className={picked ? "selected" : ""} aria-pressed={picked} disabled={!picked && productIds.length >= serviceLimits.products}
+                    onClick={() => setProductIds((current) => toggle(current, product.id))}>
+                    <ProductMedia src={product.image} alt="" loading="lazy" />
+                    <span>{picked ? "✓ " : ""}{t(product.name)}</span><b>{formatPrice(product.price)}</b>
+                  </button>
+                );
+              })}
+          </div>
+          <small className="service-hint">{productIds.length ? t("{count} chosen", { count: productIds.length }) : t("None chosen: customers book the service alone.")}</small>
+        </>}
       </fieldset>
 
       <label className="service-show"><input type="checkbox" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} /> {t("Show it to customers")}</label>

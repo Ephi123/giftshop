@@ -7,6 +7,9 @@ export const productSelectQuery = `
          p.description, p.background_color AS color, p.tag, p.animation, p.gift_fit,
          p.stock_quantity::float8 AS "stockQuantity", p.created_at AS "createdAt",
          p.sale_unit, p.unit_step::float8 AS unit_step,
+         (SELECT business_name FROM shop_owner_profiles WHERE user_id = p.owner_id) AS seller,
+         (SELECT json_build_object('average', round(avg(ratings.stars), 1)::float8, 'count', count(*)) FROM shop_ratings ratings
+           WHERE ratings.product_id = p.id AND NOT ratings.hidden HAVING count(*) > 0) AS rating,
          COALESCE((
            SELECT json_agg(base_images.image_url ORDER BY base_images.position)
              FROM product_images base_images
@@ -55,6 +58,8 @@ export function mapProductRecord(row: Record<string, unknown>): Product {
     ...(images.length > 1 ? { gallery: images.slice(1) } : {}),
     ...(Array.isArray(row.colors) && row.colors.length ? { colors: row.colors } : {}),
     ...(Array.isArray(row.sizes) && row.sizes.length ? { sizes: row.sizes } : {}),
+    ...(typeof row.seller === "string" ? { seller: row.seller } : {}),
+    ...(row.rating && typeof row.rating === "object" ? { rating: row.rating as { average: number; count: number } } : {}),
   };
 }
 

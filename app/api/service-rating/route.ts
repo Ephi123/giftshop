@@ -36,6 +36,13 @@ export async function POST(request: Request) {
         [booking.owner_id, booking.order_id, `${booking.recipient_name.trim().split(/\s+/)[0]} rated ${booking.service_name}: ${review.stars} out of 5 stars.`],
       );
     }
+    // A poor rating (1 or 2 stars) is worth the admin's look.
+    if (review.stars <= 2) {
+      await client.query(
+        "INSERT INTO user_notifications (recipient_role, event_type, message) VALUES ('admin', 'service_rating_low', $1)",
+        [`${booking.service_name} got ${review.stars} out of 5 stars${review.text ? `: "${review.text.slice(0, 120)}"` : "."} See it in Admin → Services.`],
+      );
+    }
     await client.query("COMMIT");
     return NextResponse.json({ rated: true });
   } catch (error) {

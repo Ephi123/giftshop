@@ -1,22 +1,18 @@
 import { NextResponse } from "next/server";
+import { notifyUser } from "../../../../../lib/server/notify";
 import { isUuid } from "../../../../../lib/services";
-import { requireRoles } from "../../../../../lib/server/access";
+import { requireAdmin } from "../../../../../lib/server/access";
 import { resetAccountPasswordByAdmin } from "../../../../../lib/server/accounts";
 import { getDb } from "../../../../../lib/server/db";
 
-// Admin → Services: a new temporary password for a service owner who lost theirs. They
-// must choose their own the next time they sign in.
+// Admin → Services: resets a service owner's password. The shop makes a new temporary one,
+// shown once to the admin; the owner must choose their own the next time they sign in.
 
-export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const access = await requireRoles("admin");
+export async function POST(_request: Request, context: { params: Promise<{ id: string }> }) {
+  const access = await requireAdmin("services");
   if (!access.ok) return access.response;
   const { id } = await context.params;
   if (!isUuid(id)) return NextResponse.json({ error: "Service owner not found." }, { status: 404 });
-  const body = await request.json().catch(() => null) as { password?: unknown } | null;
-  const password = typeof body?.password === "string" && body.password !== "" ? body.password : undefined;
-  if (body?.password !== undefined && body.password !== "" && typeof body.password !== "string") {
-    return NextResponse.json({ error: "Choose a temporary password between 12 and 128 characters." }, { status: 400 });
-  }
   try {
     // Only service owners here; the Users tab handles everyone else.
     const owner = await getDb().query(
@@ -25,12 +21,13 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       [id],
     );
     if (!owner.rowCount) return NextResponse.json({ error: "Service owner not found." }, { status: 404 });
-    const temporaryPassword = await resetAccountPasswordByAdmin(id, password);
+    const temporaryPassword = await resetAccountPasswordByAdmin(id);
+    await notifyUser(id, "password_reset", "Mesbo reset your password. Sign in with the temporary password Mesbo gave you, then choose your own.").catch(() => undefined);
     return NextResponse.json({ temporaryPassword });
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
-    if (/^(Choose |This account|The account)/.test(message)) return NextResponse.json({ error: message }, { status: 400 });
-    console.error("[mesbo] Service owner password could not be changed:", message);
-    return NextResponse.json({ error: "The password could not be changed." }, { status: 500 });
+    if (/^(This account|The account)/.test(message)) return NextResponse.json({ error: message }, { status: 400 });
+    console.error("[mesbo] Service owner password could not be reset:", message);
+    return NextResponse.json({ error: "The password could not be reset." }, { status: 500 });
   }
 }

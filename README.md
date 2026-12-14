@@ -29,14 +29,37 @@ Open `http://localhost:3000`.
   location in Admin → Shipping. Until then shipping is free.
 - **Services.** In Admin → Services create an account for a service owner and choose the kind
   of service. They add services and packages at `/service-owner` and finish each booking with
-  the recipient's service code. Customers book at `/services`, always with a flower or another
-  product. Payments go to the shop; paying the owners is done outside the app (the Services tab
+  the recipient's service code. Customers book at `/services`, on its own or with any of the
+  shop products the owner offers with that service. Payments go to the shop; paying the owners is done outside the app (the Services tab
   shows what each owner's finished services are worth).
   When a booking is finished, the person who had the service is texted a private link to give
   it 1–5 stars; the admin can hide a rating. Owners run their own sale in the Sale tab of
   `/service-owner`; the shop's holiday sale doesn't apply to services.
   Owners set their own price; the admin approves each new or changed service in Admin →
-  Services and adds Mesbo's amount, and only then do customers see it (they pay both).
+  Services, and only then do customers see it. Customers pay the owner's price plus Mesbo's
+  amount, which the admin sets once there for every service (change it, and all prices change).
+- **Shop owners.** In Admin → Shop owners create an account for a seller with their business
+  name and the kind of product they sell (it becomes or joins a shop category). The "Kinds of
+  product" box there adds, renames and deletes (when unused) those kinds. They add
+  products at `/shop-owner` and change stock any time; a new product, or a change to its
+  name, price, description or photos, waits for the admin's approval in that tab. Customers
+  pay the owner's price plus Mesbo's service charge by price band (to start: 300 birr below
+  5,000 birr, 10% from 5,000 to 7,000, 700 birr above 7,000), which the admin can change any
+  time for every owner product (all those prices change with it), plus the normal
+  shipping fee by distance at checkout. The owner sees sales per
+  day, weekday and hour and their best sellers. Money from delivered orders can be withdrawn
+  (at least 50 birr) to telebirr or a bank: the amount is held, and leaves the balance when
+  the admin marks it sent with the transaction number and the bill (photo or PDF), which the
+  owner sees; or the admin refuses it with a reason and it can be asked for again. Service
+  owners withdraw the same way from finished bookings; the admin answers both in Admin →
+  Withdrawals. Admin → Sales → Owners' sales lists
+  every owner's sales (customer price, owner's part, Mesbo's part) and their balances. The holiday sale doesn't
+  apply to owner products. Migration `030-shop-owners.sql` (applied by the app itself).
+  Owners send their business licence and national ID in the Papers tab; they can add products,
+  and their products are for sale, only after the admin accepts them. Buyers rate shop owners' products after delivery.
+- **Reports.** Customers report a shop owner or service owner from their orders page. Admin →
+  Reports answers each one: no action, a warning, taking what was reported off the shop, or
+  turning the owner off; the customer is told. Migration `031-trust.sql`.
 - **Holiday sale.** In Admin → Holiday sale choose the categories, the products to leave
   out, the percent off, the dates, the wish and the template (the look). "Tell customers" sends a notification to every
   customer, and an email if email is set up. "Edit sale" and "Delete sale" change or remove it.
@@ -113,7 +136,11 @@ Open `http://localhost:3000`.
   admins can also issue a one-time temporary password, suspend/restore accounts,
   or delete an account. Deletion disables sign-in and removes login/contact data
   while retaining order history; deleted accounts cannot be restored. The last
-  active administrator cannot be suspended or deleted. Apply migration
+  full administrator cannot be suspended, deleted, removed or limited. A full admin can give
+  another admin only some parts of Admin (orders, products, services, shop owners, reports,
+  sales, shipping and holiday sale, users); they see only those tabs. Only full admins give or
+  change admin access. Service owners, like shop owners, send their business licence and
+  national ID first, and can add services only after the admin accepts them. Apply migration
   `005-user-account-status.sql` to existing databases before using these
   account controls. Add initial products after applying the schema; the database
   starts without a catalog seed.
@@ -279,6 +306,8 @@ they wrote:
   note and picks songs with a short reason in English and Amharic. The page tells the
   customer their note is sent to Google. Each customer can ask Gemini 8 times in 10
   minutes. `GEMINI_MODEL` changes the model (default `gemini-flash-lite-latest`).
+- The same key lets Gemini take a first look at a seller's national ID (does it look real,
+  whose name is on it). The admin sees its opinion beside the ID and decides; owners are told.
 - Without a key, when Gemini fails or after the limit, a built-in matcher finds
   feeling words in the note (Amharic and English: ፍቅር, ናፍቆት, love, miss you,
   congratulations, holidays, blessings…) and words shared with the songs.

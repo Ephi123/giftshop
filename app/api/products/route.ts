@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
-import { requireRoles } from "../../lib/server/access";
+import { requireAdmin } from "../../lib/server/access";
 import { ensureSchema, getDb } from "../../lib/server/db";
 import { loadActiveSale } from "../../lib/server/holidaySale";
 import { mapProductForShop, productSelectQuery } from "../../lib/server/products";
@@ -14,7 +14,7 @@ import { quantityStep } from "../../lib/units";
 export async function GET(request: Request) {
   const adminView = new URL(request.url).searchParams.get("admin") === "1";
   if (adminView) {
-    const access = await requireRoles("admin");
+    const access = await requireAdmin("catalog");
     if (!access.ok) return access.response;
   }
   try {
@@ -22,7 +22,7 @@ export async function GET(request: Request) {
     await ensureSchema();
     const result = await getDb().query(
       `${productSelectQuery}
-        WHERE p.is_active = true ${adminView ? "" : "AND p.stock_quantity > 0"}
+        WHERE p.is_active = true ${adminView ? "AND p.owner_id IS NULL" : "AND p.stock_quantity > 0"}
         ORDER BY p.created_at DESC`,
     );
     // Admins edit the usual prices; customers get the sale price.
@@ -34,7 +34,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const access = await requireRoles("admin");
+  const access = await requireAdmin("catalog");
   if (!access.ok) return access.response;
   const length = Number(request.headers.get("content-length") || 0);
   if (length > 5_000_000) {
@@ -104,6 +104,12 @@ export async function POST(request: Request) {
     if (!categoryId) throw new Error("Category could not be saved.");
 
     const productId = product.id && /^[0-9a-f-]{36}$/i.test(product.id) ? product.id : randomUUID();
+    // A shop owner's product is theirs to change; the admin approves or hides it in Shop owners.
+    const owned = await client.query("SELECT 1 FROM products WHERE id = $1 AND owner_id IS NOT NULL", [productId]);
+    if (owned.rowCount) {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ error: "This product belongs to a shop owner. Manage it in Admin → Shop owners." }, { status: 409 });
+    }
     await client.query(
       `INSERT INTO products
          (id, category_id, name, description, price, stock_quantity, background_color, tag, sale_unit, unit_step, animation, gift_fit)
@@ -183,7 +189,7 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const access = await requireRoles("admin");
+  const access = await requireAdmin("catalog");
   if (!access.ok) return access.response;
   const id = new URL(request.url).searchParams.get("id");
   if (!id || !/^[0-9a-f-]{36}$/i.test(id)) {
@@ -191,7 +197,7 @@ export async function DELETE(request: Request) {
   }
   try {
     const result = await getDb().query(
-      "UPDATE products SET is_active = false WHERE id = $1 RETURNING id",
+      "UPDATE products SET is_active = false WHERE id = $1 AND owner_id IS NULL RETURNING id",
       [id],
     );
     if (!result.rowCount) return NextResponse.json({ error: "Product not found." }, { status: 404 });

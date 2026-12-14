@@ -16,12 +16,17 @@ type Question = {
   /** The shape of the answer, in Gemini's schema format. */
   schema: object;
   maxOutputTokens: number;
+  /** A photo or PDF for Gemini to look at, sent with the data. */
+  file?: { mimeType: string; base64: string };
+  /** How long the whole step may take; 10 s unless nobody is waiting on it. */
+  deadlineMs?: number;
 };
 
 export function askGemini<T>(question: Question): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`Gemini took longer than ${DEADLINE_MS / 1000} s`)), DEADLINE_MS);
+    const limit = question.deadlineMs ?? DEADLINE_MS;
+    timer = setTimeout(() => reject(new Error(`Gemini took longer than ${limit / 1000} s`)), limit);
   });
   return Promise.race([askWithRetry<T>(question), deadline]).finally(() => clearTimeout(timer));
 }
@@ -37,15 +42,18 @@ async function askWithRetry<T>(question: Question): Promise<T> {
   }
 }
 
-async function ask<T>({ instructions, data, schema, maxOutputTokens }: Question): Promise<T> {
+async function ask<T>({ instructions, data, schema, maxOutputTokens, file, deadlineMs }: Question): Promise<T> {
   const model = process.env.GEMINI_MODEL?.trim() || "gemini-flash-lite-latest";
   const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY!.trim() },
-    signal: AbortSignal.timeout(8_000),
+    signal: AbortSignal.timeout(deadlineMs ? deadlineMs - 2_000 : 8_000),
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: instructions }] },
-      contents: [{ role: "user", parts: [{ text: JSON.stringify(data) }] }],
+      contents: [{ role: "user", parts: [
+        { text: JSON.stringify(data) },
+        ...(file ? [{ inlineData: { mimeType: file.mimeType, data: file.base64 } }] : []),
+      ] }],
       generationConfig: { temperature: 0.4, maxOutputTokens, responseMimeType: "application/json", responseSchema: schema },
     }),
   });

@@ -1,6 +1,7 @@
 import { checkGiftFit, type GiftFit } from "./giftFinder";
 import { formatMoney } from "./money";
 import type { OrderService } from "./services";
+import type { OrderSeller } from "./trust";
 import { formatQuantity, isStoredQuantity, isValidQuantity, roundQuantity, kgSteps, type SaleUnit } from "./units";
 export type Product = {
   /** During a holiday sale: the usual price (price is then the sale price). */
@@ -27,6 +28,9 @@ export type Product = {
   sizes?: string[];
   /** Who it is a good gift for, set by the admin; absent: not set yet, so everyone. */
   fit?: GiftFit;
+  /** A shop owner's product: their business name, and what buyers gave it. */
+  seller?: string;
+  rating?: { average: number; count: number };
 };
 
 export type ProductColor = {
@@ -127,6 +131,8 @@ export type ShopOrder = {
   gift?: OrderGift;
   /** The booked service this order's products go with. */
   service?: OrderService;
+  /** For the customer: the shop owners and service owner in the order, to rate or report. */
+  sellers?: OrderSeller[];
   deliveryPersonId?: string;
   /** When the assigned delivery person accepted the order. */
   deliveryAcceptedAt?: string;
