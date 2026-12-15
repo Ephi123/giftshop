@@ -2,10 +2,12 @@ import type { Pool, PoolClient } from "pg";
 import { formatGiftCode } from "../giftCode";
 import { publicSiteUrl } from "../giftLink";
 import { salePrice } from "../holidaySale";
-import { bookingTime, customerPrice, type OwnerService, type Service, type ServiceForReview, type ServiceInput, type ServiceRating, type ServiceSale } from "../services";
+import { bookingTime, type OwnerService, type Service, type ServiceForReview, type ServiceInput, type ServiceRating, type ServiceSale } from "../services";
+import { bagServiceCharge, defaultShopFees, type ShopFees } from "../shopOwners";
 import { getDb } from "./db";
 import { newGiftCode } from "./giftCode";
 import { sendSms } from "./sms";
+import { isPublicFileUrl, storePhotos } from "./storage";
 
 type Db = Pool | PoolClient;
 
@@ -16,7 +18,7 @@ type ServiceRow = {
   address_line_1: string; city: string; region: string; latitude: number; longitude: number;
   open_days: number[]; open_from: string; open_to: string; duration_minutes: number | null;
   includes: { id: string; name: string }[] | null; product_ids: string[]; business_name: string; service_type: string;
-  is_active: boolean; hidden_by_admin: boolean; admin_fee: number; approved: boolean; review_note: string | null; updated_at: Date;
+  is_active: boolean; hidden_by_admin: boolean; approved: boolean; review_note: string | null; updated_at: Date;
   sale: { name: string; nameAm: string; percent: number; endsOn: string } | null;
   rating: { average: number; count: number } | null;
 };
@@ -25,9 +27,10 @@ type ServiceRow = {
 export type BookableService = Service & { ownerId: string; ownerPhone: string; ownerShare: number; adminFee: number };
 
 function priceFor(row: ServiceRow): { price: number; regularPrice?: number } {
-  const usual = customerPrice(Number(row.price), Number(row.admin_fee));
+  // Customers see the owner's price (after their sale); Mesbo's charge is added at checkout.
+  const usual = Number(row.price);
   if (!row.sale) return { price: usual };
-  return { price: customerPrice(salePrice(Number(row.price), row.sale.percent), Number(row.admin_fee)), regularPrice: usual };
+  return { price: salePrice(usual, row.sale.percent), regularPrice: usual };
 }
 
 const toService = (row: ServiceRow): Service => ({
@@ -47,7 +50,7 @@ const columns = (images: string) => `services.id::text, services.name, services.
   services.address_line_1, services.city, services.region, services.latitude, services.longitude,
   services.open_days, services.open_from, services.open_to, services.duration_minutes, services.is_active, services.hidden_by_admin,
   services.product_ids::text[] AS product_ids,
-  COALESCE((SELECT service_settings.admin_fee FROM service_settings), 0)::float8 AS admin_fee, services.approved_at IS NOT NULL AS approved, services.review_note, services.updated_at,
+  services.approved_at IS NOT NULL AS approved, services.review_note, services.updated_at,
   (SELECT json_agg(json_build_object('id', parts.id, 'name', parts.name) ORDER BY array_position(services.included_service_ids, parts.id))
      FROM services parts WHERE parts.id = ANY(services.included_service_ids)) AS includes,
   (SELECT json_build_object('name', sales.name, 'nameAm', sales.name_am, 'percent', sales.percent, 'endsOn', to_char(sales.ends_on, 'YYYY-MM-DD'))
@@ -85,7 +88,8 @@ export async function loadBookableService(id: string, db: Db = getDb()): Promise
   const row = result.rows[0];
   if (!row) return null;
   const service = toService(row);
-  return { ...service, ownerId: row.owner_id, ownerPhone: row.phone || "", adminFee: Number(row.admin_fee), ownerShare: Math.round((service.price - Number(row.admin_fee)) * 100) / 100 };
+  // The owner gets the price customers see; Mesbo's charge on it comes from the service bands.
+  return { ...service, ownerId: row.owner_id, ownerPhone: row.phone || "", ownerShare: service.price, adminFee: bagServiceCharge(service.price, await loadServiceFees(db)) };
 }
 
 /** All of an owner's services, with every photo (they edit them). */
@@ -100,22 +104,30 @@ export async function listOwnerServices(ownerId: string, db: Db = getDb()): Prom
     ...toService({ ...row, sale: null }), price: Number(row.price), salePercent: row.sale?.percent ?? null,
     isActive: row.is_active, hiddenByAdmin: row.hidden_by_admin,
     review: row.approved ? "approved" : row.review_note ? "not-approved" : "waiting", reviewNote: row.review_note,
-    adminFee: Number(row.admin_fee), customerPrice: customerPrice(Number(row.price), Number(row.admin_fee)),
   }));
 }
 
-/** What Mesbo adds to every service's price, in birr. */
-export async function loadServiceFee(db: Db = getDb()): Promise<number> {
-  const result = await db.query<{ admin_fee: number }>("SELECT admin_fee::float8 AS admin_fee FROM service_settings");
-  return Number(result.rows[0]?.admin_fee ?? 0);
+/**
+ * Mesbo's charge on a booked service, by band of the service's price (the same kind of bands
+ * as products): a fixed amount below the low limit, a percent up to the high limit, a fixed
+ * amount above. Added at checkout as part of Mesbo's service charge.
+ */
+export async function loadServiceFees(db: Db = getDb()): Promise<ShopFees> {
+  const result = await db.query<ShopFees>(
+    `SELECT low_limit::float8 AS "lowLimit", low_fee::float8 AS "lowFee", service_percent::float8 AS "servicePercent",
+            high_limit::float8 AS "highLimit", high_fee::float8 AS "highFee"
+       FROM service_settings WHERE low_limit IS NOT NULL`,
+  );
+  return result.rows[0] || defaultShopFees;
 }
 
-/** Changes what Mesbo adds; every service's price changes with it at once. Bookings keep what they paid. */
-export async function saveServiceFee(fee: number, db: Db = getDb()) {
+/** Changes the service bands; bookings from now on are charged by them (bookings made keep theirs). */
+export async function saveServiceFees(fees: ShopFees, db: Db = getDb()) {
   await db.query(
-    `INSERT INTO service_settings (id, admin_fee, updated_at) VALUES (true, $1, now())
-     ON CONFLICT (id) DO UPDATE SET admin_fee = EXCLUDED.admin_fee, updated_at = now()`,
-    [fee],
+    `INSERT INTO service_settings (id, low_limit, low_fee, service_percent, high_limit, high_fee, updated_at)
+     VALUES (true, $1, $2, $3, $4, $5, now())
+     ON CONFLICT (id) DO UPDATE SET low_limit = $1, low_fee = $2, service_percent = $3, high_limit = $4, high_fee = $5, updated_at = now()`,
+    [fees.lowLimit, fees.lowFee, fees.servicePercent, fees.highLimit, fees.highFee],
   );
 }
 
@@ -135,7 +147,7 @@ export async function listServicesForReview(): Promise<ServiceForReview[]> {
     const { regularPrice: _regular, sale: _sale, rating: _rating, ...service } = toService({ ...row, sale: null, rating: null });
     return {
       ...service, price: Number(row.price), ownerName: row.owner_name, ownerPhone: row.owner_phone || "",
-      adminFee: Number(row.admin_fee), updatedAt: row.updated_at.toISOString(), changed: row.was_approved, productNames: row.product_names || [], papersOk: row.papers_ok,
+      updatedAt: row.updated_at.toISOString(), changed: row.was_approved, productNames: row.product_names || [], papersOk: row.papers_ok,
     };
   });
 }
@@ -185,8 +197,11 @@ export async function removeServiceSale(ownerId: string): Promise<void> {
 }
 
 /** Adds a service, or changes the owner's own one. Says what is wrong, or "". */
-export async function saveService(ownerId: string, service: ServiceInput, id?: string): Promise<string> {
+export async function saveService(ownerId: string, input: ServiceInput, id?: string): Promise<string> {
   const db = getDb();
+  // Photos sent back are ours already; new ones go to cloud storage (when it is set up).
+  if (input.images.some((image) => !image.startsWith("data:") && !isPublicFileUrl(image))) return "Add your photos again.";
+  const service = { ...input, images: await storePhotos(input.images, "services") };
   if (service.includedServiceIds.length) {
     // A package holds the owner's single services, never itself or another package.
     const parts = await db.query(

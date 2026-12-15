@@ -13,8 +13,12 @@ const uploadedFile = /^\/api\/product-media\/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-
 /** A GIF or video uploaded in the admin. */
 export const isUploadedFile = (source: string) => uploadedFile.test(source);
 
+/** A photo uploaded earlier and kept in cloud storage (Cloudflare R2): <folder>/<uuid>.<ext>. */
+const storedPhoto = /^https:\/\/[^\s"'<>]+\/(products|packages|services|profiles)\/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.(jpg|png|webp|gif)$/i;
+export const isStoredPhoto = (source: string) => storedPhoto.test(source);
+
 /** Anything uploaded from the admin's device, as opposed to a web link. */
-export const isUploadedMedia = (source: string) => source.startsWith("data:image/") || isUploadedFile(source);
+export const isUploadedMedia = (source: string) => source.startsWith("data:image/") || isUploadedFile(source) || isStoredPhoto(source);
 
 export const isGifSource = (source: string) => /^data:image\/gif|\.gif([?#]|$)/i.test(source.slice(0, 2000));
 

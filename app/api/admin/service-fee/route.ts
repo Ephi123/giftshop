@@ -1,35 +1,38 @@
 import { NextResponse } from "next/server";
 import { notifyOwners } from "../../../lib/server/notify";
-import { checkAdminFee } from "../../../lib/services";
+import { checkShopFees } from "../../../lib/shopOwners";
 import { requireAdmin } from "../../../lib/server/access";
-import { loadServiceFee, saveServiceFee } from "../../../lib/server/services";
+import { ensureSchema } from "../../../lib/server/db";
+import { loadServiceFees, saveServiceFees } from "../../../lib/server/services";
 
-// Admin → Services: what Mesbo adds to every service's price. Changing it changes every
-// service's price at once; bookings already made keep what they paid.
+// Admin → Charges & shipping: Mesbo's charge on a booked service, by band of the service's price.
+// Services show the owner's price; the charge is added at checkout. Bookings made keep theirs.
 
 export async function GET() {
-  const access = await requireAdmin("services");
+  const access = await requireAdmin("settings");
   if (!access.ok) return access.response;
   try {
-    return NextResponse.json({ adminFee: await loadServiceFee() });
+    await ensureSchema();
+    return NextResponse.json(await loadServiceFees());
   } catch (error) {
-    console.error("[mesbo] Service fee could not be loaded:", error instanceof Error ? error.message : error);
-    return NextResponse.json({ error: "Mesbo's amount could not be loaded." }, { status: 500 });
+    console.error("[mesbo] Service charge could not be loaded:", error instanceof Error ? error.message : error);
+    return NextResponse.json({ error: "Mesbo's service charge could not be loaded." }, { status: 500 });
   }
 }
 
 export async function PUT(request: Request) {
-  const access = await requireAdmin("services");
+  const access = await requireAdmin("settings");
   if (!access.ok) return access.response;
-  const body = await request.json().catch(() => null) as { adminFee?: unknown } | null;
-  const fee = checkAdminFee(body?.adminFee);
-  if (fee === null) return NextResponse.json({ error: "Enter what Mesbo adds in birr: 0 or more." }, { status: 400 });
+  const fees = checkShopFees(await request.json().catch(() => null));
+  if ("error" in fees) return NextResponse.json({ error: fees.error }, { status: 400 });
   try {
-    await saveServiceFee(fee);
-    await notifyOwners("service", "fees_changed", `Mesbo now adds ${fee.toLocaleString("en-US", { maximumFractionDigits: 2 })} birr to every service. Customers pay your price plus that; you still get your own price.`);
-    return NextResponse.json({ adminFee: fee });
+    await ensureSchema();
+    await saveServiceFees(fees);
+    const birr = (amount: number) => amount.toLocaleString("en-US", { maximumFractionDigits: 2 });
+    await notifyOwners("service", "fees_changed", `Mesbo changed its charge on services: ${birr(fees.lowFee)} birr below ${birr(fees.lowLimit)} birr, ${fees.servicePercent}% from ${birr(fees.lowLimit)} to ${birr(fees.highLimit)} birr, ${birr(fees.highFee)} birr above, added at checkout. Customers see your own price, and you still get it.`);
+    return NextResponse.json(fees);
   } catch (error) {
-    console.error("[mesbo] Service fee could not be saved:", error instanceof Error ? error.message : error);
-    return NextResponse.json({ error: "Mesbo's amount could not be saved." }, { status: 500 });
+    console.error("[mesbo] Service charge could not be saved:", error instanceof Error ? error.message : error);
+    return NextResponse.json({ error: "Mesbo's service charge could not be saved." }, { status: 500 });
   }
 }

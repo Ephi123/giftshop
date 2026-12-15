@@ -21,6 +21,42 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_fee numeric(12, 2) NOT NULL
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_km numeric(8, 1);
 `;
 
+// Mesbo's service charge is added once on the whole bag, from its total (migration 033):
+// products show their own price, and each order keeps the charge it paid.
+const SERVICE_CHARGE_SQL = `
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS service_charge numeric(12, 2) NOT NULL DEFAULT 0 CHECK (service_charge >= 0);
+UPDATE products SET price = owner_price WHERE owner_id IS NOT NULL AND owner_price IS NOT NULL AND price <> owner_price;
+-- A booked service is charged by bands of its price too (a fixed amount below the low limit, a
+-- percent up to the high limit, a fixed amount above), added at checkout; services show the
+-- owner's own price. The bands start as the one amount Mesbo used to add to every service.
+ALTER TABLE service_settings ADD COLUMN IF NOT EXISTS low_limit numeric(12, 2) CHECK (low_limit > 0);
+ALTER TABLE service_settings ADD COLUMN IF NOT EXISTS low_fee numeric(12, 2) CHECK (low_fee >= 0);
+ALTER TABLE service_settings ADD COLUMN IF NOT EXISTS service_percent numeric(5, 2) CHECK (service_percent BETWEEN 0 AND 100);
+ALTER TABLE service_settings ADD COLUMN IF NOT EXISTS high_limit numeric(12, 2) CHECK (high_limit > 0);
+ALTER TABLE service_settings ADD COLUMN IF NOT EXISTS high_fee numeric(12, 2) CHECK (high_fee >= 0);
+UPDATE service_settings SET low_limit = 10000000, low_fee = admin_fee, service_percent = 0, high_limit = 10000000, high_fee = admin_fee
+ WHERE low_limit IS NULL;
+`;
+
+// Files in Cloudflare R2 (migration 034): each place that kept a file in Postgres can keep its
+// key in R2 instead, and then the file itself isn't in the database. See lib/server/storage.ts.
+const STORAGE_SQL = `
+ALTER TABLE gift_replies ADD COLUMN IF NOT EXISTS media_storage_key text;
+ALTER TABLE owner_documents ADD COLUMN IF NOT EXISTS storage_key text;
+ALTER TABLE owner_documents ALTER COLUMN data_base64 DROP NOT NULL;
+ALTER TABLE owner_documents DROP CONSTRAINT IF EXISTS owner_documents_file_check;
+ALTER TABLE owner_documents ADD CONSTRAINT owner_documents_file_check CHECK (data_base64 IS NOT NULL OR storage_key IS NOT NULL);
+ALTER TABLE shop_withdrawals ADD COLUMN IF NOT EXISTS receipt_storage_key text;
+ALTER TABLE music_cards ADD COLUMN IF NOT EXISTS audio_storage_key text;
+ALTER TABLE music_cards ALTER COLUMN audio_data DROP NOT NULL;
+ALTER TABLE music_cards DROP CONSTRAINT IF EXISTS music_cards_audio_check;
+ALTER TABLE music_cards ADD CONSTRAINT music_cards_audio_check CHECK (audio_data IS NOT NULL OR audio_storage_key IS NOT NULL);
+ALTER TABLE product_media ADD COLUMN IF NOT EXISTS storage_key text;
+ALTER TABLE product_media ALTER COLUMN data DROP NOT NULL;
+ALTER TABLE product_media DROP CONSTRAINT IF EXISTS product_media_file_check;
+ALTER TABLE product_media ADD CONSTRAINT product_media_file_check CHECK (data IS NOT NULL OR storage_key IS NOT NULL);
+`;
+
 // Who each product and package suits, for "Help me choose" (migration 025).
 const GIFT_FIT_SQL = `
 ALTER TABLE products ADD COLUMN IF NOT EXISTS gift_fit jsonb;
@@ -177,11 +213,12 @@ const MUSIC_CARDS_SQL = `CREATE TABLE IF NOT EXISTS music_cards (
   updated_at timestamptz NOT NULL DEFAULT now()
 )`;
 
-// A gift carries a recorded video or voice message, a song, or both.
+// A gift carries a recorded video or voice message, a song, or both. The recording is in
+// Postgres (media_data_base64) or in Cloudflare R2 (media_storage_key).
 const GIFT_CONTENT_CHECK = `(media_type IS NOT NULL AND media_content_type IS NOT NULL AND media_file_name IS NOT NULL
-     AND media_data_base64 IS NOT NULL AND media_size_bytes IS NOT NULL)
+     AND (media_data_base64 IS NOT NULL OR media_storage_key IS NOT NULL) AND media_size_bytes IS NOT NULL)
   OR (media_type IS NULL AND media_content_type IS NULL AND media_file_name IS NULL
-     AND media_data_base64 IS NULL AND media_size_bytes IS NULL AND music_card_id IS NOT NULL)`;
+     AND media_data_base64 IS NULL AND media_storage_key IS NULL AND media_size_bytes IS NULL AND music_card_id IS NOT NULL)`;
 
 const SERVICES_SQL = `-- Service owners (spa, hair, photography…): accounts the admin creates, with their service type.
 CREATE TABLE IF NOT EXISTS service_owner_profiles (
@@ -603,12 +640,14 @@ export function ensureSchema(): Promise<void> {
         for (const column of ["media_type", "media_content_type", "media_file_name", "media_data_base64", "media_size_bytes"]) {
           await client.query(`ALTER TABLE gift_replies ALTER COLUMN ${column} DROP NOT NULL`);
         }
+        // The recording is in Postgres or in Cloudflare R2 (media_storage_key, migration 034).
+        await client.query("ALTER TABLE gift_replies ADD COLUMN IF NOT EXISTS media_storage_key text");
         await client.query(`ALTER TABLE gift_replies DROP CONSTRAINT IF EXISTS gift_replies_content_check`);
         await client.query(`ALTER TABLE gift_replies ADD CONSTRAINT gift_replies_content_check CHECK (
   (media_type IS NOT NULL AND media_content_type IS NOT NULL AND media_file_name IS NOT NULL
-     AND media_data_base64 IS NOT NULL AND media_size_bytes IS NOT NULL)
+     AND (media_data_base64 IS NOT NULL OR media_storage_key IS NOT NULL) AND media_size_bytes IS NOT NULL)
   OR (media_type IS NULL AND media_content_type IS NULL AND media_file_name IS NULL
-     AND media_data_base64 IS NULL AND media_size_bytes IS NULL AND btrim(note) <> '')
+     AND media_data_base64 IS NULL AND media_storage_key IS NULL AND media_size_bytes IS NULL AND btrim(note) <> '')
 )`);
         await client.query(`CREATE TABLE IF NOT EXISTS payment_attempts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -714,6 +753,10 @@ export function ensureSchema(): Promise<void> {
       await client.query(SHOP_OWNERS_SQL);
       // Shop owners' papers, ratings of their products, and reports on owners (migration 031).
       await client.query(TRUST_SQL);
+      // Mesbo's charge on the whole bag, not on each product (migration 033).
+      await client.query(SERVICE_CHARGE_SQL);
+      // Files in Cloudflare R2 instead of Postgres (migration 034).
+      await client.query(STORAGE_SQL);
       // The GIF made from a product's photos (migration 022).
       await client.query("ALTER TABLE products ADD COLUMN IF NOT EXISTS animation text;");
         await client.query("COMMIT");

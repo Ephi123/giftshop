@@ -72,7 +72,7 @@ async function compressProfileImage(file: File): Promise<string> {
 
 function getAccountDestination(returnTo: string | null, roles: readonly string[] = []): string {
   if (returnTo === "checkout") return "/?checkout=1";
-  if (returnTo === "/delivery" || returnTo === "/service-owner" || returnTo === "/shop-owner" || returnTo === "/account/messages") return returnTo;
+  if (returnTo === "/delivery" || returnTo === "/service-owner" || returnTo === "/shop-owner" || returnTo === "/account/messages" || returnTo === "/account/notifications") return returnTo;
   if (returnTo && /^\/gift\/[\w-]+$/.test(returnTo)) return returnTo;
   // Delivery accounts can't shop, so their deliveries are their home page.
   if (roles.includes("delivery") && !roles.includes("customer")) return "/delivery";
@@ -98,7 +98,7 @@ const paymentLabels: Record<string, string> = {
   unpaid: "Pay on delivery",
 };
 
-export default function AccountView({ view }: { view: "home" | "profile" | "security" | "orders" | "messages" }) {
+export default function AccountView({ view }: { view: "home" | "profile" | "security" | "orders" | "messages" | "notifications" }) {
   const { data: session, status, update } = useSession();
   const { t, lang } = usePreferences();
   const dateLocale = lang === "am" ? "am-ET" : [];
@@ -202,7 +202,6 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
   useEffect(() => {
     if ((view !== "orders" && view !== "messages") || !customer) {
       setOrders([]);
-      setNotifications([]);
       return;
     }
     let active = true;
@@ -220,18 +219,31 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
       .catch((loadError: unknown) => {
         if (active) setError(loadError instanceof Error ? loadError.message : "Your orders couldn't be loaded.");
       });
-    if (view === "orders") void fetch("/api/notifications")
+    return () => { active = false; };
+  }, [customer?.id, view]);
+
+  // The notifications page: everything Mesbo told this account, newest first.
+  const [notificationsLoaded, setNotificationsLoaded] = useState(false);
+  useEffect(() => {
+    if (view !== "notifications" || !session?.user?.id) {
+      setNotifications([]);
+      return;
+    }
+    let active = true;
+    void fetch("/api/notifications", { cache: "no-store" })
       .then(async (response) => {
         const result: unknown = await response.json();
         if (!response.ok) throw new Error("Your notifications couldn't be loaded.");
         if (!Array.isArray(result)) throw new Error("The notifications response was invalid.");
-        if (active) setNotifications(result as AccountNotification[]);
+        if (!active) return;
+        setNotifications(result as AccountNotification[]);
+        setNotificationsLoaded(true);
       })
       .catch((loadError: unknown) => {
         if (active) setError(loadError instanceof Error ? loadError.message : "Your notifications couldn't be loaded.");
       });
     return () => { active = false; };
-  }, [customer?.id, view]);
+  }, [session?.user?.id, view]);
 
   useEffect(() => {
     if (!session?.user?.id || session.user.phoneVerified) return;
@@ -625,6 +637,22 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
     }
   }
 
+  async function markAllNotificationsRead() {
+    try {
+      const response = await fetch("/api/notifications", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ all: true }),
+      });
+      if (!response.ok) throw new Error("Your notifications could not be marked as read.");
+      const now = new Date().toISOString();
+      setNotifications((current) => current.map((item) => (item.readAt ? item : { ...item, readAt: now })));
+      window.dispatchEvent(new Event("mesbo:notifications-changed"));
+    } catch (readError) {
+      setError(readError instanceof Error ? readError.message : "Your notifications could not be marked as read.");
+    }
+  }
+
   /** Opens what a notification is about: its order on this page, or the page it belongs to. */
   function openNotification(notification: AccountNotification) {
     if (!notification.readAt) void markNotificationRead(notification);
@@ -648,16 +676,17 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
       <SiteHeader active={view === "orders" || view === "messages" ? view : "account"} />
       {customer && <SaleCard />}
       <section className="portal-hero">
-        <p className="eyebrow"><span className="eyebrow-mark">✳</span> {view === "home" ? t("Your little corner") : view === "profile" ? t("Profile settings") : view === "security" ? t("Account security") : view === "messages" ? t("Gift messages") : t("Order tracking")}</p>
+        <p className="eyebrow"><span className="eyebrow-mark">✳</span> {view === "home" ? t("Your little corner") : view === "profile" ? t("Profile settings") : view === "security" ? t("Account security") : view === "messages" ? t("Gift messages") : view === "notifications" ? t("Notifications") : t("Order tracking")}</p>
         <h1>
           {view === "home"
             ? customer ? t("Hello, {name}.", { name: customer.name.split(" ")[0] }) : t("A little account,")
             : view === "profile" ? t("Your details.")
               : view === "security" ? t("Your account, protected.")
                 : view === "messages" ? t("Words from")
+                : view === "notifications" ? t("What's new,")
                 : t("Your orders.")}
           <br />
-          <em>{view === "home" ? customer ? t("your orders.") : t("a lot of lovely.") : view === "messages" ? t("the ones you love.") : view === "orders" ? t("on their way.") : t("made personal.")}</em>
+          <em>{view === "home" ? customer ? t("your orders.") : t("a lot of lovely.") : view === "messages" ? t("the ones you love.") : view === "notifications" ? t("all in one place.") : view === "orders" ? t("on their way.") : t("made personal.")}</em>
         </h1>
         <p>
           {view === "home"
@@ -665,7 +694,8 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
             : view === "profile" ? t("Update your name and profile picture.")
               : view === "security" ? t("Manage your password and keep your account secure.")
                 : view === "messages" ? t("Listen to what they answered, and play your own message again.")
-                : t("Follow each gift’s delivery progress and see updates from Mesbo.")}
+                : view === "notifications" ? t("Every update from Mesbo. Tap one to open what it's about.")
+                : t("Follow each gift’s delivery progress.")}
         </p>
       </section>
 
@@ -923,21 +953,6 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
             <div><p className="eyebrow">{t("The happy anticipation")}</p><h2>{t("Your orders")} <span>{customerOrders.length}</span></h2></div>
             <a className="text-button" href="/">{t("Find another gift")} <span>→</span></a>
           </div>
-          {notifications.length > 0 && (
-            <section className="account-notifications" aria-label={t("Notifications")}>
-              <p className="eyebrow">{t("Notifications")}</p>
-              {notifications.map((notification) => (
-                <article className={`account-notification clickable${notification.readAt ? " read" : ""} event-${notification.eventType || "update"}`} key={notification.id}
-                  role="link" tabIndex={0} onClick={() => openNotification(notification)}
-                  onKeyDown={(event) => { if (event.key === "Enter") openNotification(notification); }}>
-                  <span className="notification-icon" aria-hidden="true">{notificationIcons[notification.eventType || ""] || "•"}</span>
-                  <p>{(lang === "am" && notification.messageAm) || t(notification.message)}</p>
-                  <span>{new Date(notification.createdAt).toLocaleString(dateLocale)}</span>
-                  {!notification.readAt && <button type="button" onClick={(event) => { event.stopPropagation(); void markNotificationRead(notification); }}>{t("Mark read")}</button>}
-                </article>
-              ))}
-            </section>
-          )}
           {customerOrders.length === 0 ? (
             <div className="orders-empty"><span>♡</span><h3>{t("No orders just yet.")}</h3><p>{t("Your gifts and delivery updates will find a home here.")}</p><a className="button button-dark" href="/">{t("Browse the shop")} <span>↗</span></a></div>
           ) : (
@@ -1043,6 +1058,12 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                       <b>{t("{percent}% off", { percent: order.sale.percent })}</b>
                     </div>
                   )}
+                  {order.serviceCharge !== undefined && (
+                    <div className="customer-order-total customer-order-shipping">
+                      <span>{t("Mesbo service charge")}</span>
+                      <b>{formatMoney(convertFromEtb(order.serviceCharge, { currency: order.currency || "ETB", etbPerUsd: order.exchangeRate ?? null }), order.currency || "ETB")}</b>
+                    </div>
+                  )}
                   {order.shippingFee !== undefined && (
                     <div className="customer-order-total customer-order-shipping">
                       <span>{t("Shipping")}{order.shippingKm !== undefined ? ` · ${t("{km} km", { km: order.shippingKm })}` : ""}</span>
@@ -1051,7 +1072,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                   )}
                   <div className="customer-order-total">
                     <span>{t("Order total")}{order.paymentStatus ? <small className={`payment-pill payment-${order.paymentStatus}`}>{t(paymentLabels[order.paymentStatus] || order.paymentStatus)}</small> : null}</span>
-                    <b>{formatMoney(order.amountDue ?? order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), order.shippingFee ?? 0), order.currency || "ETB")}</b>
+                    <b>{formatMoney(order.amountDue ?? order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), (order.shippingFee ?? 0) + (order.serviceCharge ?? 0)), order.currency || "ETB")}</b>
                   </div>
                   {order.currency === "USD" && order.exchangeRate && (
                     <p className="order-rate-note">{t("Charged in US dollars at the National Bank of Ethiopia rate of {rate} per USD{date}.", { rate: formatMoney(order.exchangeRate, "ETB"), date: order.exchangeRateDate ? ` (${order.exchangeRateDate})` : "" })}</p>
@@ -1070,16 +1091,41 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
           )}
 
         </section>
+      ) : view === "notifications" && session?.user?.id ? (
+        <section className="account-content" id="notifications">
+          {!notificationsLoaded ? (
+            !error && <div className="orders-empty"><p>{t("Loading…")}</p></div>
+          ) : notifications.length === 0 ? (
+            <div className="orders-empty"><span>🔔</span><h3>{t("No notifications yet.")}</h3><p>{t("Order updates, thank-you replies and news from Mesbo will show up here.")}</p></div>
+          ) : (
+            <section className="account-notifications notifications-page" aria-label={t("Notifications")}>
+              <div className="notifications-heading">
+                <p className="eyebrow">{t("{count} unread", { count: notifications.filter((item) => !item.readAt).length })}</p>
+                {notifications.some((item) => !item.readAt) && <button type="button" className="text-button" onClick={() => void markAllNotificationsRead()}>{t("Mark all read")}</button>}
+              </div>
+              {notifications.map((notification) => (
+                <article className={`account-notification clickable${notification.readAt ? " read" : ""} event-${notification.eventType || "update"}`} key={notification.id}
+                  role="link" tabIndex={0} onClick={() => openNotification(notification)}
+                  onKeyDown={(event) => { if (event.key === "Enter") openNotification(notification); }}>
+                  <span className="notification-icon" aria-hidden="true">{notificationIcons[notification.eventType || ""] || "•"}</span>
+                  <p>{(lang === "am" && notification.messageAm) || t(notification.message)}</p>
+                  <span>{new Date(notification.createdAt).toLocaleString(dateLocale)}</span>
+                  {!notification.readAt && <button type="button" onClick={(event) => { event.stopPropagation(); void markNotificationRead(notification); }}>{t("Mark read")}</button>}
+                </article>
+              ))}
+            </section>
+          )}
+        </section>
       ) : view === "messages" && customer ? (
         (ordersLoaded || !error) && <GiftMessages orders={ordersLoaded ? customerOrders : null} />
-      ) : view === "orders" || view === "messages" ? (
+      ) : view === "orders" || view === "messages" || view === "notifications" ? (
         <section className="orders-empty">
           <span>♡</span>
-          <h3>{session?.user?.id ? t("Verify your phone to see your orders.") : view === "messages" ? t("Sign in to hear your gift messages.") : t("Sign in to track your orders.")}</h3>
+          <h3>{session?.user?.id ? t("Verify your phone to see your orders.") : view === "messages" ? t("Sign in to hear your gift messages.") : view === "notifications" ? t("Sign in to see your notifications.") : t("Sign in to track your orders.")}</h3>
           <p>{session?.user?.id
             ? t("Complete phone verification to view your order history and delivery updates.")
             : t("Sign in with the account you used to place your order.")}</p>
-          <a className="button button-dark" href={view === "messages" ? "/account?return=/account/messages" : "/account"}>{session?.user?.id ? t("Verify phone") : t("Sign in")} <span>↗</span></a>
+          <a className="button button-dark" href={view === "messages" ? "/account?return=/account/messages" : view === "notifications" ? "/account?return=/account/notifications" : "/account"}>{session?.user?.id ? t("Verify phone") : t("Sign in")} <span>↗</span></a>
         </section>
       ) : view !== "home" && !session?.user?.id ? (
         <section className="orders-empty">

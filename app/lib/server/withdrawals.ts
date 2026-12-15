@@ -5,6 +5,7 @@ import { formatPrice } from "../shop";
 import { checkFile, type CheckedFile } from "../trust";
 import { getDb } from "./db";
 import type { OwnerKind } from "./trust";
+import { newKey, putFile, redirectToPrivateFile, storageEnabled } from "./storage";
 
 // Shop owners' and service owners' money: what they earned, and taking it out. Asking holds the
 // amount (it can't be asked for twice); it leaves the balance when the admin sends it and enters
@@ -48,7 +49,7 @@ export async function loadBalance(ownerId: string, kind: OwnerKind, db: Db = get
 export async function listWithdrawals(ownerId: string, kind: OwnerKind): Promise<ShopWithdrawal[]> {
   const result = await getDb().query<ShopWithdrawal & { requestedAt: Date; decidedAt: Date | null }>(
     `SELECT id::text, amount::float8 AS amount, method, account, status, note, transaction_ref AS "transactionRef",
-            receipt_base64 IS NOT NULL AS "hasReceipt", created_at AS "requestedAt", decided_at AS "decidedAt"
+            (receipt_base64 IS NOT NULL OR receipt_storage_key IS NOT NULL) AS "hasReceipt", created_at AS "requestedAt", decided_at AS "decidedAt"
        FROM shop_withdrawals WHERE owner_id = $1 AND kind = $2 ORDER BY created_at DESC LIMIT 100`,
     [ownerId, kind],
   );
@@ -121,14 +122,18 @@ export async function withdrawalKind(id: string): Promise<OwnerKind | null> {
 export async function decideWithdrawal(id: string, adminId: string, answer: PayoutAnswer): Promise<boolean> {
   const client = await getDb().connect();
   try {
+    // With Cloudflare R2 set up, the bill goes there (private) and only its key stays here.
+    const receiptKey = answer.paid && storageEnabled()
+      ? await putFile("private", newKey("receipts", answer.receipt.contentType), Buffer.from(answer.receipt.base64, "base64"), answer.receipt.contentType)
+      : null;
     await client.query("BEGIN");
     const paid = answer.paid;
     const result = await client.query<{ owner_id: string; amount: number; method: string; account: string }>(
       `UPDATE shop_withdrawals SET status = $2, note = NULLIF($3, ''), decided_at = now(), decided_by = $4,
-              transaction_ref = $5, receipt_type = $6, receipt_name = $7, receipt_base64 = $8
+              transaction_ref = $5, receipt_type = $6, receipt_name = $7, receipt_base64 = $8, receipt_storage_key = $9
         WHERE id = $1 AND status = 'requested' RETURNING owner_id::text, amount::float8 AS amount, method, account`,
       [id, paid ? "paid" : "rejected", answer.note, adminId,
-        paid ? answer.transactionRef : null, paid ? answer.receipt.contentType : null, paid ? answer.receipt.fileName : null, paid ? answer.receipt.base64 : null],
+        paid ? answer.transactionRef : null, paid ? answer.receipt.contentType : null, paid ? answer.receipt.fileName : null, paid && !receiptKey ? answer.receipt.base64 : null, receiptKey],
     );
     const row = result.rows[0];
     if (!row) {
@@ -155,18 +160,21 @@ export async function decideWithdrawal(id: string, adminId: string, answer: Payo
 
 /** The bill of a sent withdrawal, shown in the browser, never run as a page. */
 export async function receiptResponse(id: string, ownerId: string | null) {
-  const result = await getDb().query<{ receipt_type: string; receipt_base64: string; transaction_ref: string }>(
-    `SELECT receipt_type, receipt_base64, transaction_ref FROM shop_withdrawals
-      WHERE id = $1 AND receipt_base64 IS NOT NULL AND ($2::uuid IS NULL OR owner_id = $2::uuid)`,
+  const result = await getDb().query<{ receipt_type: string; receipt_base64: string | null; receipt_storage_key: string | null; transaction_ref: string }>(
+    `SELECT receipt_type, receipt_base64, receipt_storage_key, transaction_ref FROM shop_withdrawals
+      WHERE id = $1 AND (receipt_base64 IS NOT NULL OR receipt_storage_key IS NOT NULL) AND ($2::uuid IS NULL OR owner_id = $2::uuid)`,
     [id, ownerId],
   );
   const row = result.rows[0];
   if (!row) return NextResponse.json({ error: "Bill not found." }, { status: 404 });
   const extension = row.receipt_type === "application/pdf" ? "pdf" : "jpg";
-  return new NextResponse(Buffer.from(row.receipt_base64, "base64"), {
+  const fileName = `bill-${row.transaction_ref.replace(/[^A-Z0-9-]/g, "")}.${extension}`;
+  // In Cloudflare R2: the browser is sent on to a link that works for a few minutes.
+  if (!row.receipt_base64 && row.receipt_storage_key) return redirectToPrivateFile(row.receipt_storage_key, { contentType: row.receipt_type, fileName });
+  return new NextResponse(Buffer.from(row.receipt_base64 || "", "base64"), {
     headers: {
       "Content-Type": row.receipt_type,
-      "Content-Disposition": `inline; filename="bill-${row.transaction_ref.replace(/[^A-Z0-9-]/g, "")}.${extension}"`,
+      "Content-Disposition": `inline; filename="${fileName}"`,
       "X-Content-Type-Options": "nosniff",
       "Cache-Control": "private, no-store",
     },

@@ -18,7 +18,7 @@ export default function ProfileMenu({ onNewReplies }: { onNewReplies?: (count: n
   const lastUnread = useRef<number | null>(null);
   const roles = user?.roles || [];
   const hasBell = roles.includes("customer") || roles.includes("admin") || roles.includes("delivery") || roles.includes("service_owner") || roles.includes("shop_owner");
-  const bellLink = roles.includes("admin") ? "/admin" : roles.includes("customer") ? "/account/orders" : roles.includes("service_owner") ? "/service-owner" : roles.includes("shop_owner") ? "/shop-owner" : "/delivery";
+  const bellLink = roles.includes("admin") ? "/admin" : roles.includes("customer") ? "/account/notifications" : roles.includes("service_owner") ? "/service-owner" : roles.includes("shop_owner") ? "/shop-owner" : "/delivery";
 
   useEffect(() => {
     setAlerts(typeof window !== "undefined" && "Notification" in window ? Notification.permission : "unsupported");
@@ -155,13 +155,14 @@ export default function ProfileMenu({ onNewReplies }: { onNewReplies?: (count: n
           </div>
           {user.roles.includes("admin") && <a href="/admin">{t("Admin dashboard")}</a>}
           {user.roles.includes("customer") && (
-            <a className="profile-menu-orders" href="/account/orders">
+            <a className="profile-menu-orders" href="/account/notifications">
               <svg viewBox="0 0 20 20" aria-hidden="true">
                 <path d="M5 8a5 5 0 0 1 10 0c0 5 2 5 2 6H3c0-1 2-1 2-6ZM8 17h4" />
               </svg>
-              <span>{t("Order tracking & notifications")}</span>
+              <span>{t("Notifications")}{unreadCount > 0 ? ` · ${unreadCount}` : ""}</span>
             </a>
           )}
+          {user.roles.includes("customer") && <a href="/account/orders">{t("My orders")}</a>}
           {user.roles.includes("service_owner") && <a href="/service-owner">{t("My services")}</a>}
           {user.roles.includes("shop_owner") && <a href="/shop-owner">{t("My shop")}</a>}
           {user.roles.includes("customer") && <a href="/account/messages">{t("Gift messages")}</a>}

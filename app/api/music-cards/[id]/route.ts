@@ -4,6 +4,7 @@ import { ensureSchema, getDb } from "../../../lib/server/db";
 import { mapMusicCard, musicCardSelect } from "../../../lib/server/musicCards";
 import { parseMusicAudio, validateMusicCard } from "../../../lib/musicCards";
 import { songSeconds, trimSong } from "../../../lib/server/audioTrim";
+import { deleteFile, newKey, putFile, storageEnabled } from "../../../lib/server/storage";
 
 // Admins only. PATCH { move: "up" | "down" } swaps the song with its neighbour; any
 // other PATCH body replaces the song's details, and its file when `audioData` is
@@ -71,15 +72,20 @@ export async function PATCH(request: Request, context: Context) {
     }
     const values: unknown[] = [id, card.title, card.artist, card.categoryId, card.lyrics, card.note, card.active];
     let audioSql = "";
+    let oldAudioKey: string | null = null;
     if (newAudio) {
       const wholeSeconds = trimmed ? null : songSeconds(newAudio.data);
       const half = trimmed || {
         contentType: newAudio.contentType, data: newAudio.data, seconds: wholeSeconds, originalSeconds: wholeSeconds, start: null,
       };
       const fileName = trimmed ? `${newAudio.name.replace(/\.[a-z0-9]+$/i, "")} (clip).${trimmed.extension}` : newAudio.name;
-      values.push(half.contentType, fileName, half.data, half.data.length, half.seconds, half.originalSeconds, half.start);
-      audioSql = `, audio_content_type = $8, audio_file_name = $9, audio_data = $10, audio_size_bytes = $11,
-              audio_seconds = $12, original_seconds = $13, clip_start_seconds = $14, audio_updated_at = now()`;
+      // With Cloudflare R2 set up, the song goes there (public) and only its key stays here.
+      const audioKey = storageEnabled() ? await putFile("public", newKey("songs", half.contentType), half.data, half.contentType) : null;
+      const before = await db.query<{ audio_storage_key: string | null }>("SELECT audio_storage_key FROM music_cards WHERE id = $1", [id]);
+      oldAudioKey = before.rows[0]?.audio_storage_key ?? null;
+      values.push(half.contentType, fileName, audioKey ? null : half.data, audioKey, half.data.length, half.seconds, half.originalSeconds, half.start);
+      audioSql = `, audio_content_type = $8, audio_file_name = $9, audio_data = $10, audio_storage_key = $11, audio_size_bytes = $12,
+              audio_seconds = $13, original_seconds = $14, clip_start_seconds = $15, audio_updated_at = now()`;
     }
     const updated = await db.query(
       `UPDATE music_cards
@@ -88,6 +94,8 @@ export async function PATCH(request: Request, context: Context) {
       values,
     );
     if (!updated.rowCount) return NextResponse.json({ error: "Song not found." }, { status: 404 });
+    // The file it replaced is no longer needed.
+    if (oldAudioKey) await deleteFile("public", oldAudioKey).catch(() => undefined);
     const saved = await db.query(`${musicCardSelect} WHERE music_cards.id = $1`, [id]);
     return NextResponse.json(mapMusicCard(saved.rows[0] as Record<string, unknown>));
   } catch (error) {
@@ -111,8 +119,10 @@ export async function DELETE(_request: Request, context: Context) {
         { status: 409 },
       );
     }
-    const result = await db.query("DELETE FROM music_cards WHERE id = $1", [id]);
+    const result = await db.query<{ audio_storage_key: string | null }>("DELETE FROM music_cards WHERE id = $1 RETURNING audio_storage_key", [id]);
     if (!result.rowCount) return NextResponse.json({ error: "Song not found." }, { status: 404 });
+    const removedKey = result.rows[0]?.audio_storage_key;
+    if (removedKey) await deleteFile("public", removedKey).catch(() => undefined);
     return NextResponse.json({ deleted: true });
   } catch {
     return NextResponse.json({ error: "The song could not be deleted." }, { status: 500 });

@@ -2,9 +2,11 @@ import { NextResponse } from "next/server";
 import { requireRoles } from "../../../../../lib/server/access";
 import { getDb } from "../../../../../lib/server/db";
 import { mediaResponse } from "../../../../../lib/server/giftReplies";
+import { redirectToPrivateFile } from "../../../../../lib/server/storage";
 
 type GiftMediaRow = {
   media_data_base64: string | null;
+  media_storage_key: string | null;
   media_content_type: string | null;
   media_type: "video" | "audio" | null;
 };
@@ -23,7 +25,7 @@ export async function GET(
 
   try {
     const result = await getDb().query<GiftMediaRow>(
-      `SELECT gifts.media_data_base64, gifts.media_content_type, gifts.media_type
+      `SELECT gifts.media_data_base64, gifts.media_storage_key, gifts.media_content_type, gifts.media_type
          FROM gifts
          JOIN orders ON orders.id = gifts.order_id
         WHERE gifts.id = $1 AND orders.customer_id = $2`,
@@ -32,14 +34,17 @@ export async function GET(
     const gift = result.rows[0];
     if (!gift) return NextResponse.json({ error: "Gift not found." }, { status: 404 });
     // A gift sent with only a song has no recording.
-    if (!gift.media_type || !gift.media_content_type || !gift.media_data_base64) {
+    const inCloud = !gift.media_data_base64 && gift.media_storage_key && !gift.media_storage_key.startsWith("postgres:") ? gift.media_storage_key : null;
+    if (!gift.media_type || !gift.media_content_type || !(gift.media_data_base64 || inCloud)) {
       return NextResponse.json({ error: "This gift has no recorded message." }, { status: 404 });
     }
     if (!gift.media_content_type.startsWith(`${gift.media_type}/`)) {
       return NextResponse.json({ error: "Gift media is unavailable." }, { status: 500 });
     }
 
-    return mediaResponse(request, Buffer.from(gift.media_data_base64, "base64"), gift.media_content_type);
+    // In Cloudflare R2: the browser is sent on to a link that works for a few minutes.
+    if (inCloud) return await redirectToPrivateFile(inCloud, { contentType: gift.media_content_type });
+    return mediaResponse(request, Buffer.from(gift.media_data_base64 || "", "base64"), gift.media_content_type);
   } catch {
     return NextResponse.json({ error: "Gift media could not be loaded." }, { status: 500 });
   }

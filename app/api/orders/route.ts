@@ -29,9 +29,11 @@ import { loadActiveSale } from "../../lib/server/holidaySale";
 import { quoteShipping } from "../../lib/shipping";
 import { checkBookingTime, ethiopiaTime, isUuid } from "../../lib/services";
 import { addBooking, loadBookableService, ratingPath, textAboutBooking } from "../../lib/server/services";
-import { recordShopSales } from "../../lib/server/shopOwners";
+import { loadShopFees, recordShopSales } from "../../lib/server/shopOwners";
+import { bagServiceCharge } from "../../lib/shopOwners";
 import { sellersForOrders } from "../../lib/server/trust";
 import { loadShippingRates } from "../../lib/server/shipping";
+import { newKey, putFile, storageEnabled } from "../../lib/server/storage";
 
 const scrypt = promisify(scryptCallback);
 
@@ -44,6 +46,8 @@ type OrderRequest = {
   shippingFee?: unknown;
   /** What the customer saw the gifts cost (birr); the order is refused if prices changed. */
   subtotal?: unknown;
+  /** Mesbo's service charge on the bag (birr) the customer saw; the order is refused if it changed. */
+  serviceCharge?: unknown;
   /** A booked service: { id, date, time, forSelf, textRecipient }. The products go to its place. */
   service?: unknown;
 };
@@ -271,6 +275,7 @@ export async function GET(request: Request) {
       `SELECT orders.id::text, orders.order_number, orders.status, orders.placed_at,
               orders.payment_status, orders.currency, orders.amount_due::float8 AS amount_due,
               orders.subtotal::float8 AS subtotal, orders.shipping_fee::float8 AS shipping_fee,
+              orders.service_charge::float8 AS service_charge,
               orders.sale_name, orders.sale_percent,
               orders.shipping_km::float8 AS shipping_km, orders.exchange_rate::float8 AS exchange_rate,
               to_char(orders.exchange_rate_date, 'YYYY-MM-DD') AS exchange_rate_date, orders.paid_at,
@@ -451,6 +456,7 @@ export async function GET(request: Request) {
       currency: row.currency === "USD" ? "USD" : "ETB",
       amountDue: Number(row.amount_due ?? row.subtotal),
       ...(Number(row.shipping_fee) > 0 ? { shippingFee: Number(row.shipping_fee) } : {}),
+      ...(Number(row.service_charge) > 0 ? { serviceCharge: Number(row.service_charge) } : {}),
       ...(row.sale_name && row.sale_percent ? { sale: { name: row.sale_name, percent: Number(row.sale_percent) } } : {}),
       ...(row.shipping_km != null ? { shippingKm: Number(row.shipping_km) } : {}),
       ...(row.exchange_rate ? { exchangeRate: Number(row.exchange_rate) } : {}),
@@ -703,12 +709,21 @@ export async function POST(request: Request) {
       await client.query("ROLLBACK");
       return NextResponse.json({ error: "The prices in your bag have changed. Check the new total and try again." }, { status: 409 });
     }
+    // Mesbo's service charge: worked out once from the bag's products and packages added up
+    // (product bands), plus the booked service's own charge on its price (service bands).
+    const chargeBase = Math.round((subtotalSum + packagesSum) * 100) / 100;
+    const productCharge = bagServiceCharge(chargeBase, await loadShopFees(client));
+    const serviceCharge = Math.round((productCharge + (service?.adminFee ?? 0)) * 100) / 100;
+    if (typeof body.serviceCharge === "number" && Math.abs(body.serviceCharge - serviceCharge) > 0.004) {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ error: `Mesbo's service charge is now ${formatMoney(serviceCharge, "ETB")}. Check the new total and try again.` }, { status: 409 });
+    }
     const bought: ({ regularPrice?: number } | undefined)[] = [
       ...[...items, ...packageRequests.flatMap((request) => (request.kind === "custom" ? request.items : []))].map((item) => products.get(item.productId)),
       ...wantedPackages.map((id) => packageById.get(id)),
     ];
     const orderSale = sale && bought.some((item) => item?.regularPrice) ? sale : null;
-    totalEtb = Math.round((subtotal + shipping.fee) * 100) / 100;
+    totalEtb = Math.round((subtotal + serviceCharge + shipping.fee) * 100) / 100;
     if (payOnline && convertFromEtb(totalEtb, pricing) < chapaMinimum) {
       await client.query("ROLLBACK");
       return NextResponse.json({ error: `The smallest online payment is ${formatMoney(chapaMinimum, pricing.currency)}. Add another gift and try again.` }, { status: 400 });
@@ -719,8 +734,8 @@ export async function POST(request: Request) {
     await client.query(
       `INSERT INTO orders (id, customer_id, order_number, status, subtotal, currency, amount_due,
                            exchange_rate, exchange_rate_date, buyer_country, payment_status, shipping_fee, shipping_km,
-                           sale_name, sale_percent)
-       VALUES ($1, $2, $3, 'placed', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+                           sale_name, sale_percent, service_charge)
+       VALUES ($1, $2, $3, 'placed', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
       [
         orderId, session.user.id, orderNumber, subtotal,
         payOnline ? pricing.currency : "ETB",
@@ -730,7 +745,7 @@ export async function POST(request: Request) {
         pricing.country,
         payOnline ? "pending" : "unpaid",
         shipping.fee, shipping.km,
-        orderSale?.name ?? null, orderSale?.percent ?? null,
+        orderSale?.name ?? null, orderSale?.percent ?? null, serviceCharge,
       ],
     );
     await client.query(
@@ -784,13 +799,17 @@ export async function POST(request: Request) {
       );
     }
     // What each shop owner earns from it (their products, on their own or in packages).
-    await recordShopSales(client, orderId, quantities);
+    await recordShopSales(client, orderId, quantities, chargeBase > 0 ? productCharge / chargeBase : 0);
     if (gift && giftId) {
       // The gift opens with its gift code now; the old password column gets an unguessable value.
       const passwordHash = await hashGiftPassword(randomBytes(24).toString("base64url"));
       const mediaBase64 = giftHasMedia ? gift.mediaData.split(",", 2)[1] || "" : "";
       const mediaSize = giftHasMedia ? Buffer.from(mediaBase64, "base64").length : 0;
       if (giftHasMedia && (!mediaSize || mediaSize > limits.giftMediaBytes)) throw new Error("Attached media data is invalid.");
+      // With Cloudflare R2 set up, the recording goes there (private) and only its key stays here.
+      const mediaKey = giftHasMedia && storageEnabled() && giftContentType
+        ? await putFile("private", newKey("gifts", giftContentType), Buffer.from(mediaBase64, "base64"), giftContentType)
+        : null;
       if (gift.songId) {
         const song = await client.query("SELECT 1 FROM music_cards WHERE id = $1 AND is_active", [gift.songId]);
         if (!song.rowCount) {
@@ -814,8 +833,8 @@ export async function POST(request: Request) {
         [
           giftId, orderId, delivery.recipientName, gift.note, passwordHash, gift.unlockAt,
           giftHasMedia ? gift.mediaType : null, giftHasMedia ? giftContentType : null,
-          giftHasMedia ? gift.mediaName : null, giftHasMedia ? `postgres:${giftId}` : null,
-          giftHasMedia ? mediaBase64 : null, giftHasMedia ? mediaSize : null,
+          giftHasMedia ? gift.mediaName : null, giftHasMedia ? mediaKey ?? `postgres:${giftId}` : null,
+          giftHasMedia && !mediaKey ? mediaBase64 : null, giftHasMedia ? mediaSize : null,
           giftCode, gift.notifyRecipient !== false, gift.songId || null,
         ],
       );

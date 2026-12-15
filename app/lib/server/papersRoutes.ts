@@ -7,6 +7,7 @@ import { geminiConfigured, mayUseAi } from "./gemini";
 import { checkIdDocument } from "./idCheck";
 import { policyAgreed, policyNeeded } from "./sellerPolicy";
 import { loadDocumentFile, loadOwnerDocuments, reviewDocuments, saveOwnerDocument, type OwnerKind } from "./trust";
+import { redirectToPrivateFile } from "./storage";
 
 // The papers routes (business licence and national ID) are the same for shop owners and
 // service owners; only who may call them and which profile they belong to differ.
@@ -63,7 +64,11 @@ export function adminPapersRoutes(kind: OwnerKind) {
       const file = await loadDocumentFile(id, paper);
       if (!file) return NextResponse.json({ error: "Paper not found." }, { status: 404 });
       const extension = file.content_type === "application/pdf" ? "pdf" : "jpg";
-      return new NextResponse(Buffer.from(file.data_base64, "base64"), {
+      // In Cloudflare R2: the admin's browser is sent on to a link that works for a few minutes.
+      if (!file.data_base64 && file.storage_key) {
+        return redirectToPrivateFile(file.storage_key, { contentType: file.content_type, fileName: `${paper}.${extension}` });
+      }
+      return new NextResponse(Buffer.from(file.data_base64 || "", "base64"), {
         headers: {
           "Content-Type": file.content_type,
           // Shown in the browser, never run as a page.

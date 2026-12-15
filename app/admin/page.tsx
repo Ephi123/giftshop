@@ -15,7 +15,7 @@ import AdminSales from "./AdminSales";
 import OwnerSales from "./OwnerSales";
 import Withdrawals, { withdrawalKinds } from "./Withdrawals";
 import type { AdminAttention } from "../lib/adminAttention";
-import ShippingAdmin from "./ShippingAdmin";
+import ChargesAdmin from "./ChargesAdmin";
 import HolidaySaleAdmin from "./HolidaySaleAdmin";
 import ServicesAdmin from "./ServicesAdmin";
 import ShopOwnersAdmin from "./ShopOwnersAdmin";
@@ -1024,7 +1024,7 @@ export default function AdminPage() {
             {allowedTab("delivery") && <button type="button" className={activeTab === "delivery" ? "selected" : ""} onClick={() => setActiveTab("delivery")} role="tab" aria-selected={activeTab === "delivery"}>Delivery people <span>{deliveryPeople.filter((person) => !person.active).length}</span></button>}
             {allowedTab("users") && <button type="button" className={activeTab === "users" ? "selected" : ""} onClick={() => { setUserPage(1); setActiveTab("users"); }} role="tab" aria-selected={activeTab === "users"}>Users <span>{usersTotal}</span></button>}
             {allowedTab("sales") && <button type="button" className={activeTab === "sales" ? "selected" : ""} onClick={() => setActiveTab("sales")} role="tab" aria-selected={activeTab === "sales"}>Sales</button>}
-            {allowedTab("shipping") && <button type="button" className={activeTab === "shipping" ? "selected" : ""} onClick={() => setActiveTab("shipping")} role="tab" aria-selected={activeTab === "shipping"}>Shipping</button>}
+            {allowedTab("shipping") && <button type="button" className={activeTab === "shipping" ? "selected" : ""} onClick={() => setActiveTab("shipping")} role="tab" aria-selected={activeTab === "shipping"}>Charges &amp; shipping</button>}
             {allowedTab("holiday-sale") && <button type="button" className={activeTab === "holiday-sale" ? "selected" : ""} onClick={() => setActiveTab("holiday-sale")} role="tab" aria-selected={activeTab === "holiday-sale"}>Holiday sale</button>}
             {allowedTab("cards") && <button type="button" className={activeTab === "cards" ? "selected" : ""} onClick={() => setActiveTab("cards")} role="tab" aria-selected={activeTab === "cards"}>Word cards</button>}
             {allowedTab("music") && <button type="button" className={activeTab === "music" ? "selected" : ""} onClick={() => setActiveTab("music")} role="tab" aria-selected={activeTab === "music"}>Music cards</button>}
@@ -1259,7 +1259,7 @@ export default function AdminPage() {
             <OwnerSales />
           </>
         ) : activeTab === "shipping" ? (
-          <ShippingAdmin />
+          <ChargesAdmin />
         ) : activeTab === "holiday-sale" ? (
           <HolidaySaleAdmin />
         ) : activeTab === "users" ? (
@@ -1561,7 +1561,7 @@ export default function AdminPage() {
               <div className="orders-empty"><span>♡</span><h3>No orders yet.</h3><p>Customer orders will appear here with delivery controls and a tracking QR.</p><a className="button button-dark" href="/">Go to the shop <span>↗</span></a></div>
             ) : shownOrders.map((order) => {
               const changes = getOrderDraft(order);
-              const total = Math.round((order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), 0) + (order.shippingFee ?? 0)) * 100) / 100;
+              const total = Math.round((order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), 0) + (order.shippingFee ?? 0) + (order.serviceCharge ?? 0)) * 100) / 100;
               return (
                 <article className="admin-order-card" key={order.id} id={`admin-order-${order.id}`}>
                   <div className="admin-order-main">
@@ -1621,6 +1621,7 @@ export default function AdminPage() {
                     <div className="admin-order-lines">
                       {order.items.map((item, index) => <div key={`${order.id}-${item.id}-${index}`}><span>{item.contents ? "🧺 " : ""}{item.name} × {formatQuantity(item.quantity, item.unit)}{item.contents && <small className="order-option order-package-contents">{item.contents.map((content) => `${formatQuantity(content.quantity, content.unit)} ${content.name}`).join(" · ")}</small>}{item.options && Object.entries(item.options).map(([name, value]) => <small className="order-option" key={name}>{name}: {value}</small>)}</span><b>{formatPrice(lineTotal(item.price, item.quantity))}</b></div>)}
                       {order.sale && <div><span>{order.sale.name} sale</span><b>{order.sale.percent}% off, included</b></div>}
+                      {order.serviceCharge !== undefined && <div><span>Mesbo service charge</span><b>{formatPrice(order.serviceCharge)}</b></div>}
                       {order.shippingFee !== undefined && <div><span>Shipping{order.shippingKm !== undefined ? ` · ${order.shippingKm} km` : ""}</span><b>{formatPrice(order.shippingFee)}</b></div>}
                       <div className="admin-order-total"><span>Total</span><b>{formatPrice(total)}</b></div>
                     </div>

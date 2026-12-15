@@ -4,6 +4,7 @@ import { ensureSchema, getDb } from "../../lib/server/db";
 import { mapMusicCard, musicCardSelect } from "../../lib/server/musicCards";
 import { parseMusicAudio, validateMusicCard } from "../../lib/musicCards";
 import { songSeconds, trimSong } from "../../lib/server/audioTrim";
+import { newKey, putFile, storageEnabled } from "../../lib/server/storage";
 
 // GET: the songs shown on the shop (anyone). GET ?admin=1: every song, hidden ones
 // too, with how many gifts used each (admins). POST: add a song with its file (admins).
@@ -63,13 +64,15 @@ export async function POST(request: Request) {
       const category = await db.query("SELECT 1 FROM word_cards WHERE id = $1", [card.categoryId]);
       if (!category.rowCount) return NextResponse.json({ error: "That category no longer exists. Choose another." }, { status: 400 });
     }
+    // With Cloudflare R2 set up, the song goes there (public) and only its key stays here.
+    const audioKey = storageEnabled() ? await putFile("public", newKey("songs", half.contentType), half.data, half.contentType) : null;
     const inserted = await db.query<{ id: string }>(
       `INSERT INTO music_cards (title, artist, word_card_id, lyrics, note, is_active, audio_content_type,
-                                audio_file_name, audio_data, audio_size_bytes, audio_seconds, original_seconds, clip_start_seconds, sort_order)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, (SELECT COALESCE(MAX(sort_order), 0) + 10 FROM music_cards))
+                                audio_file_name, audio_data, audio_storage_key, audio_size_bytes, audio_seconds, original_seconds, clip_start_seconds, sort_order)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, (SELECT COALESCE(MAX(sort_order), 0) + 10 FROM music_cards))
        RETURNING id::text`,
       [card.title, card.artist, card.categoryId, card.lyrics, card.note, card.active,
-        half.contentType, fileName, half.data, half.data.length, half.seconds, half.originalSeconds, half.start],
+        half.contentType, fileName, audioKey ? null : half.data, audioKey, half.data.length, half.seconds, half.originalSeconds, half.start],
     );
     const saved = await db.query(`${musicCardSelect} WHERE music_cards.id = $1`, [inserted.rows[0].id]);
     return NextResponse.json(mapMusicCard(saved.rows[0] as Record<string, unknown>), { status: 201 });

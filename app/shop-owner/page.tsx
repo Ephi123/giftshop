@@ -191,7 +191,7 @@ export default function ShopOwnerPage() {
                 <div className="service-add">
                   <button type="button" className="button button-dark" disabled={papers.status !== "approved"} onClick={() => { setNotice(""); setForm({ editing: null }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>{t("Add a product")} <span>+</span></button>
                   {papers.status !== "approved" && <small>{t("You can add products once Mesbo checks your papers.")}</small>}
-                  <small>{t("Mesbo adds a service charge to your price ({charge}); shipping is added at checkout. You get your price for every one sold.", { charge: chargeInWords(products.fees, t) })}</small>
+                  <small>{t("Customers see your own price. Mesbo adds its service charge once on the customer's whole bag at checkout ({charge}), plus shipping. You get your price for every one sold.", { charge: chargeInWords(products.fees, t) })}</small>
                   {waiting > 0 && <small>⏳ {t("{count} waiting for Mesbo's approval", { count: waiting })}</small>}
                 </div>
                 {products.products.length === 0
@@ -239,7 +239,7 @@ function ProductRow({ product, papersOk, onEdit, onDone }: { product: OwnerProdu
       <img src={product.images[0]} alt="" loading="lazy" />
       <div>
         <h3>{product.name}</h3>
-        <p>{t("You get")} <b>{formatPrice(product.price)}</b> · {t("customers pay {price}", { price: formatPrice(product.customerPrice) })} · {t("{count} sold", { count: product.sold })}</p>
+        <p>{t("You get")} <b>{formatPrice(product.price)}</b> · {t("{count} sold", { count: product.sold })}</p>
         <small className={shown ? "on" : "off"}>
           {product.review === "waiting" ? `⏳ ${t("Waiting for Mesbo's approval")}`
             : product.review === "not-approved" ? `✗ ${t("Not approved: {reason}", { reason: product.reviewNote || "" })}`

@@ -16,30 +16,29 @@ export const shopLimits = {
 } as const;
 
 /**
- * Mesbo's service charge on top of a shop owner's price, by price band (the admin sets each
- * number): below lowLimit a fixed lowFee; from lowLimit to highLimit a percent of the price;
- * above highLimit a fixed highFee. Starts as 300 birr below 5,000, 10% to 7,000, 700 birr above.
+ * Mesbo's service charge, by band of the bag's total (the admin sets each number): below
+ * lowLimit a fixed lowFee; from lowLimit to highLimit a percent of the total; above highLimit a
+ * fixed highFee. Starts as 300 birr below 5,000, 10% to 7,000, 700 birr above.
+ * Products show their own price; the charge is added once, on the whole bag, at checkout.
  */
 export type ShopFees = { lowLimit: number; lowFee: number; servicePercent: number; highLimit: number; highFee: number };
 
 export const defaultShopFees: ShopFees = { lowLimit: 5000, lowFee: 300, servicePercent: 10, highLimit: 7000, highFee: 700 };
 
-/** Mesbo's service charge on one product, to the cent. */
-export function shopServiceCharge(ownerPrice: number, fees: ShopFees) {
-  if (ownerPrice < fees.lowLimit) return fees.lowFee;
-  if (ownerPrice <= fees.highLimit) return Math.round(ownerPrice * fees.servicePercent) / 100;
+/** Mesbo's service charge on an amount, to the cent. */
+export function shopServiceCharge(amount: number, fees: ShopFees) {
+  if (amount < fees.lowLimit) return fees.lowFee;
+  if (amount <= fees.highLimit) return Math.round(amount * fees.servicePercent) / 100;
   return fees.highFee;
 }
 
-/** What customers pay for a shop owner's product before shipping: their price plus Mesbo's charge. */
-export const shopCustomerPrice = (ownerPrice: number, fees: ShopFees) =>
-  Math.round((ownerPrice + shopServiceCharge(ownerPrice, fees)) * 100) / 100;
-
-/** The same rule in SQL, for a products row p and a shop_fee_settings row f. */
-export const shopPriceSql = (p: string, f: string) =>
-  `${p}.owner_price + CASE WHEN ${p}.owner_price < ${f}.low_limit THEN ${f}.low_fee
-    WHEN ${p}.owner_price <= ${f}.high_limit THEN round(${p}.owner_price * ${f}.service_percent) / 100
-    ELSE ${f}.high_fee END`;
+/**
+ * Mesbo's service charge on a whole bag: the products and packages in it are added up first,
+ * then the charge is worked out once from that total. A booked service isn't counted: it
+ * carries its own Mesbo amount. Nothing in the bag, no charge.
+ */
+export const bagServiceCharge = (itemsTotal: number, fees: ShopFees) =>
+  itemsTotal > 0 ? shopServiceCharge(itemsTotal, fees) : 0;
 
 export type ShopProductReview = "waiting" | "approved" | "not-approved";
 
@@ -126,8 +125,11 @@ export type ShopProductInput = {
 };
 
 const words = (value: unknown) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "");
+// A new photo (JPEG data), or one already saved in cloud storage (its https address; the server
+// checks it is one of ours).
 const isPicture = (value: unknown): value is string =>
-  typeof value === "string" && value.length <= 700_000 && /^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(value);
+  typeof value === "string" && value.length <= 700_000
+  && (/^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(value) || /^https:\/\/[^\s"'<>]+\.(jpe?g|png|webp|gif)$/i.test(value));
 
 /** Checks what an owner typed; used by the form and again by the server. */
 export function checkShopProduct(value: unknown): { product: ShopProductInput } | { error: string } {

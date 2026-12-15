@@ -1,13 +1,14 @@
 import type { Pool, PoolClient } from "pg";
 import { NextResponse } from "next/server";
 import {
-  defaultShopFees, shopCustomerPrice, shopLimits, shopPriceSql, type OwnerProduct, type ShopBalance, type ShopDashboard, type ShopFees, type ShopProductForReview,
+  defaultShopFees, shopLimits, type OwnerProduct, type ShopBalance, type ShopDashboard, type ShopFees, type ShopProductForReview,
   type ShopProductInput, type ShopWithdrawal,
 } from "../shopOwners";
 import { formatPrice } from "../shop";
 import { requireRoles } from "./access";
 import { ensureSchema, getDb } from "./db";
 import { loadBalance } from "./withdrawals";
+import { isPublicFileUrl, storePhotos } from "./storage";
 
 type Db = Pool | PoolClient;
 
@@ -47,28 +48,14 @@ export async function loadShopFees(db: Db = getDb()): Promise<ShopFees> {
   return result.rows[0] || defaultShopFees;
 }
 
-/** Changes Mesbo's service charge bands; every shop owner's price for customers changes with them at once. */
+/** Changes Mesbo's service charge bands; bags are charged by them from now on (orders keep theirs). */
 export async function saveShopFees(fees: ShopFees) {
-  const client = await getDb().connect();
-  try {
-    await client.query("BEGIN");
-    await client.query(
-      `INSERT INTO shop_fee_settings (id, low_limit, low_fee, service_percent, high_limit, high_fee, updated_at)
-       VALUES (true, $1, $2, $3, $4, $5, now())
-       ON CONFLICT (id) DO UPDATE SET low_limit = $1, low_fee = $2, service_percent = $3, high_limit = $4, high_fee = $5, updated_at = now()`,
-      [fees.lowLimit, fees.lowFee, fees.servicePercent, fees.highLimit, fees.highFee],
-    );
-    // updated_at stays: it is the version the admin approves.
-    await client.query(
-      `UPDATE products SET price = ${shopPriceSql("products", "fees")} FROM shop_fee_settings fees WHERE products.owner_id IS NOT NULL`,
-    );
-    await client.query("COMMIT");
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
+  await getDb().query(
+    `INSERT INTO shop_fee_settings (id, low_limit, low_fee, service_percent, high_limit, high_fee, updated_at)
+     VALUES (true, $1, $2, $3, $4, $5, now())
+     ON CONFLICT (id) DO UPDATE SET low_limit = $1, low_fee = $2, service_percent = $3, high_limit = $4, high_fee = $5, updated_at = now()`,
+    [fees.lowLimit, fees.lowFee, fees.servicePercent, fees.highLimit, fees.highFee],
+  );
 }
 
 /** Shown to customers only when the owner shows it, Mesbo approved it, and the owner's account is on. */
@@ -114,12 +101,15 @@ export async function listOwnerProducts(ownerId: string): Promise<OwnerProduct[]
 }
 
 /** Adds a product, or changes the owner's own one. Says what is wrong, or "". */
-export async function saveOwnerProduct(ownerId: string, categoryId: string, product: ShopProductInput, id?: string): Promise<string> {
+export async function saveOwnerProduct(ownerId: string, categoryId: string, input: ShopProductInput, id?: string): Promise<string> {
+  // Photos sent back are ours already; new ones go to cloud storage (when it is set up).
+  if (input.images.some((image) => !image.startsWith("data:") && !isPublicFileUrl(image))) return "Add your photos again.";
+  const product = { ...input, images: await storePhotos(input.images, "products") };
   const client = await getDb().connect();
   try {
     await client.query("BEGIN");
-    const fees = await loadShopFees(client);
-    const price = shopCustomerPrice(product.price, fees);
+    // Customers see the owner's own price; Mesbo's charge is added once on the whole bag.
+    const price = product.price;
     let productId = id;
     let submitted = true;
     if (!productId) {
@@ -263,8 +253,12 @@ export async function reviewShopProduct(id: string, version: Date, answer: { app
   }
 }
 
-/** Keeps what each shop owner earns from an order: every product of theirs in it, on its own or in a package. */
-export async function recordShopSales(client: PoolClient, orderId: string, quantities: Map<string, number>) {
+/**
+ * Keeps what each shop owner earns from an order: every product of theirs in it, on its own or in a package.
+ * chargeShare: Mesbo's service charge on the bag as a share of its products' total (0.06 = 6%); each
+ * sale's customer price carries its part, so Mesbo's part of every sale still shows in Admin.
+ */
+export async function recordShopSales(client: PoolClient, orderId: string, quantities: Map<string, number>, chargeShare = 0) {
   if (!quantities.size) return;
   const ids = [...quantities.keys()];
   const owned = await client.query<{ id: string; owner_id: string; name: string; owner_price: number; price: number }>(
@@ -276,7 +270,8 @@ export async function recordShopSales(client: PoolClient, orderId: string, quant
     await client.query(
       `INSERT INTO shop_sales (order_id, product_id, owner_id, product_name, quantity, owner_price, customer_price)
        VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [orderId, product.id, product.owner_id, product.name, quantities.get(product.id), product.owner_price, product.price],
+      [orderId, product.id, product.owner_id, product.name, quantities.get(product.id), product.owner_price,
+        Math.round(product.owner_price * (1 + chargeShare) * 100) / 100],
     );
   }
 }

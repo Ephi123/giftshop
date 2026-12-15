@@ -14,7 +14,7 @@ export async function GET(request: Request) {
     await ensureSchema();
     const result = await getDb().query<{ ownerId: string; status: string; balance?: number }>(
       `SELECT withdrawals.owner_id::text AS "ownerId", withdrawals.id::text, withdrawals.amount::float8 AS amount, withdrawals.method, withdrawals.account, withdrawals.status,
-              withdrawals.note, withdrawals.transaction_ref AS "transactionRef", withdrawals.receipt_base64 IS NOT NULL AS "hasReceipt",
+              withdrawals.note, withdrawals.transaction_ref AS "transactionRef", (withdrawals.receipt_base64 IS NOT NULL OR withdrawals.receipt_storage_key IS NOT NULL) AS "hasReceipt",
               withdrawals.created_at AS "requestedAt", withdrawals.decided_at AS "decidedAt",
               COALESCE(shops.business_name, services.business_name) AS "businessName", users.display_name AS "ownerName", profiles.phone_e164 AS "ownerPhone"
          FROM shop_withdrawals withdrawals

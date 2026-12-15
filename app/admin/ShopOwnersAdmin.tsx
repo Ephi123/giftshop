@@ -2,7 +2,7 @@
 
 import { type FormEvent, useEffect, useState } from "react";
 import { FieldError, PasswordInput, PasswordStrengthMeter, SubmitButton, readApiError, useFormValidation } from "../components/form";
-import { checkShopFees, shopCustomerPrice, shopLimits, shopServiceCharge, type ShopFees, type ShopProductForReview } from "../lib/shopOwners";
+import { shopLimits, type ShopProductForReview } from "../lib/shopOwners";
 import { formatPrice } from "../lib/shop";
 import { limits, validateDeliveryAccount } from "../lib/validation";
 import { OwnerPassword } from "./ServicesAdmin";
@@ -28,67 +28,6 @@ type Owner = {
 
 const emptyAccount = { name: "", email: "", phone: "", password: "" };
 const other = "other";
-
-/** Mesbo's service charge by price band: one setting for all shop owners' products. */
-function MesboCharge({ fees, count, onSaved }: { fees: ShopFees; count: number; onSaved: () => void }) {
-  const [form, setForm] = useState<Record<keyof ShopFees, string>>({
-    lowLimit: String(fees.lowLimit), lowFee: String(fees.lowFee), servicePercent: String(fees.servicePercent),
-    highLimit: String(fees.highLimit), highFee: String(fees.highFee),
-  });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [saved, setSaved] = useState("");
-  const asNumber = (text: string) => (text.trim() === "" ? NaN : Number(text));
-  const checked = checkShopFees(Object.fromEntries(Object.entries(form).map(([key, text]) => [key, asNumber(text)])));
-  const valid = !("error" in checked);
-  const shown = valid ? checked : fees;
-  const same = valid && (Object.keys(fees) as (keyof ShopFees)[]).every((key) => checked[key] === fees[key]);
-  const field = (key: keyof ShopFees, label: string, unit: string) => (
-    <label className="shop-percent">{label}
-      <span className="shop-charge-input"><input type="number" inputMode="decimal" min="0" step="any" value={form[key]}
-        onChange={(event) => { setForm({ ...form, [key]: event.target.value }); setSaved(""); }} /><i>{unit}</i></span>
-    </label>
-  );
-  const example = (price: number) => `${formatPrice(price)} + ${formatPrice(shopServiceCharge(price, shown))} = ${formatPrice(shopCustomerPrice(price, shown))}`;
-
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    setError("");
-    setSaved("");
-    if ("error" in checked) return setError(checked.error);
-    if (count > 0 && !window.confirm(`The price of all ${count} shop owners' products changes now. Orders already placed keep their price.`)) return;
-    setBusy(true);
-    try {
-      const response = await fetch("/api/admin/shop-fees", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(checked) });
-      if (!response.ok) throw new Error(await readApiError(response, "Mesbo's service charge could not be saved."));
-      setSaved("Saved. Every shop owner's price for customers follows the new charge.");
-      onSaved();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Mesbo's service charge could not be saved.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form className="service-fee-box shop-percents shop-charge" onSubmit={(event) => void save(event)} noValidate>
-      <div>
-        <p className="eyebrow">Mesbo&apos;s service charge</p>
-        <label>Added to every shop owner&apos;s price, by price</label>
-        <small>Customers pay the owner&apos;s price plus this charge, and shipping by distance at checkout like any order. Change it any time: every shop owner&apos;s price changes at once, and the owner always gets their own price.</small>
-      </div>
-      <div className="shop-charge-bands">
-        <p><b>Below</b>{field("lowLimit", "Price", "birr")}<b>add</b>{field("lowFee", "Charge", "birr")}</p>
-        <p><b>From there up to</b>{field("highLimit", "Price", "birr")}<b>add</b>{field("servicePercent", "Charge", "%")}</p>
-        <p><b>Above that, add</b>{field("highFee", "Charge", "birr")}</p>
-      </div>
-      <small className="shop-charge-examples">Examples: {example(Math.max(1, Math.round(shown.lowLimit * 0.6)))} · {example(Math.round((shown.lowLimit + shown.highLimit) / 2))} · {example(Math.round(shown.highLimit * 1.3))}</small>
-      <button type="submit" className="button button-dark" disabled={busy || same}>{busy ? "Saving…" : "Save"}</button>
-      {error && <p className="form-error" role="alert">{error}</p>}
-      {saved && <p className="admin-notice" role="status">{saved}</p>}
-    </form>
-  );
-}
 
 /** A product waiting for approval: everything the owner entered, the price, and the answer. */
 function ReviewCard({ product, onDone }: { product: ShopProductForReview; onDone: (message: string) => void }) {
@@ -131,11 +70,8 @@ function ReviewCard({ product, onDone }: { product: ShopProductForReview; onDone
           <div><dt>In stock</dt><dd>{product.stock.toLocaleString()}</dd></div>
         </dl>
         <div className="service-review-price">
-          <span>Owner&apos;s price<b>{formatPrice(product.price)}</b></span>
-          <span aria-hidden="true">+</span>
-          <span>Mesbo&apos;s service charge<b>{formatPrice(product.customerPrice - product.price)}</b></span>
-          <span aria-hidden="true">=</span>
-          <span>Customers pay<b>{formatPrice(product.customerPrice)}</b></span>
+          <span>Owner&apos;s price, as customers see it<b>{formatPrice(product.price)}</b></span>
+          <span>Mesbo&apos;s charge<b>added on the bag at checkout</b></span>
         </div>
         {refusing ? (
           <form className="service-review-refuse" onSubmit={(event) => { event.preventDefault(); void answer({ notApproved: reason }, `${product.name} was sent back to ${product.businessName}.`); }}>
@@ -146,7 +82,7 @@ function ReviewCard({ product, onDone }: { product: ShopProductForReview; onDone
           </form>
         ) : (
           <div className="service-review-actions">
-            <button type="button" className="button button-dark" disabled={busy} onClick={() => void answer({ approve: true }, `${product.name} is approved: customers pay ${formatPrice(product.customerPrice)}.`)}>Approve and publish ✓</button>
+            <button type="button" className="button button-dark" disabled={busy} onClick={() => void answer({ approve: true }, `${product.name} is approved: customers see ${formatPrice(product.price)}.`)}>Approve and publish ✓</button>
             <button type="button" className="button button-outline" disabled={busy} onClick={() => setRefusing(true)}>Don&apos;t approve…</button>
           </div>
         )}
@@ -325,7 +261,6 @@ export default function ShopOwnersAdmin({ onChange }: { onChange?: () => void } 
   const [owners, setOwners] = useState<Owner[] | null>(null);
   const [categories, setCategories] = useState<string[]>([]);
   const [waiting, setWaiting] = useState<ShopProductForReview[]>([]);
-  const [fees, setFees] = useState<ShopFees | null>(null);
   const [account, setAccount] = useState(emptyAccount);
   const [businessName, setBusinessName] = useState("");
   const [category, setCategory] = useState("");
@@ -343,9 +278,8 @@ export default function ShopOwnersAdmin({ onChange }: { onChange?: () => void } 
     const data = await response.json() as { owners: Owner[]; categories: string[] };
     setOwners(data.owners);
     setCategories(data.categories);
-    const [reviews, percents] = await Promise.all(["/api/admin/shop-products", "/api/admin/shop-fees"].map((address) => fetch(address, { cache: "no-store" })));
+    const reviews = await fetch("/api/admin/shop-products", { cache: "no-store" });
     if (reviews.ok) setWaiting(await reviews.json() as ShopProductForReview[]);
-    if (percents.ok) setFees(await percents.json() as ShopFees);
   }
   useEffect(() => {
     refresh().catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Shop owners could not be loaded."));
@@ -399,9 +333,6 @@ export default function ShopOwnersAdmin({ onChange }: { onChange?: () => void } 
 
   return (
     <div className="admin-delivery-people services-admin">
-      {fees && <MesboCharge fees={fees}
-        count={(owners || []).reduce((sum, owner) => sum + owner.products.filter((product) => product.review === "approved").length, 0)}
-        onSaved={() => void refresh().catch(() => undefined)} />}
 
       {papersWaiting.length > 0 && (
         <section className="service-reviews-waiting" aria-label="Papers to check">
@@ -527,7 +458,7 @@ export default function ShopOwnersAdmin({ onChange }: { onChange?: () => void } 
                       {product.image ? <img src={product.image} alt="" loading="lazy" /> : <span />}
                       <span>
                         <b>{product.name}</b>
-                        <small>Owner {formatPrice(product.price)} → customers {formatPrice(product.customerPrice)} · {product.stock.toLocaleString()} in stock
+                        <small>Owner {formatPrice(product.price)} · {product.stock.toLocaleString()} in stock
                           {product.review === "waiting" ? " · waiting for your approval" : product.review === "not-approved" ? ` · sent back: ${product.reviewNote}` : product.hidden ? " · hidden by you" : product.isActive ? "" : " · not shown by the owner"}</small>
                       </span>
                       <button type="button" className="text-button" onClick={() => void send(`/api/admin/shop-products/${product.id}`, "PATCH", { hidden: !product.hidden }, `${product.name} is ${product.hidden ? "shown again" : "hidden from customers"}.`)}>

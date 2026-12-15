@@ -81,30 +81,23 @@ export type ServiceDetails = Service & { reviews: ServiceRating[] };
 export type ServiceReview = "waiting" | "approved" | "not-approved";
 
 /**
- * A service as its owner sees it: price is theirs (before Mesbo's amount and any sale),
- * with the percent off today and what customers pay once it is approved.
+ * A service as its owner sees it: price is theirs and what customers see (before any sale),
+ * with the percent off today. Mesbo's charge is added at checkout.
  */
 export type OwnerService = Omit<Service, "regularPrice" | "sale"> & {
   isActive: boolean; hiddenByAdmin: boolean; salePercent: number | null;
-  review: ServiceReview; reviewNote: string | null; adminFee: number; customerPrice: number;
+  review: ServiceReview; reviewNote: string | null;
 };
 
 /** A service waiting for the admin, with everything they need to judge it. */
 export type ServiceForReview = Omit<Service, "regularPrice" | "sale" | "rating"> & {
-  ownerName: string; ownerPhone: string; adminFee: number; updatedAt: string; changed: boolean;
+  ownerName: string; ownerPhone: string; updatedAt: string; changed: boolean;
   /** Whether Mesbo accepted the owner's papers: until then an approved service still isn't shown. */
   papersOk: boolean;
   /** The shop products offered with it. */
   productNames: string[];
 };
 
-/** The admin's amount on top of the owner's price, in birr. */
-export function checkAdminFee(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= serviceLimits.maxPrice ? Math.round(value * 100) / 100 : null;
-}
-
-/** What customers pay: the owner's price (after their sale) and Mesbo's amount. */
-export const customerPrice = (ownerPrice: number, adminFee: number) => Math.round((ownerPrice + adminFee) * 100) / 100;
 
 /** A service owner's own sale. One at a time, like the shop's holiday sale. */
 export type ServiceSale = {
@@ -246,8 +239,11 @@ export const clockLabel = (time: string, lang: "en" | "am" = "en") =>
 export const mapsLink = (point: ServicePoint) => `https://www.google.com/maps/search/?api=1&query=${point.latitude},${point.longitude}`;
 
 const words = (value: unknown) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "");
+// A new photo (JPEG data), or one already saved in cloud storage (its https address; the server
+// checks it is one of ours).
 const isPicture = (value: unknown): value is string =>
-  typeof value === "string" && value.length <= 700_000 && /^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(value);
+  typeof value === "string" && value.length <= 700_000
+  && (/^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(value) || /^https:\/\/[^\s"'<>]+\.(jpe?g|png|webp|gif)$/i.test(value));
 
 export function checkServiceSale(value: unknown): { sale: ServiceSale } | { error: string } {
   const raw = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;

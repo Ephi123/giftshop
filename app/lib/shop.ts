@@ -146,6 +146,8 @@ export type ShopOrder = {
   amountDue?: number;
   /** Shipping in birr, included in amountDue, and the km it was charged for. */
   shippingFee?: number;
+  /** Mesbo's service charge in birr, worked out once on the bag's total; included in amountDue. */
+  serviceCharge?: number;
   /** The holiday sale it was placed in; item prices already have it taken off. */
   sale?: { name: string; percent: number };
   shippingKm?: number;

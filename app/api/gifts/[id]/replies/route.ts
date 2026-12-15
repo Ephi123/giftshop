@@ -4,6 +4,7 @@ import { ensureSchema, getDb } from "../../../../lib/server/db";
 import { listGiftReplies, verifyGiftReplyToken } from "../../../../lib/server/giftReplies";
 import { sendSms } from "../../../../lib/server/sms";
 import { firstError, hasErrors, limits, validateGiftReply } from "../../../../lib/validation";
+import { newKey, putFile, storageEnabled } from "../../../../lib/server/storage";
 
 // The recipient's thank-you: after opening the gift they write a few words or
 // record a voice message (up to 5 minutes) back. Opening the gift gave them a
@@ -82,10 +83,14 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       await client.query("ROLLBACK");
       return NextResponse.json({ error: `You've already sent ${limits.giftRepliesPerGift} thank-you messages for this gift.` }, { status: 409 });
     }
+    // With Cloudflare R2 set up, the recording goes there (private) and only its key stays here.
+    const mediaKey = hasMedia && storageEnabled() && contentType
+      ? await putFile("private", newKey("replies", contentType), Buffer.from(base64, "base64"), contentType)
+      : null;
     await client.query(
-      `INSERT INTO gift_replies (gift_id, note, media_type, media_content_type, media_file_name, media_data_base64, media_size_bytes)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      hasMedia ? [id, note, "audio", contentType, mediaName, base64, size] : [id, note, null, null, null, null, null],
+      `INSERT INTO gift_replies (gift_id, note, media_type, media_content_type, media_file_name, media_data_base64, media_storage_key, media_size_bytes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      hasMedia ? [id, note, "audio", contentType, mediaName, mediaKey ? null : base64, mediaKey, size] : [id, note, null, null, null, null, null, null],
     );
 
     // Notifications must never stop the thank-you from being saved.

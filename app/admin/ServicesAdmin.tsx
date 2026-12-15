@@ -2,7 +2,7 @@
 
 import { type FormEvent, useEffect, useState } from "react";
 import { FieldError, PasswordInput, PasswordStrengthMeter, SubmitButton, readApiError, useFormValidation } from "../components/form";
-import { checkAdminFee, clockLabel, customerPrice, mapsLink, serviceLimits, serviceTypes, weekDays, type ServiceForReview } from "../lib/services";
+import { clockLabel, mapsLink, serviceLimits, serviceTypes, weekDays, type ServiceForReview } from "../lib/services";
 import { Stars } from "../components/ServiceRating";
 import { saleIsOn, todayInEthiopia } from "../lib/holidaySale";
 import { formatPrice } from "../lib/shop";
@@ -21,7 +21,7 @@ type Owner = {
   reviews: { id: string; service: string; name: string; stars: number; text: string | null; hidden: boolean }[];
   services: {
     id: string; name: string; price: number; image: string; isPackage: boolean; isActive: boolean; hidden: boolean;
-    adminFee: number; review: "waiting" | "approved" | "not-approved"; reviewNote: string | null;
+    review: "waiting" | "approved" | "not-approved"; reviewNote: string | null;
   }[];
 };
 
@@ -29,7 +29,7 @@ const emptyAccount = { name: "", email: "", phone: "", password: "" };
 const other = "other";
 
 /** One service waiting for approval: everything the owner entered, the price customers would pay, and the answer. */
-function ReviewCard({ service, fee, onDone }: { service: ServiceForReview; fee: number; onDone: (message: string) => void }) {
+function ReviewCard({ service, onDone }: { service: ServiceForReview; onDone: (message: string) => void }) {
   const [photo, setPhoto] = useState(0);
   const [refusing, setRefusing] = useState(false);
   const [reason, setReason] = useState("");
@@ -73,11 +73,8 @@ function ReviewCard({ service, fee, onDone }: { service: ServiceForReview; fee: 
           <div><dt>Open</dt><dd>{days}, {clockLabel(service.openFrom)} – {clockLabel(service.openTo)}{service.durationMinutes ? ` · takes ${service.durationMinutes} min` : ""}</dd></div>
         </dl>
         <div className="service-review-price">
-          <span>Owner&apos;s price<b>{formatPrice(service.price)}</b></span>
-          <span aria-hidden="true">+</span>
-          <span>Mesbo adds<b>{formatPrice(fee)}</b></span>
-          <span aria-hidden="true">=</span>
-          <span>Customers pay<b>{formatPrice(customerPrice(service.price, fee))}</b></span>
+          <span>Owner&apos;s price, as customers see it<b>{formatPrice(service.price)}</b></span>
+          <span>Mesbo&apos;s charge<b>added at checkout</b></span>
         </div>
         {refusing ? (
           <form className="service-review-refuse" onSubmit={(event) => { event.preventDefault(); void answer({ notApproved: reason }, `${service.name} was sent back to ${service.businessName}.`); }}>
@@ -88,7 +85,7 @@ function ReviewCard({ service, fee, onDone }: { service: ServiceForReview; fee: 
           </form>
         ) : (
           <div className="service-review-actions">
-            <button type="button" className="button button-dark" disabled={busy} onClick={() => void answer({ approve: true }, `${service.name} is approved: customers pay ${formatPrice(customerPrice(service.price, fee))}.`)}>Approve and publish ✓</button>
+            <button type="button" className="button button-dark" disabled={busy} onClick={() => void answer({ approve: true }, `${service.name} is approved: customers see ${formatPrice(service.price)}, plus Mesbo's charge at checkout.`)}>Approve and publish ✓</button>
             <button type="button" className="button button-outline" disabled={busy} onClick={() => setRefusing(true)}>Don&apos;t approve…</button>
           </div>
         )}
@@ -170,49 +167,6 @@ export function OwnerPassword({ owner, base = "/api/admin/service-owners" }: {
   );
 }
 
-/** What Mesbo adds to every service: one amount, and every price changes with it. */
-function MesboFee({ fee, count, onSaved }: { fee: number; count: number; onSaved: (fee: number) => void }) {
-  const [value, setValue] = useState(String(fee));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [saved, setSaved] = useState("");
-  const amount = value.trim() === "" ? null : checkAdminFee(Number(value));
-
-  async function save() {
-    setError("");
-    if (amount === null) return setError("Enter what Mesbo adds in birr: 0 or more.");
-    if (count > 0 && !window.confirm(`Mesbo will add ${formatPrice(amount)} to every service, so the price of all ${count} approved services changes now. Bookings already made keep their price.`)) return;
-    setSaved("");
-    setBusy(true);
-    try {
-      const response = await fetch("/api/admin/service-fee", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ adminFee: amount }) });
-      if (!response.ok) throw new Error(await readApiError(response, "Mesbo's amount could not be saved."));
-      setSaved(`Saved. Mesbo now adds ${formatPrice(amount)} to every service.`);
-      onSaved(amount);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Mesbo's amount could not be saved.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form className="service-fee-box" onSubmit={(event) => { event.preventDefault(); void save(); }} noValidate>
-      <div>
-        <p className="eyebrow">Mesbo&apos;s amount</p>
-        <label htmlFor="mesbo-service-fee">Mesbo adds to every service (birr)</label>
-        <small>Customers pay the owner&apos;s price plus this. Change it and every service&apos;s price changes at once. Example: owner 1,500 + {formatPrice(amount ?? fee)} = {formatPrice(customerPrice(1500, amount ?? fee))}.</small>
-      </div>
-      <div>
-        <input id="mesbo-service-fee" type="number" inputMode="decimal" min="0" step="any" value={value} onChange={(event) => { setValue(event.target.value); setSaved(""); }} />
-        <button type="submit" className="button button-dark" disabled={busy || amount === fee}>{busy ? "Saving…" : "Save"}</button>
-      </div>
-      {error && <p className="form-error" role="alert">{error}</p>}
-      {saved && <p className="admin-notice" role="status">{saved}</p>}
-    </form>
-  );
-}
-
 /** A list of common kinds, or one typed by the admin. */
 function ServiceTypeField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const [typing, setTyping] = useState(value !== "" && !serviceTypes.includes(value));
@@ -231,7 +185,6 @@ function ServiceTypeField({ value, onChange }: { value: string; onChange: (value
 export default function ServicesAdmin({ onChange }: { onChange?: () => void } = {}) {
   const [owners, setOwners] = useState<Owner[] | null>(null);
   const [waiting, setWaiting] = useState<ServiceForReview[]>([]);
-  const [fee, setFee] = useState<number | null>(null);
   const [account, setAccount] = useState(emptyAccount);
   const [businessName, setBusinessName] = useState("");
   const [serviceType, setServiceType] = useState("");
@@ -250,8 +203,6 @@ export default function ServicesAdmin({ onChange }: { onChange?: () => void } = 
     setOwners(await response.json() as Owner[]);
     const reviews = await fetch("/api/admin/services", { cache: "no-store" });
     if (reviews.ok) setWaiting(await reviews.json() as ServiceForReview[]);
-    const mesbo = await fetch("/api/admin/service-fee", { cache: "no-store" });
-    if (mesbo.ok) setFee((await mesbo.json() as { adminFee: number }).adminFee);
   }
   useEffect(() => {
     refresh().catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Service owners could not be loaded."));
@@ -305,16 +256,14 @@ export default function ServicesAdmin({ onChange }: { onChange?: () => void } = 
 
   return (
     <div className="admin-delivery-people services-admin">
-      {fee !== null && <MesboFee fee={fee} count={(owners || []).reduce((sum, owner) => sum + owner.services.filter((service) => service.review === "approved").length, 0)}
-        onSaved={(amount) => { setFee(amount); void refresh().catch(() => undefined); }} />}
-      {fee !== null && waiting.length > 0 && (
+      {waiting.length > 0 && (
         <section className="service-reviews-waiting" aria-label="Services waiting for approval">
           <p className="eyebrow">Waiting for your approval · {waiting.length}</p>
           <h2>Check and publish</h2>
-          <p className="service-hint">Customers see a service only after you approve it. They pay the owner&apos;s price plus Mesbo&apos;s {formatPrice(fee)}; the owner&apos;s own sale only lowers their part.</p>
+          <p className="service-hint">Customers see a service only after you approve it. They see the owner&apos;s price; Mesbo&apos;s charge (Admin → Charges &amp; shipping) is added at checkout.</p>
           {notice && <p className="admin-notice" role="status">{notice}</p>}
           {waiting.length > 1 && <ApproveAll key={waiting.map((service) => service.updatedAt).join()} services={waiting} onDone={(message) => { setNotice(message); void refresh().catch(() => undefined); }} />}
-          {waiting.map((service) => <ReviewCard key={`${service.id}-${service.updatedAt}`} service={service} fee={fee} onDone={(message) => { setNotice(message); void refresh().catch(() => undefined); }} />)}
+          {waiting.map((service) => <ReviewCard key={`${service.id}-${service.updatedAt}`} service={service} onDone={(message) => { setNotice(message); void refresh().catch(() => undefined); }} />)}
         </section>
       )}
       {papersWaiting.length > 0 && (
@@ -421,7 +370,7 @@ export default function ServicesAdmin({ onChange }: { onChange?: () => void } = 
                       <img src={service.image} alt="" loading="lazy" />
                       <span>
                         <b>{service.isPackage ? "🎁 " : ""}{service.name}</b>
-                        <small>Owner {formatPrice(service.price)}{service.review === "approved" ? ` + Mesbo ${formatPrice(service.adminFee)} = ${formatPrice(customerPrice(service.price, service.adminFee))}` : ""}
+                        <small>Owner {formatPrice(service.price)}
                           {service.review === "waiting" ? " · waiting for your approval" : service.review === "not-approved" ? ` · sent back: ${service.reviewNote}` : service.hidden ? " · hidden by you" : service.isActive ? "" : " · not shown by the owner"}</small>
                       </span>
                       <button type="button" className="text-button" onClick={() => void send(`/api/admin/services/${service.id}`, "PATCH", { hidden: !service.hidden }, `${service.name} is ${service.hidden ? "shown again" : "hidden from customers"}.`)}>

@@ -4,6 +4,7 @@ import {
 } from "../trust";
 import { getDb } from "./db";
 import { syncShown } from "./shopOwners";
+import { deleteFile, newKey, putFile, readFile, storageEnabled } from "./storage";
 
 // Shop owners' papers, buyers' ratings of shop owners' products, and customers' reports on
 // owners, with what the admin does about them.
@@ -70,14 +71,26 @@ export async function saveOwnerDocument(
     );
     if (!profile.rows[0]) return "Your account is turned off. Contact Mesbo.";
     if (profile.rows[0].status === "approved") return "Mesbo has already checked your papers. To change them, contact Mesbo.";
+    // With Cloudflare R2 set up, the paper goes there (private) and only its key stays here.
+    const key = storageEnabled()
+      ? await putFile("private", newKey("papers", document.contentType), Buffer.from(document.base64, "base64"), document.contentType)
+      : null;
+    const before = await client.query<{ storage_key: string | null }>(
+      "SELECT storage_key FROM owner_documents WHERE owner_id = $1 AND kind = $2", [ownerId, document.kind],
+    );
     await client.query(
-      `INSERT INTO owner_documents (owner_id, kind, content_type, file_name, data_base64, size_bytes)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO owner_documents (owner_id, kind, content_type, file_name, data_base64, storage_key, size_bytes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        ON CONFLICT (owner_id, kind) DO UPDATE
          SET content_type = EXCLUDED.content_type, file_name = EXCLUDED.file_name, data_base64 = EXCLUDED.data_base64,
+             storage_key = EXCLUDED.storage_key,
              size_bytes = EXCLUDED.size_bytes, uploaded_at = now(), ai_check = NULL, ai_checked_at = NULL`,
-      [ownerId, document.kind, document.contentType, document.fileName, document.base64, Math.floor((document.base64.length * 3) / 4)],
+      [ownerId, document.kind, document.contentType, document.fileName, key ? null : document.base64, key,
+        Math.floor((document.base64.length * 3) / 4)],
     );
+    // The paper it replaces is no longer needed.
+    const old = before.rows[0]?.storage_key;
+    if (old) await deleteFile("private", old).catch(() => undefined);
     const count = await client.query<{ count: number }>("SELECT count(*)::int AS count FROM owner_documents WHERE owner_id = $1", [ownerId]);
     if (count.rows[0].count >= 2 && profile.rows[0].status !== "waiting") {
       await client.query(`UPDATE ${profiles[kind]} SET documents_status = 'waiting', documents_note = NULL WHERE user_id = $1`, [ownerId]);
@@ -90,11 +103,19 @@ export async function saveOwnerDocument(
   });
 }
 
+/** A paper: the file itself (in Postgres) or its key in Cloudflare R2. */
 export async function loadDocumentFile(ownerId: string, kind: DocumentKind) {
-  const result = await getDb().query<{ content_type: string; file_name: string; data_base64: string }>(
-    "SELECT content_type, file_name, data_base64 FROM owner_documents WHERE owner_id = $1 AND kind = $2", [ownerId, kind],
+  const result = await getDb().query<{ content_type: string; file_name: string; data_base64: string | null; storage_key: string | null }>(
+    "SELECT content_type, file_name, data_base64, storage_key FROM owner_documents WHERE owner_id = $1 AND kind = $2", [ownerId, kind],
   );
   return result.rows[0] ?? null;
+}
+
+/** The file of a paper as base64, wherever it is kept (the ID check sends it to Gemini). */
+export async function documentBase64(file: { data_base64: string | null; storage_key: string | null }): Promise<string> {
+  if (file.data_base64) return file.data_base64;
+  if (file.storage_key) return (await readFile("private", file.storage_key)).toString("base64");
+  throw new Error("The paper has no file.");
 }
 
 /**

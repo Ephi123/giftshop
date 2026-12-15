@@ -3,6 +3,7 @@ import { requireAdmin } from "../../lib/server/access";
 import { ensureSchema, getDb } from "../../lib/server/db";
 import { loadActiveSale } from "../../lib/server/holidaySale";
 import { loadPackages, parsePackageInput, savePackageItems } from "../../lib/server/packages";
+import { storePhoto } from "../../lib/server/storage";
 
 // GET: packages on sale (anyone), with their products' current prices and stock.
 // GET ?admin=1: every package, hidden ones too (admins). POST: add a package (admins).
@@ -44,7 +45,7 @@ export async function POST(request: Request) {
       `INSERT INTO packages (name, description, image_url, tag, price, allow_budget, is_active, gift_fit, sort_order)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, (SELECT COALESCE(max(sort_order), 0) + 10 FROM packages))
        RETURNING id::text`,
-      [input.name, input.description, input.image, input.tag || null, input.price, input.allowBudget, input.active, input.fit],
+      [input.name, input.description, await storePhoto(input.image, "packages"), input.tag || null, input.price, input.allowBudget, input.active, input.fit],
     );
     const id = created.rows[0].id;
     await savePackageItems(client, id, input.items);

@@ -90,7 +90,7 @@ type OrderForPayment = {
 /** Starts a Chapa payment for an order in the buyer's currency and returns the checkout URL. */
 export async function startChapaPayment(orderId: string, pricing: Pricing, origin: string): Promise<string> {
   const result = await getDb().query<OrderForPayment>(
-    `SELECT orders.id::text, orders.order_number, (orders.subtotal + orders.shipping_fee)::text AS total, orders.payment_status,
+    `SELECT orders.id::text, orders.order_number, (orders.subtotal + orders.service_charge + orders.shipping_fee)::text AS total, orders.payment_status,
             users.display_name, profiles.email, profiles.phone_e164
        FROM orders
        JOIN app_users users ON users.id = orders.customer_id

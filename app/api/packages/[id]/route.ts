@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "../../../lib/server/access";
 import { ensureSchema, getDb } from "../../../lib/server/db";
 import { loadPackages, parsePackageInput, savePackageItems } from "../../../lib/server/packages";
+import { storePhoto } from "../../../lib/server/storage";
 
 // Admins only. PATCH { move: "up" | "down" } swaps the package with its neighbour;
 // PATCH { active } shows or hides it; any other PATCH body replaces the package.
@@ -56,7 +57,7 @@ export async function PATCH(request: Request, context: Context) {
       `UPDATE packages SET name = $2, description = $3, image_url = $4, tag = $5, price = $6,
               allow_budget = $7, is_active = $8, gift_fit = COALESCE($9, gift_fit), updated_at = now()
         WHERE id = $1`,
-      [id, input.name, input.description, input.image, input.tag || null, input.price, input.allowBudget, input.active, input.fit],
+      [id, input.name, input.description, await storePhoto(input.image, "packages"), input.tag || null, input.price, input.allowBudget, input.active, input.fit],
     );
     if (!result.rowCount) {
       await client.query("ROLLBACK");

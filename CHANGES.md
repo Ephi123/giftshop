@@ -1,6 +1,29 @@
 # Changes — Music cards: songs with lyrics to send with a gift
 
 - **✨ Songs that fit the note:** as soon as the customer finishes the gift note (or picks a word card), a pop-up asks "Send {name} a song that fits your note?" and shows up to 3 songs, with "See all songs" and "No, thanks". A "Suggest songs for my note" button under the note asks again after changes. Up to 3 songs that fit it, each with a short reason in English and Amharic. With GEMINI_API_KEY set, Google Gemini picks them (the pop-up says the note is sent to Google); without a key, or if Gemini fails, a built-in matcher that knows feeling words in both languages answers instead.
+- **Files in Cloudflare R2:** with the R2_* settings in .env.local, new files go to Cloudflare R2
+  instead of Postgres. Private bucket: gift videos and voice notes, thank-you recordings, owners'
+  papers and withdrawal bills, opened only through the app (which checks who asks, then sends a
+  link that works for a few minutes). Public bucket: product, package, service and profile
+  photos, product GIFs and videos, and songs. Addresses the shop already used keep working.
+  Without the settings, everything stays in Postgres as before. Files saved before move with
+  `node scripts/move-media-to-r2.mjs` (try `--dry-run` first). Migration 034.
+- **Notifications have their own page:** /account/notifications lists every update, with
+  "Mark all read"; tapping one opens what it's about. The bell and the profile menu lead there;
+  My orders shows only the orders now.
+- **Admin → Charges & shipping:** one tab for everything added on top of prices: Mesbo's charge
+  on the products' total, Mesbo's charge on a booked service (its own bands, on the service's
+  price), and shipping (initial price, price per km, where the shop is). Services now show the
+  owner's own price too; the service's charge is added at checkout with the product charge, in
+  the "Mesbo service charge" line. The service bands start as the one amount Mesbo used to add.
+  The charge settings left Admin → Shop owners and Admin → Services.
+- **Mesbo's service charge is added once, on the whole bag:** products no longer carry the
+  charge; customers see each shop owner's own price. At checkout everything in the bag
+  (products and packages) is added up, and the charge is worked out once from that total by the
+  admin's bands (e.g. 300 birr below 5,000, 10% up to 7,000, 700 above). It shows as its own
+  "Mesbo service charge" line in the bag, at checkout and on every order, before shipping. A
+  booked service isn't counted (it has its own Mesbo amount). Each order keeps the charge it
+  paid (migration 033), and each owner's sale carries its share so Admin still shows Mesbo's part.
 - **Clicking a notification opens what it's about:** in My orders, Admin, My shop and My services,
   each notification is clickable (it's also marked read). Order news scrolls to that order (in
   Admin it finds it in the orders list); owner news opens the right tab (sales, products,

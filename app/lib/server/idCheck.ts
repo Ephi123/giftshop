@@ -2,6 +2,7 @@ import { type AiIdCheck } from "../trust";
 import { getDb } from "./db";
 import { notifyAdmins } from "./notify";
 import { askGemini, cleanLine, geminiConfigured } from "./gemini";
+import { documentBase64 } from "./trust";
 
 // Google Gemini takes a first look at a seller's national ID and tells the admin what it
 // sees. It can't prove an ID is real: the admin reads its opinion and still decides.
@@ -35,8 +36,8 @@ export async function checkIdDocument(ownerId: string): Promise<AiIdCheck | null
   if (!geminiConfigured()) return null;
   const db = getDb();
   // uploaded_at as text keeps its microseconds, so the answer is kept for this very upload.
-  const found = await db.query<{ content_type: string; data_base64: string; name: string; business: string | null; uploaded_at: string }>(
-    `SELECT documents.content_type, documents.data_base64, documents.uploaded_at::text AS uploaded_at, users.display_name AS name,
+  const found = await db.query<{ content_type: string; data_base64: string | null; storage_key: string | null; name: string; business: string | null; uploaded_at: string }>(
+    `SELECT documents.content_type, documents.data_base64, documents.storage_key, documents.uploaded_at::text AS uploaded_at, users.display_name AS name,
             COALESCE(shops.business_name, services.business_name) AS business
        FROM owner_documents documents
        JOIN app_users users ON users.id = documents.owner_id
@@ -54,7 +55,7 @@ export async function checkIdDocument(ownerId: string): Promise<AiIdCheck | null
       data: { sellerName: paper.name, businessName: paper.business || "" },
       schema,
       maxOutputTokens: 400,
-      file: { mimeType: paper.content_type, base64: paper.data_base64 },
+      file: { mimeType: paper.content_type, base64: await documentBase64(paper) },
       deadlineMs: 30_000,
     });
     result = {

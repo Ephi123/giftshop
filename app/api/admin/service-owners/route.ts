@@ -37,7 +37,7 @@ export async function GET() {
               COALESCE((SELECT json_agg(json_build_object(
                   'id', services.id, 'name', services.name, 'price', services.price::float8, 'image', services.images[1],
                   'isPackage', services.included_service_ids <> '{}', 'isActive', services.is_active, 'hidden', services.hidden_by_admin,
-                  'adminFee', COALESCE((SELECT service_settings.admin_fee FROM service_settings), 0)::float8, 'review', CASE WHEN services.approved_at IS NOT NULL THEN 'approved' WHEN services.review_note IS NOT NULL THEN 'not-approved' ELSE 'waiting' END,
+                  'review', CASE WHEN services.approved_at IS NOT NULL THEN 'approved' WHEN services.review_note IS NOT NULL THEN 'not-approved' ELSE 'waiting' END,
                   'reviewNote', services.review_note
                 ) ORDER BY services.created_at DESC) FROM services
                 WHERE services.owner_id = owners.user_id AND services.removed_at IS NULL), '[]') AS services,

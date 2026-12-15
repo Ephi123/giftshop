@@ -4,7 +4,7 @@ import { type ChangeEvent, type FormEvent, useState } from "react";
 import { compressImage } from "../admin/uploadPicture";
 import { usePreferences } from "../components/Preferences";
 import { CharacterCount, SubmitButton, readApiError } from "../components/form";
-import { chargeInWords, checkShopProduct, shopCustomerPrice, shopLimits, shopServiceCharge, type OwnerProduct, type ShopFees } from "../lib/shopOwners";
+import { chargeInWords, checkShopProduct, shopLimits, type OwnerProduct, type ShopFees } from "../lib/shopOwners";
 import { formatPrice } from "../lib/shop";
 
 type Props = {
@@ -82,8 +82,8 @@ export default function ShopProductForm({ editing, fees, category, onSaved, onCa
         <label className="field-label">{t("Your price (birr)")}
           <input type="number" inputMode="decimal" min="1" step="any" value={price} onChange={(event) => setPrice(event.target.value)} />
           <small>{ownerPrice >= 1
-            ? t("You get {price}. Customers pay {total} (Mesbo adds {charge} for its service), plus shipping.", { price: formatPrice(ownerPrice), total: formatPrice(shopCustomerPrice(ownerPrice, fees)), charge: formatPrice(shopServiceCharge(ownerPrice, fees)) })
-            : t("What you get for one. Mesbo adds a service charge ({charge}); shipping is added at checkout.", { charge: chargeInWords(fees, t) })}</small>
+            ? t("Customers see {price} and you get {price}. Mesbo adds its service charge once on the customer's whole bag at checkout, plus shipping.", { price: formatPrice(ownerPrice) })
+            : t("What you get for one, and what customers see. Mesbo adds its service charge once on the whole bag at checkout ({charge}), plus shipping.", { charge: chargeInWords(fees, t) })}</small>
         </label>
         <label className="field-label">{t("In stock")}
           <input type="number" inputMode="numeric" min="0" step="1" value={stock} onChange={(event) => setStock(event.target.value)} placeholder="0" />

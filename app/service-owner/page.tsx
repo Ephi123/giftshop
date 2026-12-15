@@ -239,7 +239,7 @@ export default function ServiceOwnerPage() {
                     <img src={service.images[0]} alt="" loading="lazy" />
                     <div>
                       <h3>{service.includes.length > 0 && "🎁 "}{service.name}</h3>
-                      <p>{t("You get")} <b>{formatPrice(service.salePercent ? salePrice(service.price, service.salePercent) : service.price)}</b>{service.salePercent && <> <s>{formatPrice(service.price)}</s> <span className="sale-badge">{t("{percent}% off", { percent: service.salePercent })}</span></>}{service.review === "approved" && <> · {t("customers pay {price}", { price: formatPrice(service.salePercent ? salePrice(service.price, service.salePercent) + service.adminFee : service.customerPrice) })}</>} · {service.region}, {service.city} · {clockLabel(service.openFrom, lang)} – {clockLabel(service.openTo, lang)}</p>
+                      <p>{t("You get")} <b>{formatPrice(service.salePercent ? salePrice(service.price, service.salePercent) : service.price)}</b>{service.salePercent && <> <s>{formatPrice(service.price)}</s> <span className="sale-badge">{t("{percent}% off", { percent: service.salePercent })}</span></>} · {service.region}, {service.city} · {clockLabel(service.openFrom, lang)} – {clockLabel(service.openTo, lang)}</p>
                       <RatingMark rating={service.rating} />
                       {service.includes.length > 0 && <p>{service.includes.map((part) => part.name).join(" + ")}</p>}
                       <small className={service.hiddenByAdmin || !service.isActive || service.review !== "approved" || papers?.status !== "approved" ? "off" : "on"}>

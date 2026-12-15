@@ -928,3 +928,49 @@ CREATE TABLE IF NOT EXISTS owner_reports (
 );
 CREATE INDEX IF NOT EXISTS owner_reports_open_idx ON owner_reports(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS owner_reports_owner_idx ON owner_reports(owner_id);
+
+-- Mesbo's service charge is added once on the whole bag, from its total (migration 033):
+-- products show their own price, and each order keeps the charge it paid.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS service_charge numeric(12, 2) NOT NULL DEFAULT 0 CHECK (service_charge >= 0);
+UPDATE products SET price = owner_price WHERE owner_id IS NOT NULL AND owner_price IS NOT NULL AND price <> owner_price;
+
+-- A booked service is charged by bands of its price too (a fixed amount below the low limit, a
+-- percent up to the high limit, a fixed amount above), added at checkout; services show the
+-- owner's own price. The bands start as the one amount Mesbo used to add to every service.
+ALTER TABLE service_settings ADD COLUMN IF NOT EXISTS low_limit numeric(12, 2) CHECK (low_limit > 0);
+ALTER TABLE service_settings ADD COLUMN IF NOT EXISTS low_fee numeric(12, 2) CHECK (low_fee >= 0);
+ALTER TABLE service_settings ADD COLUMN IF NOT EXISTS service_percent numeric(5, 2) CHECK (service_percent BETWEEN 0 AND 100);
+ALTER TABLE service_settings ADD COLUMN IF NOT EXISTS high_limit numeric(12, 2) CHECK (high_limit > 0);
+ALTER TABLE service_settings ADD COLUMN IF NOT EXISTS high_fee numeric(12, 2) CHECK (high_fee >= 0);
+UPDATE service_settings SET low_limit = 10000000, low_fee = admin_fee, service_percent = 0, high_limit = 10000000, high_fee = admin_fee
+ WHERE low_limit IS NULL;
+
+-- Files in Cloudflare R2 (migration 034).
+
+ALTER TABLE gift_replies ADD COLUMN IF NOT EXISTS media_storage_key text;
+ALTER TABLE owner_documents ADD COLUMN IF NOT EXISTS storage_key text;
+ALTER TABLE owner_documents ALTER COLUMN data_base64 DROP NOT NULL;
+ALTER TABLE owner_documents DROP CONSTRAINT IF EXISTS owner_documents_file_check;
+ALTER TABLE owner_documents ADD CONSTRAINT owner_documents_file_check CHECK (data_base64 IS NOT NULL OR storage_key IS NOT NULL);
+ALTER TABLE shop_withdrawals ADD COLUMN IF NOT EXISTS receipt_storage_key text;
+ALTER TABLE music_cards ADD COLUMN IF NOT EXISTS audio_storage_key text;
+ALTER TABLE music_cards ALTER COLUMN audio_data DROP NOT NULL;
+ALTER TABLE music_cards DROP CONSTRAINT IF EXISTS music_cards_audio_check;
+ALTER TABLE music_cards ADD CONSTRAINT music_cards_audio_check CHECK (audio_data IS NOT NULL OR audio_storage_key IS NOT NULL);
+ALTER TABLE product_media ADD COLUMN IF NOT EXISTS storage_key text;
+ALTER TABLE product_media ALTER COLUMN data DROP NOT NULL;
+ALTER TABLE product_media DROP CONSTRAINT IF EXISTS product_media_file_check;
+ALTER TABLE product_media ADD CONSTRAINT product_media_file_check CHECK (data IS NOT NULL OR storage_key IS NOT NULL);
+
+ALTER TABLE gifts DROP CONSTRAINT IF EXISTS gifts_content_check;
+ALTER TABLE gifts ADD CONSTRAINT gifts_content_check CHECK (
+  (media_type IS NOT NULL AND media_content_type IS NOT NULL AND media_file_name IS NOT NULL
+     AND (media_data_base64 IS NOT NULL OR media_storage_key IS NOT NULL) AND media_size_bytes IS NOT NULL)
+  OR (media_type IS NULL AND media_content_type IS NULL AND media_file_name IS NULL
+     AND media_data_base64 IS NULL AND media_storage_key IS NULL AND media_size_bytes IS NULL AND music_card_id IS NOT NULL));
+ALTER TABLE gift_replies DROP CONSTRAINT IF EXISTS gift_replies_content_check;
+ALTER TABLE gift_replies ADD CONSTRAINT gift_replies_content_check CHECK (
+  (media_type IS NOT NULL AND media_content_type IS NOT NULL AND media_file_name IS NOT NULL
+     AND (media_data_base64 IS NOT NULL OR media_storage_key IS NOT NULL) AND media_size_bytes IS NOT NULL)
+  OR (media_type IS NULL AND media_content_type IS NULL AND media_file_name IS NULL
+     AND media_data_base64 IS NULL AND media_storage_key IS NULL AND media_size_bytes IS NULL AND btrim(note) <> ''));

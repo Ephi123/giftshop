@@ -4,6 +4,7 @@ import { isFullAdmin } from "../../../../lib/adminAccess";
 import { resetAccountPasswordByAdmin } from "../../../../lib/server/accounts";
 import { getDb } from "../../../../lib/server/db";
 import { notifyUser } from "../../../../lib/server/notify";
+import { deleteFile, storedKeyOf } from "../../../../lib/server/storage";
 
 type UserAction = "reset-password" | "suspend" | "restore" | "delete";
 
@@ -55,6 +56,7 @@ export async function POST(
   }
 
   const client = await getDb().connect();
+  let removedPicture: string | null = null;
   try {
     await client.query("BEGIN");
     await client.query("SELECT pg_advisory_xact_lock(827341, 1)");
@@ -162,6 +164,8 @@ export async function POST(
           WHERE user_id = $1`,
         [id],
       );
+      const picture = await client.query<{ profile_image: string | null }>("SELECT profile_image FROM app_users WHERE id = $1", [id]);
+      removedPicture = picture.rows[0]?.profile_image ?? null;
       await client.query(
         `UPDATE app_users
             SET display_name = 'Deleted account', profile_image = NULL,
@@ -171,6 +175,9 @@ export async function POST(
       );
     }
     await client.query("COMMIT");
+    // A deleted account's picture leaves cloud storage too.
+    const pictureKey = removedPicture ? storedKeyOf(removedPicture) : null;
+    if (pictureKey) await deleteFile("public", pictureKey).catch(() => undefined);
     return NextResponse.json({
       updated: true,
       user: {

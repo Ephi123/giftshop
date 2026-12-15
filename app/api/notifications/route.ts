@@ -59,6 +59,20 @@ export async function PATCH(request: Request) {
   } catch {
     return NextResponse.json({ error: "Request body must be valid JSON." }, { status: 400 });
   }
+  // { all: true }: everything this account was told is read now.
+  if (typeof body === "object" && body !== null && "all" in body && body.all === true) {
+    try {
+      await getDb().query(
+        `UPDATE user_notifications SET read_at = now()
+          WHERE read_at IS NULL AND (recipient_user_id = $1 OR recipient_role = ANY($2::account_role[]))`,
+        [session.user.id, session.user.roles],
+      );
+      return NextResponse.json({ updated: true });
+    } catch (error) {
+      console.error("Failed to update notifications:", error instanceof Error ? error.message : "Unknown error");
+      return NextResponse.json({ error: "Notifications could not be updated." }, { status: 500 });
+    }
+  }
   if (
     typeof body !== "object" || body === null ||
     !("id" in body) || typeof body.id !== "string" ||

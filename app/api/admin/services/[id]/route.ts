@@ -1,13 +1,12 @@
 import { NextResponse } from "next/server";
 import { notifyUser } from "../../../../lib/server/notify";
-import { customerPrice, isUuid } from "../../../../lib/services";
+import { isUuid } from "../../../../lib/services";
 import { formatPrice } from "../../../../lib/shop";
 import { requireAdmin } from "../../../../lib/server/access";
 import { getDb } from "../../../../lib/server/db";
-import { loadServiceFee } from "../../../../lib/server/services";
 
 // Admin → Services: approve a service, send it back with a reason, or hide it from customers.
-// What Mesbo adds is the same for every service: see /api/admin/service-fee.
+// Mesbo's charge on a booking is added at checkout: see /api/admin/service-fee.
 
 type Body = { hidden?: unknown; approve?: unknown; notApproved?: unknown; version?: unknown };
 
@@ -53,7 +52,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         : notFound();
     }
     const message = approve
-      ? `"${service.name}" is approved: customers can book it now for ${formatPrice(customerPrice(service.price, await loadServiceFee(db)))}.`
+      ? `"${service.name}" is approved: customers can book it now for ${formatPrice(service.price)}, plus Mesbo's charge at checkout.`
       : `"${service.name}" isn't approved yet: ${note} Change it and save, and Mesbo looks again.`;
     await db.query(
       "INSERT INTO user_notifications (recipient_user_id, event_type, message) VALUES ($1, 'service_reviewed', $2)",

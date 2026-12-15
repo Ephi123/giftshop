@@ -2037,6 +2037,7 @@ html[data-theme="dark"] .viz-root { --viz-surface: #1b201c; --viz-ink: #efefef; 
 .gift-attach-heading ~ .checkout-order-part ~ .checkout-order-part { margin-top: 0; padding-top: 5px; border-top: 0; }
 .checkout-order-part + .checkout-order-total:not(.checkout-order-part) { margin-top: 7px; }
 .cart-summary > p.cart-shipping-note { margin-bottom: 0; }
+.cart-summary > div.cart-service-charge { margin-top: 6px; color: #5f625a; font-size: var(--fs-10); }
 .customer-order-shipping { padding-bottom: 9px; }
 .shipping-editor { max-width: 620px; margin-top: 20px; }
 .shipping-examples { margin: 4px 0 8px; font-size: var(--fs-13); line-height: 1.7; }

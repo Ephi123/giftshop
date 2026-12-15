@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAuthenticatedSession } from "../../../lib/server/access";
 import { getDb } from "../../../lib/server/db";
+import { isPublicFileUrl, storePhoto } from "../../../lib/server/storage";
 
 const maxProfileImageBytes = 450_000;
 
@@ -27,7 +28,9 @@ export async function PATCH(request: Request) {
   if (hasProfileImage && profileImage !== null && typeof profileImage !== "string") {
     return NextResponse.json({ error: "Choose a valid JPEG profile picture." }, { status: 400 });
   }
-  if (typeof profileImage === "string") {
+  // The picture already saved in cloud storage, sent back unchanged.
+  const keptPicture = typeof profileImage === "string" && isPublicFileUrl(profileImage);
+  if (typeof profileImage === "string" && !keptPicture) {
     const match = /^data:image\/jpeg;base64,([A-Za-z0-9+/]+={0,2})$/.exec(profileImage);
     if (!match || profileImage.length > 600_000) {
       return NextResponse.json({ error: "Profile pictures must be JPEG images under 450 KB." }, { status: 400 });
@@ -53,7 +56,8 @@ export async function PATCH(request: Request) {
               profile_image = CASE WHEN $3::boolean THEN $4 ELSE profile_image END
         WHERE id = $1
         RETURNING display_name AS name, profile_image AS "profileImage"`,
-      [session.user.id, name, hasProfileImage, profileImage],
+      [session.user.id, name, hasProfileImage,
+        typeof profileImage === "string" && !keptPicture ? await storePhoto(profileImage, "profiles") : profileImage],
     );
     if (!result.rowCount) {
       return NextResponse.json({ error: "Your account could not be found." }, { status: 404 });

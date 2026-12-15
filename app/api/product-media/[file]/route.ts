@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { isUploadedFile } from "../../../lib/productMedia";
 import { ensureSchema, getDb } from "../../../lib/server/db";
+import { publicFileUrl } from "../../../lib/server/storage";
 
 // A product's GIF or video (anyone). Phones ask for videos in pieces, and iPhones
 // refuse to play them otherwise; only the piece asked for is read from the database.
@@ -11,12 +12,17 @@ export async function GET(request: Request, context: { params: Promise<{ file: s
   try {
     await ensureSchema();
     const db = getDb();
-    const found = await db.query<{ content_type: string; size: number }>(
-      "SELECT content_type, octet_length(data) AS size FROM product_media WHERE path = $1",
+    const found = await db.query<{ content_type: string; size: number | null; storage_key: string | null }>(
+      "SELECT content_type, octet_length(data) AS size, storage_key FROM product_media WHERE path = $1",
       [path],
     );
     const file = found.rows[0];
     if (!file) return NextResponse.json({ error: "File not found." }, { status: 404 });
+    // In Cloudflare R2 (public): the browser gets it from there, and may remember that for a year.
+    if (file.size === null && file.storage_key) {
+      return new Response(null, { status: 301, headers: { Location: publicFileUrl(file.storage_key), "Cache-Control": "public, max-age=31536000, immutable" } });
+    }
+    if (file.size === null) return NextResponse.json({ error: "File not found." }, { status: 404 });
 
     const headers: Record<string, string> = {
       "Content-Type": file.content_type,

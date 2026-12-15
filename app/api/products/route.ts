@@ -10,6 +10,7 @@ import { isGifSource, isUploadedFile, isUploadedMedia } from "../../lib/productM
 import { firstError, hasErrors, validateProduct } from "../../lib/validation";
 import type { Product } from "../../lib/shop";
 import { quantityStep } from "../../lib/units";
+import { storePhotos } from "../../lib/server/storage";
 
 export async function GET(request: Request) {
   const adminView = new URL(request.url).searchParams.get("admin") === "1";
@@ -146,7 +147,8 @@ export async function POST(request: Request) {
     await client.query("DELETE FROM product_color_options WHERE product_id = $1", [productId]);
     await client.query("DELETE FROM product_size_options WHERE product_id = $1", [productId]);
 
-    const baseImages = Array.from(new Set([product.image, ...(product.gallery || [])])).filter(Boolean);
+    // New photos go to cloud storage (when it is set up); web links and saved ones stay as they are.
+    const baseImages = await storePhotos(Array.from(new Set([product.image, ...(product.gallery || [])])).filter(Boolean), "products");
     for (const [position, image] of baseImages.entries()) {
       await client.query(
         `INSERT INTO product_images (product_id, image_url, position, is_primary)
@@ -163,7 +165,7 @@ export async function POST(request: Request) {
       );
       const colorId = color.rows[0]?.id;
       if (!colorId) throw new Error("Product color could not be saved.");
-      for (const [imagePosition, image] of (option.images || []).entries()) {
+      for (const [imagePosition, image] of (await storePhotos(option.images || [], "products")).entries()) {
         await client.query(
           `INSERT INTO product_images
              (product_id, color_option_id, image_url, position, is_primary)
