@@ -21,7 +21,7 @@ export async function loadHolidaySale(db: Db = getDb()): Promise<HolidaySale | n
 export async function loadActiveSale(db: Db = getDb()): Promise<HolidaySale | null> {
   const sale = await loadHolidaySale(db);
   if (!sale || !saleIsOn(sale, todayInEthiopia())) return null;
-  // Shop owners' products keep their price: the owner's earnings don't depend on Mesbo's sale.
+  // Shop owners' products keep their price: the owner's earnings don't depend on Mesob's sale.
   const owned = await db.query<{ id: string }>("SELECT id::text FROM products WHERE owner_id IS NOT NULL");
   return owned.rowCount ? { ...sale, excludedProductIds: [...sale.excludedProductIds, ...owned.rows.map((row) => row.id)] } : sale;
 }

@@ -58,7 +58,7 @@ export async function POST(
     try {
       const deliverySms = await sendSms(
         order.rows[0].phone,
-        `Your Mesbo delivery confirmation code is ${code}. Share it with your delivery person only when the parcel arrives. It expires in 10 minutes.`,
+        `Your Mesob delivery confirmation code is ${code}. Share it with your delivery person only when the parcel arrives. It expires in 10 minutes.`,
       );
       return NextResponse.json({
         sent: true,

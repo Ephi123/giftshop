@@ -1,6 +1,6 @@
 import { tKey } from "./i18n";
 
-// Trust between customers, owners and Mesbo: shop owners' papers (a business licence and a
+// Trust between customers, owners and Mesob: shop owners' papers (a business licence and a
 // national ID), buyers' ratings of shop owners' products, and customers' reports on a shop
 // owner or service owner they bought from. Used by the pages and again by the server.
 
@@ -87,7 +87,7 @@ export function checkReport(value: unknown): { orderId: string; ownerId: string;
   if (!isUuid(raw.orderId) || !isUuid(raw.ownerId)) return { error: "Open the order again and try again." };
   if (!reportReasons.some((item) => item.id === raw.reason)) return { error: "Choose what went wrong." };
   if (details.length < trustLimits.details.min || details.length > trustLimits.details.max) {
-    return { error: "Tell Mesbo what happened (10–1000 characters)." };
+    return { error: "Tell Mesob what happened (10–1000 characters)." };
   }
   return { orderId: raw.orderId, ownerId: raw.ownerId, reason: raw.reason as ReportReason, details };
 }

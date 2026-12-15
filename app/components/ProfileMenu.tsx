@@ -43,7 +43,7 @@ export default function ProfileMenu({ onNewReplies }: { onNewReplies?: (count: n
       setToast({ id: newest.id, message, link });
       if ("Notification" in window && Notification.permission === "granted" && document.visibilityState !== "visible") {
         try {
-          const alert = new Notification("Mesbo", { body: message, tag: newest.id, icon: "/favicon.ico" });
+          const alert = new Notification("Mesob", { body: message, tag: newest.id, icon: "/favicon.ico" });
           alert.onclick = () => { window.focus(); window.location.assign(link); };
         } catch {
           // Some phones only allow alerts from an installed app; the pop-up still shows.

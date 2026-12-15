@@ -1,5 +1,6 @@
 "use client";
 
+import MesobMark from "./MesobMark";
 import { Fragment, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import ProfileMenu from "./ProfileMenu";
@@ -89,13 +90,12 @@ export default function SiteHeader({ active, bagCount, onOpenBag, onAddMessage }
             {!menuOpen && roles.includes("customer") && repliesBadge}
           </button>
 
-          <a className="nav-brand" href="/" aria-label={t("Mesbo, መስቦ home")}>
+          <a className="nav-brand" href="/" aria-label={t("Mesob, መሶብ home")}>
             <span className="nav-brand-mark" aria-hidden="true">
-              <svg viewBox="0 0 32 32"><path d="M6 14h20v13H6zM4 9h24v5H4zM16 9v18M16 9h-5.5a3 3 0 1 1 3-3c0 2 2.5 3 2.5 3Zm0 0h5.5a3 3 0 1 0-3-3c0 2-2.5 3-2.5 3Z" /></svg>
+              <MesobMark />
             </span>
             <span className="nav-brand-text">
-              <span className="brand-en">Mesbo</span>
-              <span className="brand-am" lang="am">መስቦ</span>
+              <span className="brand-en">Mesob</span>
             </span>
           </a>
 

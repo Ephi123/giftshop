@@ -9,7 +9,8 @@ import ProductMedia from "../components/ProductMedia";
 import SaleCard from "../components/SaleCard";
 import GiftMessages, { GiftRecording, GiftReplies } from "./GiftMessages";
 import { usePreferences } from "../components/Preferences";
-import { FieldError, FieldHint, PasswordInput, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
+import { requestTelegramPhone, telegramInitData, useInTelegram } from "../lib/telegram";
+import { FieldError, FieldHint, PasswordInput, PasswordStrengthMeter, readApiError, SubmitButton, useFormValidation } from "../components/form";
 import { customerStorageKey, deliveryMapLink } from "../lib/shop";
 import { bookingTime } from "../lib/services";
 import { Stars } from "../components/ServiceRating";
@@ -102,7 +103,11 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
   const { data: session, status, update } = useSession();
   const { t, lang } = usePreferences();
   const dateLocale = lang === "am" ? "am-ET" : [];
-  const googleOAuthEnabled = process.env.NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED === "true";
+  // Google refuses sign-in inside apps like Telegram, so its button is hidden there.
+  const inTelegram = useInTelegram();
+  // In Telegram, sign-up is only with Telegram; this opens the form for an existing password.
+  const [telegramPasswordLogin, setTelegramPasswordLogin] = useState(false);
+  const googleOAuthEnabled = process.env.NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED === "true" && !inTelegram;
   const [orders, setOrders] = useState<ShopOrder[]>([]);
   const [ordersLoaded, setOrdersLoaded] = useState(false);
   const [notifications, setNotifications] = useState<AccountNotification[]>([]);
@@ -132,6 +137,11 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
   const [profileName, setProfileName] = useState("");
   const [profileImage, setProfileImage] = useState<string | null>(null);
   const [profileBusy, setProfileBusy] = useState(false);
+  // "Email me my notifications" (null until loaded).
+  const [notificationEmails, setNotificationEmails] = useState<boolean | null>(null);
+  const [notificationEmailsBusy, setNotificationEmailsBusy] = useState(false);
+  // "Send my notifications on Telegram" (null when the account isn't linked to Telegram).
+  const [telegramNotices, setTelegramNotices] = useState<boolean | null>(null);
   const [profileImageBusy, setProfileImageBusy] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [resendIn, setResendIn] = useState(0);
@@ -165,7 +175,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
     () => session?.user?.id && session.user.phoneVerified
       ? {
         id: session.user.id,
-        name: session.user.name || "Mesbo customer",
+        name: session.user.name || "Mesob customer",
         ...(session.user.email ? { email: session.user.email } : {}),
         ...(session.user.phone ? { phone: session.user.phone } : {}),
         provider: session.user.authMethod,
@@ -222,7 +232,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
     return () => { active = false; };
   }, [customer?.id, view]);
 
-  // The notifications page: everything Mesbo told this account, newest first.
+  // The notifications page: everything Mesob told this account, newest first.
   const [notificationsLoaded, setNotificationsLoaded] = useState(false);
   useEffect(() => {
     if (view !== "notifications" || !session?.user?.id) {
@@ -301,6 +311,57 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
     }
   }
 
+  useEffect(() => {
+    if (view !== "profile" || !session?.user?.id) return;
+    let cancelled = false;
+    void fetch("/api/account/notification-emails", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { notificationEmails?: boolean; telegram?: boolean | null } | null) => {
+        if (!cancelled && typeof data?.notificationEmails === "boolean") setNotificationEmails(data.notificationEmails);
+        if (!cancelled && data && data.telegram !== undefined) setTelegramNotices(data.telegram);
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [view, session?.user?.id]);
+
+  async function changeTelegramNotices(on: boolean) {
+    setNotificationEmailsBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/account/notification-emails", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ telegram: on }),
+      });
+      if (!response.ok) throw new Error(await readApiError(response, "Your email setting could not be saved."));
+      setTelegramNotices(on);
+      setNotice(on ? "Your notifications will also come on Telegram." : "Telegram notifications are off.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Your email setting could not be saved.");
+    } finally {
+      setNotificationEmailsBusy(false);
+    }
+  }
+
+  async function changeNotificationEmails(on: boolean) {
+    setNotificationEmailsBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/account/notification-emails", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ on }),
+      });
+      if (!response.ok) throw new Error(await readApiError(response, "Your email setting could not be saved."));
+      setNotificationEmails(on);
+      setNotice(on ? "Your notifications will also come by email." : "Notification emails are off.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Your email setting could not be saved.");
+    } finally {
+      setNotificationEmailsBusy(false);
+    }
+  }
+
   async function sendPhoneCode(purpose: "signup" | "profile") {
     setAuthBusy(true);
     try {
@@ -327,6 +388,52 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
       setNotice("");
     } catch (sendError) {
       setError(sendError instanceof Error ? sendError.message : "We couldn't send a verification code.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  const telegramSignup = inTelegram && !telegramPasswordLogin && !codeSent
+    && (!session?.user?.id || session.user.authMethod === "telegram");
+
+  // Inside Telegram: one tap makes (or opens) a Mesob account from the Telegram account.
+  // Sharing the phone number verifies it, so no SMS code is needed to order.
+  async function signUpWithTelegram() {
+    setError("");
+    const initData = telegramInitData();
+    if (!initData) {
+      setError("Open Mesob from the Telegram bot to sign up with Telegram.");
+      return;
+    }
+    setAuthBusy(true);
+    try {
+      // Someone who already has an account with a verified phone isn't asked again.
+      const known = await signIn("telegram", { initData, create: "0", redirect: false });
+      let refreshed = known && !known.error ? await update() : null;
+      if (!refreshed?.user?.phoneVerified) {
+        const contact = await requestTelegramPhone();
+        if (!contact) throw new Error("Mesob needs your phone number for deliveries. Tap the button again and choose Share.");
+        const result = await signIn("telegram", { initData, contact, create: "1", redirect: false });
+        if (result?.error) throw new Error("Telegram sign-up didn't work. Close Mesob, open it again from the bot, and try once more.");
+        refreshed = await update();
+      }
+      if (!refreshed?.user?.id) throw new Error("Your account sign-in could not be confirmed.");
+      if (refreshed.user.roles.includes("admin")) {
+        window.location.assign("/admin");
+        return;
+      }
+      if (refreshed.user.phoneVerified) {
+        window.location.assign(
+          getAccountDestination(new URL(window.location.href).searchParams.get("return"), refreshed.user.roles),
+        );
+        return;
+      }
+      // Telegram's number couldn't be used (another account has it): verify one by SMS.
+      setNotice("Your account is ready. Verify your phone number to place orders.");
+      setTelegramPasswordLogin(true);
+      setAuthMode("phone");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Telegram sign-up didn't work. Please try again.");
     } finally {
       setAuthBusy(false);
     }
@@ -536,7 +643,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
           customerStorageKey,
           JSON.stringify({
             id: authenticatedUser.id,
-            name: authenticatedUser.name || "Mesbo customer",
+            name: authenticatedUser.name || "Mesob customer",
             ...(authenticatedUser.email ? { email: authenticatedUser.email } : {}),
             ...(authenticatedUser.phone ? { phone: authenticatedUser.phone } : {}),
             provider: authenticatedUser.authMethod,
@@ -597,7 +704,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
         customerStorageKey,
         JSON.stringify({
           id: authenticatedUser.id,
-          name: authenticatedUser.name || "Mesbo customer",
+          name: authenticatedUser.name || "Mesob customer",
           ...(authenticatedUser.email ? { email: authenticatedUser.email } : {}),
           ...(authenticatedUser.phone ? { phone: authenticatedUser.phone } : {}),
           provider: authenticatedUser.authMethod,
@@ -694,7 +801,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
             : view === "profile" ? t("Update your name and profile picture.")
               : view === "security" ? t("Manage your password and keep your account secure.")
                 : view === "messages" ? t("Listen to what they answered, and play your own message again.")
-                : view === "notifications" ? t("Every update from Mesbo. Tap one to open what it's about.")
+                : view === "notifications" ? t("Every update from Mesob. Tap one to open what it's about.")
                 : t("Follow each gift’s delivery progress.")}
         </p>
       </section>
@@ -737,6 +844,36 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
               </label>
               <SubmitButton busy={profileBusy || profileImageBusy} busyLabel={profileImageBusy ? t("Preparing picture…") : t("Saving…")}>{t("Save profile")}</SubmitButton>
             </form>
+            {notificationEmails !== null && (
+              <label className="word-card-active notification-email-toggle">
+                <input
+                  type="checkbox"
+                  checked={notificationEmails}
+                  disabled={notificationEmailsBusy}
+                  onChange={(event) => void changeNotificationEmails(event.target.checked)}
+                />
+                <span>
+                  <b>{t("Email me my notifications")}</b>{" "}
+                  <small>{session.user.email
+                    ? t("Each notification is also sent to {email}.", { email: session.user.email })
+                    : t("Connect an email to your account to get them.")}</small>
+                </span>
+              </label>
+            )}
+            {telegramNotices !== null && (
+              <label className="word-card-active notification-email-toggle">
+                <input
+                  type="checkbox"
+                  checked={telegramNotices}
+                  disabled={notificationEmailsBusy}
+                  onChange={(event) => void changeTelegramNotices(event.target.checked)}
+                />
+                <span>
+                  <b>{t("Send my notifications on Telegram")}</b>{" "}
+                  <small>{t("The Mesob bot sends each one to your Telegram, with a button to open it.")}</small>
+                </span>
+              </label>
+            )}
             </section>
           )}
           {view === "security" && (
@@ -788,7 +925,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
               ? t("Phone verification")
               : session?.user?.id
               ? t("Finish setting up your account")
-              : authMode === "email-login" ? t("Welcome back") : t("Create your account")}
+              : authMode === "email-login" && !telegramSignup ? t("Welcome back") : t("Create your account")}
           </p>
           <h2>
             {codeVerified
@@ -797,9 +934,21 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
               ? t("Check your phone.")
               : session?.user?.id
               ? t("Verify your phone.")
-              : authMode === "email-login" ? t("Sign in to Mesbo.") : t("Let's make it personal.")}
+              : authMode === "email-login" && !telegramSignup ? t("Sign in to Mesob.") : t("Let's make it personal.")}
           </h2>
-          {!codeSent && !session?.user?.id && authMode !== "phone" ? (
+          {telegramSignup ? (
+            <div className="telegram-signup">
+              <button type="button" className="button button-dark telegram-signup-button" disabled={authBusy} onClick={() => void signUpWithTelegram()}>
+                <span aria-hidden="true">✈</span> {authBusy ? t("Signing in…") : t("Continue with Telegram")}
+              </button>
+              <small>{t("We take your name and phone number from Telegram. When it asks to share your number, tap Share.")}</small>
+              {!session?.user?.id && (
+                <div className="auth-switch">
+                  <button type="button" className="text-button" onClick={() => { setError(""); setAuthMode("email-login"); setTelegramPasswordLogin(true); }}>{t("Already have an account?")} <b>{t("Sign in with your password")}</b></button>
+                </div>
+              )}
+            </div>
+          ) : !codeSent && !session?.user?.id && authMode !== "phone" ? (
             authMode === "email-signup" ? (
               <form className="phone-signin-form" onSubmit={registerWithEmail} noValidate>
                 <label className="field-label">{t("Your full name")}
@@ -839,10 +988,16 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                   <FieldError idPrefix="signin" name="password" message={signInForm.errors.password} />
                 </label>
                 <SubmitButton busy={authBusy} busyLabel={t("Signing in…")}>{t("Sign in")}</SubmitButton>
-                <div className="auth-switch">
-                  <button type="button" className="text-button" onClick={() => { setError(""); signInForm.reset(); setAuthMode("phone"); }}>{t("New to Mesbo?")} <b>{t("Create an account")}</b></button>
-                  <button type="button" className="text-button" onClick={() => { setError(""); signInForm.reset(); setAuthMode("phone"); }}>{t("Forgot your password?")} <b>{t("Reset it with a phone code")}</b></button>
-                </div>
+                {inTelegram ? (
+                  <div className="auth-switch">
+                    <button type="button" className="text-button" onClick={() => { setError(""); signInForm.reset(); setTelegramPasswordLogin(false); }}>{t("New to Mesob?")} <b>{t("Continue with Telegram")}</b></button>
+                  </div>
+                ) : (
+                  <div className="auth-switch">
+                    <button type="button" className="text-button" onClick={() => { setError(""); signInForm.reset(); setAuthMode("phone"); }}>{t("New to Mesob?")} <b>{t("Create an account")}</b></button>
+                    <button type="button" className="text-button" onClick={() => { setError(""); signInForm.reset(); setAuthMode("phone"); }}>{t("Forgot your password?")} <b>{t("Reset it with a phone code")}</b></button>
+                  </div>
+                )}
                 {googleOAuthEnabled && (
                   <>
                     <div className="signin-divider"><span>{t("or continue with")}</span></div>
@@ -888,8 +1043,8 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
               <p className="demo-code-note" aria-live="polite">
                 {codeVerified.existingAccount
                   ? codeVerified.hasPassword
-                    ? t("{phone} already has a Mesbo account. Choose a new password to sign in. It replaces your old one.", { phone })
-                    : t("{phone} already has a Mesbo account. Set a password so you can sign in with your phone number next time.", { phone })
+                    ? t("{phone} already has a Mesob account. Choose a new password to sign in. It replaces your old one.", { phone })
+                    : t("{phone} already has a Mesob account. Set a password so you can sign in with your phone number next time.", { phone })
                   : t("Next time, sign in with {phone} and this password.", { phone })}
               </p>
               <label className="field-label">{t("Password")}
@@ -929,7 +1084,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
               </div>
             </form>
           )}
-          <p className="demo-warning">
+          {!telegramSignup && <p className="demo-warning">
             {session?.user?.id
               ? t("Verify your phone number to complete setup and place orders.")
               : authMode === "email-login"
@@ -937,13 +1092,13 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                 : codeVerified
                   ? t("Your password keeps your account safe. You'll use it with your phone number to sign in.")
                   : t("Sign up with your phone number: we text you a code, then you create a password.")}
-          </p>
+          </p>}
         </section>
       ) : view === "orders" && customer ? (
         <section className="account-content" id="orders">
           <div className="account-summary">
             <div>
-              <p className="eyebrow">{customer.provider === "google" ? t("Signed in with Google") : customer.provider === "email" ? (customer.email ? t("Signed in with email and password") : t("Signed in with phone and password")) : t("Signed in with verified phone")}</p>
+              <p className="eyebrow">{customer.provider === "google" ? t("Signed in with Google") : customer.provider === "telegram" ? t("Signed in with Telegram") : customer.provider === "email" ? (customer.email ? t("Signed in with email and password") : t("Signed in with phone and password")) : t("Signed in with verified phone")}</p>
               <h2>{customer.email || customer.phone}</h2>
               <p>{customer.name} · {customer.phone}</p>
             </div>
@@ -1060,7 +1215,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                   )}
                   {order.serviceCharge !== undefined && (
                     <div className="customer-order-total customer-order-shipping">
-                      <span>{t("Mesbo service charge")}</span>
+                      <span>{t("Mesob service charge")}</span>
                       <b>{formatMoney(convertFromEtb(order.serviceCharge, { currency: order.currency || "ETB", etbPerUsd: order.exchangeRate ?? null }), order.currency || "ETB")}</b>
                     </div>
                   )}
@@ -1096,7 +1251,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
           {!notificationsLoaded ? (
             !error && <div className="orders-empty"><p>{t("Loading…")}</p></div>
           ) : notifications.length === 0 ? (
-            <div className="orders-empty"><span>🔔</span><h3>{t("No notifications yet.")}</h3><p>{t("Order updates, thank-you replies and news from Mesbo will show up here.")}</p></div>
+            <div className="orders-empty"><span>🔔</span><h3>{t("No notifications yet.")}</h3><p>{t("Order updates, thank-you replies and news from Mesob will show up here.")}</p></div>
           ) : (
             <section className="account-notifications notifications-page" aria-label={t("Notifications")}>
               <div className="notifications-heading">

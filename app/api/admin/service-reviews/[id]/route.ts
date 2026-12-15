@@ -19,8 +19,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     if (!row) return NextResponse.json({ error: "Rating not found." }, { status: 404 });
     if (row.owner_id) {
       await notifyUser(row.owner_id, "rating_hidden", body.hidden
-        ? `Mesbo hid a rating of ${row.service_name}; customers no longer see it.`
-        : `Mesbo showed a rating of ${row.service_name} again.`);
+        ? `Mesob hid a rating of ${row.service_name}; customers no longer see it.`
+        : `Mesob showed a rating of ${row.service_name} again.`);
     }
     return NextResponse.json({ updated: true });
   } catch {

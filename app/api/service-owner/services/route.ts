@@ -24,7 +24,7 @@ export async function POST(request: Request) {
   if (!access.ok) return access.response;
   if (!(await policyAgreed(access.ownerId, "service"))) return policyNeeded();
   if (!(await papersAccepted(access.ownerId, "service"))) {
-    return NextResponse.json({ error: "Mesbo needs to check your business licence and national ID before you can add services. Send them in the Papers tab." }, { status: 403 });
+    return NextResponse.json({ error: "Mesob needs to check your business licence and national ID before you can add services. Send them in the Papers tab." }, { status: 403 });
   }
   const checked = checkService(await request.json().catch(() => null));
   if ("error" in checked) return NextResponse.json({ error: checked.error }, { status: 400 });

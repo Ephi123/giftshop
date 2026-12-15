@@ -3,8 +3,8 @@
 
 export const adminAreas = [
   { id: "orders", label: "Orders and delivery", hint: "Orders, delivery people, and the numbers at the top" },
-  { id: "catalog", label: "Products and packages", hint: "Mesbo's own products, packages, word and music cards" },
-  { id: "services", label: "Services", hint: "Service owners, their services, papers and Mesbo's fee" },
+  { id: "catalog", label: "Products and packages", hint: "Mesob's own products, packages, word and music cards" },
+  { id: "services", label: "Services", hint: "Service owners, their services, papers and Mesob's fee" },
   { id: "shops", label: "Shop owners", hint: "Shop owners, their products, papers, kinds of product and payouts" },
   { id: "reports", label: "Reports", hint: "Customers' reports on owners, and what to do about them" },
   { id: "sales", label: "Sales numbers", hint: "The sales dashboard" },

@@ -130,7 +130,7 @@ export default function ServiceForm({ editing, isPackage, services, onSaved, onC
         </label>
         <label className="field-label">{t("Your price (birr)")}
           <input type="number" inputMode="decimal" min="1" step="any" value={price} onChange={(event) => setPrice(event.target.value)} />
-          <small>{t("What you get, and what customers see. Mesbo adds its charge at checkout.")}</small>
+          <small>{t("What you get, and what customers see. Mesob adds its charge at checkout.")}</small>
           {isPackage && separately > 0 && <small>{t("Bought one by one: {amount}", { amount: formatPrice(separately) })}</small>}
         </label>
       </div>
@@ -237,7 +237,7 @@ export default function ServiceForm({ editing, isPackage, services, onSaved, onC
       </fieldset>
 
       <label className="service-show"><input type="checkbox" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} /> {t("Show it to customers")}</label>
-      <p className="service-hint">{editing ? t("Changes other than showing or hiding it are checked by Mesbo first. Until then customers can't book it.") : t("Mesbo checks every new service first. You get a notification when customers can book it.")}</p>
+      <p className="service-hint">{editing ? t("Changes other than showing or hiding it are checked by Mesob first. Until then customers can't book it.") : t("Mesob checks every new service first. You get a notification when customers can book it.")}</p>
 
       {error && <p className="form-error form-error-banner" role="alert">{t(error)}</p>}
       <div className="service-form-actions">

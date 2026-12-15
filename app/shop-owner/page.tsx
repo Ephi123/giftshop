@@ -18,7 +18,7 @@ import type { OwnerDocuments } from "../lib/trust";
 import { notificationLink, notificationPlace } from "../lib/notificationLinks";
 
 // The shop owner's page: how their products sell, their products and stock, their money, and
-// their papers (business licence and national ID), which Mesbo checks before anything is for sale.
+// their papers (business licence and national ID), which Mesob checks before anything is for sale.
 
 type Products = { businessName: string; category: string; fees: ShopFees; products: OwnerProduct[] };
 type Notice = { id: string; message: string; eventType?: string; orderId?: string | null; forRole?: string | null; createdAt: string; readAt: string | null };
@@ -57,7 +57,7 @@ export default function ShopOwnerPage() {
       load<ShopDashboard>("/api/shop-owner/dashboard", "Your sales could not be loaded."),
       load<Money>("/api/shop-owner/withdrawals", "Your balance could not be loaded."),
       load<OwnerDocuments>("/api/shop-owner/documents", "Your papers could not be loaded."),
-      load<Policy>("/api/shop-owner/policy", "Mesbo's seller policy could not be loaded."),
+      load<Policy>("/api/shop-owner/policy", "Mesob's seller policy could not be loaded."),
       load<Notice[]>("/api/notifications", "Notifications could not be loaded."),
     ]);
     setProducts(nextProducts);
@@ -124,13 +124,13 @@ export default function ShopOwnerPage() {
           {session?.user?.mustChangePassword ? (
             <>
               <h2>{t("Choose your own password first.")}</h2>
-              <p>{t("You're using the temporary password from Mesbo. Change it, then your dashboard opens.")}</p>
+              <p>{t("You're using the temporary password from Mesob. Change it, then your dashboard opens.")}</p>
               <a className="button button-dark" href="/account/security">{t("Change password")} <span>→</span></a>
             </>
           ) : (
             <>
               <h2>{t("This page is for shop owners.")}</h2>
-              <p>{t("Sign in with the account Mesbo made for you. No account yet? Contact Mesbo.")}</p>
+              <p>{t("Sign in with the account Mesob made for you. No account yet? Contact Mesob.")}</p>
               {!session?.user?.id && <a className="button button-dark" href="/account?return=/shop-owner">{t("Sign in")} <span>→</span></a>}
             </>
           )}
@@ -149,7 +149,7 @@ export default function ShopOwnerPage() {
             fees={products.fees}
             category={products.category}
             onCancel={() => setForm(null)}
-            onSaved={() => { setForm(null); setTab("products"); done(t("Saved. Mesbo checks changes before customers see them.")); }}
+            onSaved={() => { setForm(null); setTab("products"); done(t("Saved. Mesob checks changes before customers see them.")); }}
           />
         </section>
       ) : (
@@ -190,12 +190,12 @@ export default function ShopOwnerPage() {
               <>
                 <div className="service-add">
                   <button type="button" className="button button-dark" disabled={papers.status !== "approved"} onClick={() => { setNotice(""); setForm({ editing: null }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>{t("Add a product")} <span>+</span></button>
-                  {papers.status !== "approved" && <small>{t("You can add products once Mesbo checks your papers.")}</small>}
-                  <small>{t("Customers see your own price. Mesbo adds its service charge once on the customer's whole bag at checkout ({charge}), plus shipping. You get your price for every one sold.", { charge: chargeInWords(products.fees, t) })}</small>
-                  {waiting > 0 && <small>⏳ {t("{count} waiting for Mesbo's approval", { count: waiting })}</small>}
+                  {papers.status !== "approved" && <small>{t("You can add products once Mesob checks your papers.")}</small>}
+                  <small>{t("Customers see your own price. Mesob adds its service charge once on the customer's whole bag at checkout ({charge}), plus shipping. You get your price for every one sold.", { charge: chargeInWords(products.fees, t) })}</small>
+                  {waiting > 0 && <small>⏳ {t("{count} waiting for Mesob's approval", { count: waiting })}</small>}
                 </div>
                 {products.products.length === 0
-                  ? <div className="orders-empty"><span>🛍</span><h3>{t("No products yet.")}</h3><p>{papers.status === "approved" ? t("Add your first product. Mesbo checks it, then customers can buy it.") : t("First send your papers. Once Mesbo checks them, add your products; Mesbo checks each one, then customers can buy it.")}</p></div>
+                  ? <div className="orders-empty"><span>🛍</span><h3>{t("No products yet.")}</h3><p>{papers.status === "approved" ? t("Add your first product. Mesob checks it, then customers can buy it.") : t("First send your papers. Once Mesob checks them, add your products; Mesob checks each one, then customers can buy it.")}</p></div>
                   : <div className="owner-services shop-owner-products">{products.products.map((product) => (
                     <ProductRow key={product.id} product={product} papersOk={papers.status === "approved"} onEdit={() => { setNotice(""); setForm({ editing: product }); window.scrollTo({ top: 0, behavior: "smooth" }); }} onDone={done} />
                   ))}</div>}
@@ -203,7 +203,7 @@ export default function ShopOwnerPage() {
             )}
         </section>
       )}
-      <footer className="portal-footer"><a href="/">← {t("Back to the shop")}</a><span>Mesbo · መስቦ</span></footer>
+      <footer className="portal-footer"><a href="/">← {t("Back to the shop")}</a><span>Mesob · መሶብ</span></footer>
     </main>
   );
 }
@@ -241,11 +241,11 @@ function ProductRow({ product, papersOk, onEdit, onDone }: { product: OwnerProdu
         <h3>{product.name}</h3>
         <p>{t("You get")} <b>{formatPrice(product.price)}</b> · {t("{count} sold", { count: product.sold })}</p>
         <small className={shown ? "on" : "off"}>
-          {product.review === "waiting" ? `⏳ ${t("Waiting for Mesbo's approval")}`
+          {product.review === "waiting" ? `⏳ ${t("Waiting for Mesob's approval")}`
             : product.review === "not-approved" ? `✗ ${t("Not approved: {reason}", { reason: product.reviewNote || "" })}`
-            : product.hiddenByAdmin ? t("Hidden by Mesbo")
+            : product.hiddenByAdmin ? t("Hidden by Mesob")
             : !product.isActive ? t("Not shown to customers")
-            : !papersOk ? `⏳ ${t("Approved: for sale once Mesbo checks your papers")}`
+            : !papersOk ? `⏳ ${t("Approved: for sale once Mesob checks your papers")}`
             : product.stock <= 0 ? t("Sold out: add stock so customers can buy it")
             : t("Customers can buy it")}
         </small>

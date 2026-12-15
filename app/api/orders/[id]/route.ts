@@ -187,7 +187,7 @@ export async function PATCH(
   if (newDriverPhone) {
     driverTexted = await sendSms(
       newDriverPhone,
-      `Mesbo: new delivery for you, order ${orderNumber}. Open ${siteOrigin(request)}/delivery to see the address and accept it when you pick up the parcel.`,
+      `Mesob: new delivery for you, order ${orderNumber}. Open ${siteOrigin(request)}/delivery to see the address and accept it when you pick up the parcel.`,
     ).then(() => true, () => false);
   }
   return NextResponse.json({ updated: true, driverTexted });

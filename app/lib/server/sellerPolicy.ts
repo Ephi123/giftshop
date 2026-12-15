@@ -7,13 +7,13 @@ import type { OwnerKind } from "./trust";
 
 type Db = Pool | PoolClient;
 
-// Which version of Mesbo's seller policy an owner agreed to. Until they agree to the current
+// Which version of Mesob's seller policy an owner agreed to. Until they agree to the current
 // one they can't send papers or add products or services.
 
 const profiles: Record<OwnerKind, string> = { shop: "shop_owner_profiles", service: "service_owner_profiles" };
 
 export const policyNeeded = () =>
-  NextResponse.json({ error: "Agree to Mesbo's seller policy first: open your page to read it." }, { status: 403 });
+  NextResponse.json({ error: "Agree to Mesob's seller policy first: open your page to read it." }, { status: 403 });
 
 export async function policyAgreed(ownerId: string, kind: OwnerKind, db: Db = getDb()): Promise<boolean> {
   const result = await db.query(`SELECT 1 FROM ${profiles[kind]} WHERE user_id = $1 AND policy_version = $2`, [ownerId, sellerPolicyVersion]);
@@ -42,7 +42,7 @@ export function policyRoutes(kind: OwnerKind, requireOwner: () => Promise<Owner>
       const body = await request.json().catch(() => null) as { version?: unknown } | null;
       // The page must have shown the current text.
       if (body?.version !== sellerPolicyVersion) {
-        return NextResponse.json({ error: "Mesbo's seller policy has changed. Reload the page to read the new one." }, { status: 409 });
+        return NextResponse.json({ error: "Mesob's seller policy has changed. Reload the page to read the new one." }, { status: 409 });
       }
       const agreed = await getDb().query<{ business_name: string; first: boolean }>(
         `UPDATE ${profiles[kind]} profile SET policy_version = $2, policy_agreed_at = now()
@@ -52,7 +52,7 @@ export function policyRoutes(kind: OwnerKind, requireOwner: () => Promise<Owner>
       );
       const row = agreed.rows[0];
       if (row?.first) {
-        await notifyAdmins(`${kind}_policy_agreed`, `${row.business_name} agreed to Mesbo's seller policy. Their papers come next.`).catch(() => undefined);
+        await notifyAdmins(`${kind}_policy_agreed`, `${row.business_name} agreed to Mesob's seller policy. Their papers come next.`).catch(() => undefined);
       }
       return NextResponse.json({ agreed: true });
     },

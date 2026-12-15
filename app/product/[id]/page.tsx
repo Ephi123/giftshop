@@ -143,7 +143,7 @@ export default function ProductDetailPage() {
     return (
       <main className="detail-not-found">
         <a className="wordmark" href="/">
-          <span className="brand-en">Mesbo</span><span className="brand-am" lang="am">መስቦ</span>
+          <span className="brand-en">Mesob</span><span className="brand-am" lang="am">መሶብ</span>
         </a>
         <div><p className="eyebrow">{t("A little detour")}</p><h1>{t("We can't find")}<br /><em>{t("that gift.")}</em></h1><p>{error}</p><a className="button button-dark" href="/">{t("Back to the shop")} <span>↗</span></a></div>
       </main>
@@ -274,7 +274,7 @@ export default function ProductDetailPage() {
           </div>
           <div className="detail-culture-note">
             <span className="woven-mark" aria-hidden="true">◇</span>
-            <p>{t("A warm palette inspired by Ethiopia's green, gold, and red — reimagined for Mesbo.")}</p>
+            <p>{t("A warm palette inspired by Ethiopia's green, gold, and red — reimagined for Mesob.")}</p>
           </div>
         </div>
       </section>
@@ -305,7 +305,7 @@ export default function ProductDetailPage() {
 
       <footer className="detail-footer">
         <a className="wordmark" href="/">
-          <span className="brand-en">Mesbo</span><span className="brand-am" lang="am">መስቦ</span>
+          <span className="brand-en">Mesob</span><span className="brand-am" lang="am">መሶብ</span>
         </a>
         <span>{t("Good things, thoughtfully gathered.")}</span>
         <a href="/#shop">{t("Back to all gifts")} ↑</a>

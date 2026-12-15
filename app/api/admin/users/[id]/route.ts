@@ -44,7 +44,7 @@ export async function POST(
   if (action === "reset-password") {
     try {
       const temporaryPassword = await resetAccountPasswordByAdmin(id);
-      await notifyUser(id, "password_reset", "Mesbo reset your password. Sign in with the temporary password Mesbo gave you, then choose your own.").catch(() => undefined);
+      await notifyUser(id, "password_reset", "Mesob reset your password. Sign in with the temporary password Mesob gave you, then choose your own.").catch(() => undefined);
       return NextResponse.json({ updated: true, temporaryPassword });
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
@@ -126,13 +126,13 @@ export async function POST(
         "UPDATE app_users SET account_status = 'suspended', updated_at = now() WHERE id = $1",
         [id],
       );
-      await notifyUser(id, "account_status", "Mesbo suspended your account. Contact Mesbo to ask why.", client);
+      await notifyUser(id, "account_status", "Mesob suspended your account. Contact Mesob to ask why.", client);
     } else if (action === "restore") {
       await client.query(
         "UPDATE app_users SET account_status = 'active', updated_at = now() WHERE id = $1",
         [id],
       );
-      await notifyUser(id, "account_status", "Mesbo turned your account back on. Welcome back.", client);
+      await notifyUser(id, "account_status", "Mesob turned your account back on. Welcome back.", client);
     } else {
       await client.query(
         `DELETE FROM email_login_attempts

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import SiteHeader from "../components/SiteHeader";
 import { usePreferences } from "../components/Preferences";
 import { readApiError } from "../components/form";
@@ -13,6 +13,9 @@ export default function UnsubscribePage() {
   const [wanted, setWanted] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // "Stop these emails" in a notification email adds kind=notifications.
+  const [notifications, setNotifications] = useState(false);
+  useEffect(() => setNotifications(new URLSearchParams(window.location.search).get("kind") === "notifications"), []);
 
   async function change(on: boolean) {
     setBusy(true);
@@ -32,12 +35,22 @@ export default function UnsubscribePage() {
     <main className="portal-shell">
       <SiteHeader active="account" />
       <section className="signin-card unsubscribe-card">
-        <p className="eyebrow">{t("Sale emails")}</p>
-        <h2>{wanted ? t("Stop sale emails?") : t("You won't get sale emails any more.")}</h2>
-        <p>{t("You still get every message about your own orders.")}</p>
+        {notifications ? (
+          <>
+            <p className="eyebrow">{t("Notification emails")}</p>
+            <h2>{wanted ? t("Stop notification emails?") : t("You won't get notification emails any more.")}</h2>
+            <p>{t("Your notifications still show in Mesob. You can turn the emails back on in your profile.")}</p>
+          </>
+        ) : (
+          <>
+            <p className="eyebrow">{t("Sale emails")}</p>
+            <h2>{wanted ? t("Stop sale emails?") : t("You won't get sale emails any more.")}</h2>
+            <p>{t("You still get every message about your own orders.")}</p>
+          </>
+        )}
         {error && <p className="form-error" role="alert">{t(error)}</p>}
         <button type="button" className="button button-dark" disabled={busy} onClick={() => void change(!wanted)}>
-          {wanted ? t("Stop sale emails") : t("Get them again")}
+          {wanted ? t(notifications ? "Stop notification emails" : "Stop sale emails") : t("Get them again")}
         </button>
       </section>
     </main>

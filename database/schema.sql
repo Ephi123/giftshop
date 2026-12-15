@@ -4,7 +4,7 @@
 
 BEGIN;
 
-CREATE TYPE auth_provider AS ENUM ('google', 'phone', 'email_password');
+CREATE TYPE auth_provider AS ENUM ('google', 'phone', 'email_password', 'telegram');
 CREATE TYPE account_role AS ENUM ('customer', 'admin', 'delivery', 'service_owner', 'shop_owner');
 CREATE TYPE order_status AS ENUM ('placed', 'processing', 'shipped', 'delivered');
 CREATE TYPE cart_status AS ENUM ('active', 'converted', 'abandoned');
@@ -974,3 +974,23 @@ ALTER TABLE gift_replies ADD CONSTRAINT gift_replies_content_check CHECK (
      AND (media_data_base64 IS NOT NULL OR media_storage_key IS NOT NULL) AND media_size_bytes IS NOT NULL)
   OR (media_type IS NULL AND media_content_type IS NULL AND media_file_name IS NULL
      AND media_data_base64 IS NULL AND media_storage_key IS NULL AND media_size_bytes IS NULL AND btrim(note) <> ''));
+
+-- Every notification is also emailed to its person (migration 035).
+-- Notifications from before this get emailed_at = now(), so the old ones are not sent.
+ALTER TABLE user_notifications ADD COLUMN IF NOT EXISTS emailed_at timestamptz DEFAULT now();
+ALTER TABLE user_notifications ALTER COLUMN emailed_at DROP DEFAULT;
+ALTER TABLE user_notifications ADD COLUMN IF NOT EXISTS email_result text;
+CREATE INDEX IF NOT EXISTS user_notifications_email_waiting_idx
+  ON user_notifications(created_at) WHERE emailed_at IS NULL;
+-- Off once the person uses "Stop these emails" or turns it off in their profile.
+ALTER TABLE customer_profiles ADD COLUMN IF NOT EXISTS notification_emails boolean NOT NULL DEFAULT true;
+
+-- Notifications also sent by the Telegram bot (migration 037).
+-- Notifications from before this get telegram_at = now(), so the old ones are not sent.
+ALTER TABLE user_notifications ADD COLUMN IF NOT EXISTS telegram_at timestamptz DEFAULT now();
+ALTER TABLE user_notifications ALTER COLUMN telegram_at DROP DEFAULT;
+ALTER TABLE user_notifications ADD COLUMN IF NOT EXISTS telegram_result text;
+CREATE INDEX IF NOT EXISTS user_notifications_telegram_waiting_idx
+  ON user_notifications(created_at) WHERE telegram_at IS NULL;
+-- Off after /stop in the bot or in the profile.
+ALTER TABLE customer_profiles ADD COLUMN IF NOT EXISTS telegram_notifications boolean NOT NULL DEFAULT true;

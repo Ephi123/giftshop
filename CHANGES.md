@@ -1,5 +1,33 @@
 # Changes — Music cards: songs with lyrics to send with a gift
 
+- **New name and logo:** the English name is now Mesob and the Amharic name መሶብ everywhere (site,
+  emails, Telegram bot). The logo is an open, colourful mesob with መሶብ on its bowl, whose lid
+  lifts when the page loads (app/components/MesobMark.tsx); the browser-tab icon matches.
+- **Notifications by email:** every notification for a customer, shop owner, service owner or
+  driver is also emailed to them through Gmail (SMTP_USER / SMTP_PASSWORD), in English and
+  Amharic, with an "Open in Mesbo" button that leads to what it's about. Admins' news stays in
+  Admin, and the sale keeps its own email. Each email has "Stop these emails"; the profile page
+  has "Email me my notifications". Sent every 20 seconds by a timer started in
+  instrumentation.ts; only once NEXT_PUBLIC_SITE_URL is a public address. Notifications from
+  before this aren't sent. Migration 035.
+- **Only Telegram sign-up inside Telegram:** in the Mini App the email, phone and Google sign-up
+  forms are gone. The name and the verified phone number come from Telegram, and a new account
+  needs the number to be shared. People with a password can still sign in with it.
+- **Notifications on Telegram:** everyone whose account is linked to Telegram also gets each
+  notification from the Mesbo bot, in English and Amharic, with an "Open in Mesbo" button that
+  opens what it's about inside Telegram. /stop in the bot turns it off, /notify back on; the
+  profile page has "Send my notifications on Telegram". Same 20-second timer as the emails.
+  Notifications from before this aren't sent. Migration 037.
+- **Sign up with Telegram:** inside the Mini App, the account page shows "Continue with
+  Telegram". One tap makes a Mesbo account from the Telegram account (Telegram's signed data is
+  checked with the bot token); sharing the phone number when Telegram asks verifies it, so no
+  SMS code is needed to order. A number that already has an account joins Telegram to it. Next
+  time, opening the shop from the bot signs them in by itself. Migration 036.
+- **Telegram Mini App:** the Mesbo bot answers /start, /shop and /help with a button that opens
+  the shop inside Telegram, and its menu button "Shop" does the same. Inside Telegram the shop
+  opens full height, uses Telegram's Back button, and hides Google sign-in (Google blocks it in
+  apps). Set TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET, then run
+  `node scripts/setup-telegram.mjs`.
 - **✨ Songs that fit the note:** as soon as the customer finishes the gift note (or picks a word card), a pop-up asks "Send {name} a song that fits your note?" and shows up to 3 songs, with "See all songs" and "No, thanks". A "Suggest songs for my note" button under the note asks again after changes. Up to 3 songs that fit it, each with a short reason in English and Amharic. With GEMINI_API_KEY set, Google Gemini picks them (the pop-up says the note is sent to Google); without a key, or if Gemini fails, a built-in matcher that knows feeling words in both languages answers instead.
 - **Files in Cloudflare R2:** with the R2_* settings in .env.local, new files go to Cloudflare R2
   instead of Postgres. Private bucket: gift videos and voice notes, thank-you recordings, owners'

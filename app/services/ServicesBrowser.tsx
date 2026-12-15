@@ -183,7 +183,7 @@ export default function ServicesBrowser() {
             : <div className="orders-empty"><h3>{t("Nothing matches.")}</h3><p>{t("Try another word or kind.")}</p><button type="button" className="button button-dark" onClick={() => change(noFilters)}>{t("Show all services")} <span>↺</span></button></div>}
         </section>
       )}
-      <footer className="portal-footer"><a href="/">← {t("Back to the shop")}</a><span>Mesbo · መስቦ</span></footer>
+      <footer className="portal-footer"><a href="/">← {t("Back to the shop")}</a><span>Mesob · መሶብ</span></footer>
     </main>
   );
 }

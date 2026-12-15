@@ -2,7 +2,7 @@ import { limits } from "./validation";
 import { isDate, saleLimits } from "./holidaySale";
 import { tKey } from "./i18n";
 
-// Services (spa, hair, photography…) that service owners sell through Mesbo. A
+// Services (spa, hair, photography…) that service owners sell through Mesob. A
 // customer books one for a day and time, for themselves or someone else, together
 // with products from the shop that its owner offers, if the customer likes.
 
@@ -77,12 +77,12 @@ export type Service = {
 export type ServiceRating = { name: string; stars: number; text: string; ratedAt: string };
 export type ServiceDetails = Service & { reviews: ServiceRating[] };
 
-/** Mesbo checks each service before customers see it, and again after the owner changes it. */
+/** Mesob checks each service before customers see it, and again after the owner changes it. */
 export type ServiceReview = "waiting" | "approved" | "not-approved";
 
 /**
  * A service as its owner sees it: price is theirs and what customers see (before any sale),
- * with the percent off today. Mesbo's charge is added at checkout.
+ * with the percent off today. Mesob's charge is added at checkout.
  */
 export type OwnerService = Omit<Service, "regularPrice" | "sale"> & {
   isActive: boolean; hiddenByAdmin: boolean; salePercent: number | null;
@@ -92,7 +92,7 @@ export type OwnerService = Omit<Service, "regularPrice" | "sale"> & {
 /** A service waiting for the admin, with everything they need to judge it. */
 export type ServiceForReview = Omit<Service, "regularPrice" | "sale" | "rating"> & {
   ownerName: string; ownerPhone: string; updatedAt: string; changed: boolean;
-  /** Whether Mesbo accepted the owner's papers: until then an approved service still isn't shown. */
+  /** Whether Mesob accepted the owner's papers: until then an approved service still isn't shown. */
   papersOk: boolean;
   /** The shop products offered with it. */
   productNames: string[];

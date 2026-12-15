@@ -53,7 +53,7 @@ export async function loadOwnerDocuments(ownerId: string, kind: OwnerKind, db: D
   };
 }
 
-/** Whether Mesbo accepted this owner's papers: only then can they add products or services. */
+/** Whether Mesob accepted this owner's papers: only then can they add products or services. */
 export async function papersAccepted(ownerId: string, kind: OwnerKind, db: Db = getDb()): Promise<boolean> {
   const result = await db.query(`SELECT 1 FROM ${profiles[kind]} WHERE user_id = $1 AND documents_status = 'approved'`, [ownerId]);
   return Boolean(result.rowCount);
@@ -69,8 +69,8 @@ export async function saveOwnerDocument(
     const profile = await client.query<{ status: string; business_name: string }>(
       `SELECT documents_status AS status, business_name FROM ${profiles[kind]} WHERE user_id = $1 FOR UPDATE`, [ownerId],
     );
-    if (!profile.rows[0]) return "Your account is turned off. Contact Mesbo.";
-    if (profile.rows[0].status === "approved") return "Mesbo has already checked your papers. To change them, contact Mesbo.";
+    if (!profile.rows[0]) return "Your account is turned off. Contact Mesob.";
+    if (profile.rows[0].status === "approved") return "Mesob has already checked your papers. To change them, contact Mesob.";
     // With Cloudflare R2 set up, the paper goes there (private) and only its key stays here.
     const key = storageEnabled()
       ? await putFile("private", newKey("papers", document.contentType), Buffer.from(document.base64, "base64"), document.contentType)
@@ -140,9 +140,9 @@ export async function reviewDocuments(ownerId: string, kind: OwnerKind, answer: 
       "INSERT INTO user_notifications (recipient_user_id, event_type, message) VALUES ($1, 'documents_reviewed', $2)",
       [ownerId, "approve" in answer
         ? kind === "shop"
-          ? "Mesbo checked your business licence and national ID. You can add products now; Mesbo checks each one before customers see it."
-          : "Mesbo checked your business licence and national ID. You can add services now; Mesbo checks each one before customers see it."
-        : `Mesbo couldn't accept your papers: ${answer.note} Send them again in ${ownerPage[kind]} → Papers.`],
+          ? "Mesob checked your business licence and national ID. You can add products now; Mesob checks each one before customers see it."
+          : "Mesob checked your business licence and national ID. You can add services now; Mesob checks each one before customers see it."
+        : `Mesob couldn't accept your papers: ${answer.note} Send them again in ${ownerPage[kind]} → Papers.`],
     );
     return "";
   });
@@ -288,7 +288,7 @@ export async function setRatingHidden(id: string, hidden: boolean): Promise<bool
   if (row) {
     await getDb().query(
       "INSERT INTO user_notifications (recipient_user_id, event_type, message) VALUES ($1, 'rating_hidden', $2)",
-      [row.owner_id, hidden ? `Mesbo hid a rating of ${row.product}; customers no longer see it.` : `Mesbo showed a rating of ${row.product} again.`],
+      [row.owner_id, hidden ? `Mesob hid a rating of ${row.product}; customers no longer see it.` : `Mesob showed a rating of ${row.product} again.`],
     );
   }
   return Boolean(row);
@@ -328,7 +328,7 @@ export async function createReport(
        VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (order_id, owner_id, reporter_id) DO NOTHING`,
       [input.ownerId, owner.kind, owner.business_name, customerId, input.orderId, input.reason, input.details],
     );
-    if (!saved.rowCount) return { error: `You already reported ${owner.business_name} for this order. Mesbo will tell you what it did.`, status: 409 };
+    if (!saved.rowCount) return { error: `You already reported ${owner.business_name} for this order. Mesob will tell you what it did.`, status: 409 };
     await client.query(
       "INSERT INTO user_notifications (recipient_role, order_id, event_type, message) VALUES ('admin', $1, 'owner_reported', $2)",
       [input.orderId, `A customer reported ${owner.business_name} (order ${order.rows[0].order_number}): ${reasonLabel(input.reason)}. See Admin → Reports.`],
@@ -398,7 +398,7 @@ export async function decideReport(id: string, adminId: string, action: ReportAc
       "INSERT INTO user_notifications (recipient_user_id, event_type, message) VALUES ($1, 'owner_warned', $2)", [report.owner_id, message],
     );
     if (action === "warned") {
-      await tellOwner(`Mesbo warning about order ${report.order_number}: ${note}`);
+      await tellOwner(`Mesob warning about order ${report.order_number}: ${note}`);
     } else if (action === "hidden") {
       if (report.owner_kind === "shop") {
         await client.query(
@@ -412,12 +412,12 @@ export async function decideReport(id: string, adminId: string, action: ReportAc
           [report.order_id, report.owner_id],
         );
       }
-      await tellOwner(`Mesbo took what you sold in order ${report.order_number} off the shop after a customer's report: ${note}`);
+      await tellOwner(`Mesob took what you sold in order ${report.order_number} off the shop after a customer's report: ${note}`);
     } else if (action === "suspended") {
       const table = report.owner_kind === "shop" ? "shop_owner_profiles" : "service_owner_profiles";
       await client.query(`UPDATE ${table} SET active = false, off_reason = $2 WHERE user_id = $1`, [report.owner_id, note]);
       if (report.owner_kind === "shop") await syncShown(client, report.owner_id);
-      await tellOwner(`Mesbo turned off your account after a customer's report: ${note}`);
+      await tellOwner(`Mesob turned off your account after a customer's report: ${note}`);
     }
     await client.query(
       "UPDATE owner_reports SET status = 'closed', action = $2, admin_note = $3, decided_at = now(), decided_by = $4 WHERE id = $1",
@@ -425,7 +425,7 @@ export async function decideReport(id: string, adminId: string, action: ReportAc
     );
     await client.query(
       "INSERT INTO user_notifications (recipient_user_id, order_id, event_type, message) VALUES ($1, $2, 'report_decided', $3)",
-      [report.reporter_id, report.order_id, `Mesbo looked at your report about ${report.business_name}: ${note}`],
+      [report.reporter_id, report.order_id, `Mesob looked at your report about ${report.business_name}: ${note}`],
     );
     return "";
   });

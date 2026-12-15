@@ -82,12 +82,12 @@ export default function ShopProductForm({ editing, fees, category, onSaved, onCa
         <label className="field-label">{t("Your price (birr)")}
           <input type="number" inputMode="decimal" min="1" step="any" value={price} onChange={(event) => setPrice(event.target.value)} />
           <small>{ownerPrice >= 1
-            ? t("Customers see {price} and you get {price}. Mesbo adds its service charge once on the customer's whole bag at checkout, plus shipping.", { price: formatPrice(ownerPrice) })
-            : t("What you get for one, and what customers see. Mesbo adds its service charge once on the whole bag at checkout ({charge}), plus shipping.", { charge: chargeInWords(fees, t) })}</small>
+            ? t("Customers see {price} and you get {price}. Mesob adds its service charge once on the customer's whole bag at checkout, plus shipping.", { price: formatPrice(ownerPrice) })
+            : t("What you get for one, and what customers see. Mesob adds its service charge once on the whole bag at checkout ({charge}), plus shipping.", { charge: chargeInWords(fees, t) })}</small>
         </label>
         <label className="field-label">{t("In stock")}
           <input type="number" inputMode="numeric" min="0" step="1" value={stock} onChange={(event) => setStock(event.target.value)} placeholder="0" />
-          <small>{t("How many you have now. You can change it any time without waiting for Mesbo.")}</small>
+          <small>{t("How many you have now. You can change it any time without waiting for Mesob.")}</small>
         </label>
       </div>
       <label className="field-label">{t("Description")}
@@ -119,8 +119,8 @@ export default function ShopProductForm({ editing, fees, category, onSaved, onCa
 
       <label className="service-show"><input type="checkbox" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} /> {t("Show it to customers")}</label>
       <p className="service-hint">{editing
-        ? t("Changes to the name, price, description or photos are checked by Mesbo first. Until then customers can't buy it.")
-        : t("Mesbo checks every new product first. You get a notification when customers can buy it.")}</p>
+        ? t("Changes to the name, price, description or photos are checked by Mesob first. Until then customers can't buy it.")
+        : t("Mesob checks every new product first. You get a notification when customers can buy it.")}</p>
 
       {error && <p className="form-error form-error-banner" role="alert">{t(error)}</p>}
       <div className="service-form-actions">

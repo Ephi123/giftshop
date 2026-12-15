@@ -144,7 +144,7 @@ ${section.categories && `<p style="margin:0;font-size:14px">${escapeHtml(section
     ].join("\n\n"),
     html: `<!doctype html><html><body style="margin:0;padding:24px 12px;background:#f3f1ea;font-family:Arial,'Noto Sans Ethiopic',sans-serif;color:#2c3a31">
 <table role="presentation" align="center" width="100%" style="max-width:520px;margin:0 auto;border-collapse:collapse;background:${look.cloth};color:${look.ink}">${border}<tr><td style="padding:28px 24px;text-align:center">
-<p style="margin:0 0 18px;font-size:22px;font-weight:bold">Mesbo መስቦ</p>
+<p style="margin:0 0 18px;font-size:22px;font-weight:bold">Mesob መሶብ</p>
 <p style="display:inline-block;margin:0 0 18px;padding:10px 22px;border-radius:99px;background:${look.wish};color:${look.cloth};font-size:26px;font-weight:bold">−${sale.percent}%</p>
 ${sectionHtml}
 <a href="${escapeHtml(link)}" style="display:inline-block;padding:13px 26px;border-radius:8px;background:${look.button};color:${look.buttonInk};font-size:16px;text-decoration:none">${escapeHtml(both("shop"))}</a>

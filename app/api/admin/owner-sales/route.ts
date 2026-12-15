@@ -5,7 +5,7 @@ import { loadBalance } from "../../../lib/server/withdrawals";
 import type { OwnerSales, OwnerSalesKind, OwnerSalesRange } from "../../../lib/ownerSales";
 
 // Admin → Sales → Owners' sales: every sale of every shop owner and service owner, what the
-// customer paid, the owner's part and Mesbo's part, and each owner's balance right now. A sale is
+// customer paid, the owner's part and Mesob's part, and each owner's balance right now. A sale is
 // an order that was paid or placed to pay on delivery, as everywhere else. Days are Addis Ababa days.
 
 const ZONE = "Africa/Addis_Ababa";

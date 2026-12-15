@@ -218,7 +218,7 @@ export default function DeliveryPage() {
     <main className="portal-shell">
       <SiteHeader active="delivery" />
       <section className="portal-hero">
-        <p className="eyebrow"><span className="eyebrow-mark">✳</span> Mesbo delivery</p>
+        <p className="eyebrow"><span className="eyebrow-mark">✳</span> Mesob delivery</p>
         <h1>Every gift,<br /><em>arriving with care.</em></h1>
         <p>Accept your assigned deliveries, find the recipient on the map, and confirm arrival with their phone code.</p>
       </section>
@@ -369,7 +369,7 @@ export default function DeliveryPage() {
       ) : (
         <section className="signin-card"><h2>Customer account required.</h2><p>Sign up with Google or your phone, then verify the phone number before applying.</p><a className="button button-dark" href="/account?return=/delivery">Go to account <span>↗</span></a></section>
       )}
-      <footer className="portal-footer"><a href="/">← Back to the shop</a><span>Mesbo · መስቦ</span></footer>
+      <footer className="portal-footer"><a href="/">← Back to the shop</a><span>Mesob · መሶብ</span></footer>
     </main>
   );
 }

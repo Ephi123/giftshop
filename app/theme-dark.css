@@ -1373,11 +1373,8 @@ html[data-theme="dark"] .nav-shell.scrolled {
     background: rgba(23, 27, 24, 0.94);
     box-shadow: 0 8px 30px -18px rgba(0, 0, 0, 0.6)
 }
-html[data-theme="dark"] .nav-brand-mark {
-    box-shadow: 0 6px 16px -8px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(30, 35, 31, 0.15)
-}
 html[data-theme="dark"] .nav-brand-text .brand-am {
-    color: #72866d
+    color: #f7b81f
 }
 html[data-theme="dark"] .nav-links {
     border: 1px solid rgba(203, 211, 202, 0.08);

@@ -7,7 +7,7 @@ import { compressImage } from "../admin/uploadPicture";
 import { documentKinds, type DocumentKind, type OwnerDocuments } from "../lib/trust";
 
 // A shop owner's or service owner's papers: their business licence and national ID, as a photo
-// or a PDF. Mesbo checks them before the owner can add products or services, and before
+// or a PDF. Mesob checks them before the owner can add products or services, and before
 // customers can buy or book them.
 
 export type PapersFor = "shop" | "service";
@@ -24,14 +24,14 @@ const readAsDataUrl = (file: File) => new Promise<string>((resolve, reject) => {
 
 /** What the owner sees about their papers, at the top of their page and on the Papers tab. */
 export function papersMessage(papers: OwnerDocuments, t: (text: string, values?: Record<string, string | number>) => string, kind: PapersFor = "shop") {
-  if (papers.status === "approved") return `✓ ${t("Mesbo checked your papers.")}`;
+  if (papers.status === "approved") return `✓ ${t("Mesob checked your papers.")}`;
   if (papers.status === "waiting") return `⏳ ${kind === "shop"
-    ? t("Mesbo is checking your papers. You can add products once that's done.")
-    : t("Mesbo is checking your papers. You can add services once that's done.")}`;
-  if (papers.status === "not-approved") return `✗ ${t("Mesbo couldn't accept your papers: {note} Send them again.", { note: papers.note || "" })}`;
+    ? t("Mesob is checking your papers. You can add products once that's done.")
+    : t("Mesob is checking your papers. You can add services once that's done.")}`;
+  if (papers.status === "not-approved") return `✗ ${t("Mesob couldn't accept your papers: {note} Send them again.", { note: papers.note || "" })}`;
   return kind === "shop"
-    ? t("Send your business licence and national ID. You can add products once Mesbo checks them.")
-    : t("Send your business licence and national ID. You can add services once Mesbo checks them.");
+    ? t("Send your business licence and national ID. You can add products once Mesob checks them.")
+    : t("Send your business licence and national ID. You can add services once Mesob checks them.");
 }
 
 export default function PapersView({ papers, kind = "shop", onSaved }: { papers: OwnerDocuments; kind?: PapersFor; onSaved: (next: OwnerDocuments, message: string) => void }) {
@@ -63,7 +63,7 @@ export default function PapersView({ papers, kind = "shop", onSaved }: { papers:
       const next = await response.json() as OwnerDocuments;
       const label = documentKinds.find((item) => item.id === paper)!.label;
       onSaved(next, next.status === "waiting" && papers.status !== "waiting"
-        ? t("Both papers sent. Mesbo checks them and tells you here.")
+        ? t("Both papers sent. Mesob checks them and tells you here.")
         : t("{paper} saved.", { paper: t(label) }));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Your paper could not be saved. Please try again.");
@@ -95,7 +95,7 @@ export default function PapersView({ papers, kind = "shop", onSaved }: { papers:
           );
         })}
       </div>
-      <small>{t("Take a clear photo in good light, with all four corners showing. Only Mesbo sees your papers; Google's AI takes a first look at your national ID to help Mesbo check it.")}</small>
+      <small>{t("Take a clear photo in good light, with all four corners showing. Only Mesob sees your papers; Google's AI takes a first look at your national ID to help Mesob check it.")}</small>
       {error && <p className="form-error" role="alert">{t(error)}</p>}
     </section>
   );

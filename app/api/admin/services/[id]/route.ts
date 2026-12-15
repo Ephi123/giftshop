@@ -6,7 +6,7 @@ import { requireAdmin } from "../../../../lib/server/access";
 import { getDb } from "../../../../lib/server/db";
 
 // Admin → Services: approve a service, send it back with a reason, or hide it from customers.
-// Mesbo's charge on a booking is added at checkout: see /api/admin/service-fee.
+// Mesob's charge on a booking is added at checkout: see /api/admin/service-fee.
 
 type Body = { hidden?: unknown; approve?: unknown; notApproved?: unknown; version?: unknown };
 
@@ -27,8 +27,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       const row = result.rows[0];
       if (!row) return notFound();
       await notifyUser(row.owner_id, "service_hidden", body.hidden
-        ? `Mesbo took ${row.name} off the services page. Contact Mesbo to ask why.`
-        : `Mesbo put ${row.name} back on the services page.`);
+        ? `Mesob took ${row.name} off the services page. Contact Mesob to ask why.`
+        : `Mesob put ${row.name} back on the services page.`);
       return NextResponse.json({ updated: true });
     }
     if (body.approve !== true && typeof body.notApproved !== "string") return notFound();
@@ -52,8 +52,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         : notFound();
     }
     const message = approve
-      ? `"${service.name}" is approved: customers can book it now for ${formatPrice(service.price)}, plus Mesbo's charge at checkout.`
-      : `"${service.name}" isn't approved yet: ${note} Change it and save, and Mesbo looks again.`;
+      ? `"${service.name}" is approved: customers can book it now for ${formatPrice(service.price)}, plus Mesob's charge at checkout.`
+      : `"${service.name}" isn't approved yet: ${note} Change it and save, and Mesob looks again.`;
     await db.query(
       "INSERT INTO user_notifications (recipient_user_id, event_type, message) VALUES ($1, 'service_reviewed', $2)",
       [service.owner_id, message],

@@ -1,4 +1,4 @@
-# Mesbo (መስቦ)
+# Mesob (መሶብ)
 
 An Ethiopian-inspired gift shop built with Next.js. The application includes a
 PostgreSQL-backed catalog and checkout, customer accounts, gift messages, an
@@ -36,14 +36,14 @@ Open `http://localhost:3000`.
   it 1–5 stars; the admin can hide a rating. Owners run their own sale in the Sale tab of
   `/service-owner`; the shop's holiday sale doesn't apply to services.
   Owners set their own price; the admin approves each new or changed service in Admin →
-  Services, and only then do customers see it. Customers pay the owner's price plus Mesbo's
+  Services, and only then do customers see it. Customers pay the owner's price plus Mesob's
   amount, which the admin sets once there for every service (change it, and all prices change).
 - **Shop owners.** In Admin → Shop owners create an account for a seller with their business
   name and the kind of product they sell (it becomes or joins a shop category). The "Kinds of
   product" box there adds, renames and deletes (when unused) those kinds. They add
   products at `/shop-owner` and change stock any time; a new product, or a change to its
   name, price, description or photos, waits for the admin's approval in that tab. Customers
-  pay the owner's price plus Mesbo's service charge by price band (to start: 300 birr below
+  pay the owner's price plus Mesob's service charge by price band (to start: 300 birr below
   5,000 birr, 10% from 5,000 to 7,000, 700 birr above 7,000), which the admin can change any
   time for every owner product (all those prices change with it), plus the normal
   shipping fee by distance at checkout. The owner sees sales per
@@ -53,7 +53,7 @@ Open `http://localhost:3000`.
   owner sees; or the admin refuses it with a reason and it can be asked for again. Service
   owners withdraw the same way from finished bookings; the admin answers both in Admin →
   Withdrawals. Admin → Sales → Owners' sales lists
-  every owner's sales (customer price, owner's part, Mesbo's part) and their balances. The holiday sale doesn't
+  every owner's sales (customer price, owner's part, Mesob's part) and their balances. The holiday sale doesn't
   apply to owner products. Migration `030-shop-owners.sql` (applied by the app itself).
   Owners send their business licence and national ID in the Papers tab; they can add products,
   and their products are for sale, only after the admin accepts them. Buyers rate shop owners' products after delivery.
@@ -216,7 +216,7 @@ code (e.g. `K7QM-3XHP`). When the order is placed, the recipient is texted:
 who is sending a gift, their message code, and a link to `/scan` (the buyer
 can untick this in the composer to keep it a complete surprise). `/scan` reads
 the gift's QR with the phone camera (or from a photo), or takes the typed
-message code (`/m/<code>`), and opens the gift page. It only opens Mesbo gift
+message code (`/m/<code>`), and opens the gift page. It only opens Mesob gift
 links. The code only finds the gift: opening it still needs the recipient's
 phone and the gift password. The printed QR card shows the code and the
 `/scan` address too. Apply `database/migrations/009-gift-message-code-and-sms.sql`

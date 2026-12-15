@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = translator(await getLang());
-  return { title: t("Your service · Mesbo"), robots: { index: false } };
+  return { title: t("Your service · Mesob"), robots: { index: false } };
 }
 
 type Booking = {
@@ -55,7 +55,7 @@ export default async function ServiceCodePage({ params, searchParams }: {
   return (
     <main className="recipient-page">
       <header className="recipient-topbar">
-        <a className="wordmark recipient-wordmark" href="/"><span className="brand-en">Mesbo</span><span className="brand-am" lang="am">መስቦ</span></a>
+        <a className="wordmark recipient-wordmark" href="/"><span className="brand-en">Mesob</span><span className="brand-am" lang="am">መሶብ</span></a>
         <PreferenceToggles />
       </header>
       <section className="recipient-card service-ticket">
@@ -92,7 +92,7 @@ export default async function ServiceCodePage({ params, searchParams }: {
           </>
         )}
       </section>
-      <footer className="recipient-footer"><a href="/">Mesbo · መስቦ</a></footer>
+      <footer className="recipient-footer"><a href="/">Mesob · መሶብ</a></footer>
     </main>
   );
 }

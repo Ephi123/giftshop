@@ -7,7 +7,7 @@ import { Stars } from "./ServiceRating";
 import { reportReasons, trustLimits, type OrderSeller, type ReportReason } from "../lib/trust";
 
 // On the customer's order: rate each shop owner's product once it is delivered, and report a
-// shop owner or the service's owner if something went wrong. Mesbo answers every report.
+// shop owner or the service's owner if something went wrong. Mesob answers every report.
 
 function RateProduct({ orderId, product }: { orderId: string; product: OrderSeller["products"][number] }) {
   const { t } = usePreferences();
@@ -89,7 +89,7 @@ function ReportSeller({ orderId, seller }: { orderId: string; seller: OrderSelle
     event.preventDefault();
     setError("");
     if (!reason) return setError("Choose what went wrong.");
-    if (details.trim().length < trustLimits.details.min) return setError("Tell Mesbo what happened (10–1000 characters).");
+    if (details.trim().length < trustLimits.details.min) return setError("Tell Mesob what happened (10–1000 characters).");
     setBusy(true);
     try {
       const response = await fetch("/api/reports", {
@@ -108,8 +108,8 @@ function ReportSeller({ orderId, seller }: { orderId: string; seller: OrderSelle
   if (sent) {
     const report = seller.report;
     return report?.status === "closed"
-      ? <p className="seller-report-answer">✓ {t("Mesbo looked at your report: {note}", { note: report.note || "" })}</p>
-      : <p className="seller-report-answer">⚑ {t("You reported {name}. Mesbo is looking at it and will tell you what it did.", { name: seller.businessName })}</p>;
+      ? <p className="seller-report-answer">✓ {t("Mesob looked at your report: {note}", { note: report.note || "" })}</p>
+      : <p className="seller-report-answer">⚑ {t("You reported {name}. Mesob is looking at it and will tell you what it did.", { name: seller.businessName })}</p>;
   }
   if (!open) {
     return <button type="button" className="text-button seller-report-open" onClick={() => setOpen(true)}>⚑ {t("Report a problem with {name}", { name: seller.businessName })}</button>;
@@ -125,10 +125,10 @@ function ReportSeller({ orderId, seller }: { orderId: string; seller: OrderSelle
       </label>
       <label className="field-label">{t("What happened?")}
         <textarea value={details} onChange={(event) => { setDetails(event.target.value); setError(""); }} maxLength={trustLimits.details.max} rows={4}
-          placeholder={t("Say what happened and when. Mesbo reads every report.")} />
+          placeholder={t("Say what happened and when. Mesob reads every report.")} />
         <small>{details.trim().length}/{trustLimits.details.max}</small>
       </label>
-      <small>{t("Only Mesbo sees your report. Mesbo may call you about it, and tells you what it did.")}</small>
+      <small>{t("Only Mesob sees your report. Mesob may call you about it, and tells you what it did.")}</small>
       {error && <p className="form-error" role="alert">{t(error)}</p>}
       <div className="seller-actions">
         <button type="submit" className="button button-dark" disabled={busy}>{busy ? t("Sending…") : t("Send report")}</button>

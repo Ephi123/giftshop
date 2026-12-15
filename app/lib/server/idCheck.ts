@@ -7,7 +7,7 @@ import { documentBase64 } from "./trust";
 // Google Gemini takes a first look at a seller's national ID and tells the admin what it
 // sees. It can't prove an ID is real: the admin reads its opinion and still decides.
 
-const instructions = `You help staff at Mesbo, a gift shop in Ethiopia, screen the national ID that a seller uploaded before they may sell.
+const instructions = `You help staff at Mesob, a gift shop in Ethiopia, screen the national ID that a seller uploaded before they may sell.
 You cannot prove that an ID is genuine. Give a careful first opinion for the person who decides.
 Look at the attached photo or PDF. IDs used in Ethiopia include the Fayda national ID card or its printout, kebele ID cards, passports and driving licences.
 Signs of a problem: it is not an ID at all; it is a sample, template or specimen; text or the face photo looks pasted, edited, misaligned or in mixed fonts; it is a photo of a screen; there is no face photo; it has expired; the name on it doesn't match the seller's name in the data.

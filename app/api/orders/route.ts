@@ -46,7 +46,7 @@ type OrderRequest = {
   shippingFee?: unknown;
   /** What the customer saw the gifts cost (birr); the order is refused if prices changed. */
   subtotal?: unknown;
-  /** Mesbo's service charge on the bag (birr) the customer saw; the order is refused if it changed. */
+  /** Mesob's service charge on the bag (birr) the customer saw; the order is refused if it changed. */
   serviceCharge?: unknown;
   /** A booked service: { id, date, time, forSelf, textRecipient }. The products go to its place. */
   service?: unknown;
@@ -709,14 +709,14 @@ export async function POST(request: Request) {
       await client.query("ROLLBACK");
       return NextResponse.json({ error: "The prices in your bag have changed. Check the new total and try again." }, { status: 409 });
     }
-    // Mesbo's service charge: worked out once from the bag's products and packages added up
+    // Mesob's service charge: worked out once from the bag's products and packages added up
     // (product bands), plus the booked service's own charge on its price (service bands).
     const chargeBase = Math.round((subtotalSum + packagesSum) * 100) / 100;
     const productCharge = bagServiceCharge(chargeBase, await loadShopFees(client));
     const serviceCharge = Math.round((productCharge + (service?.adminFee ?? 0)) * 100) / 100;
     if (typeof body.serviceCharge === "number" && Math.abs(body.serviceCharge - serviceCharge) > 0.004) {
       await client.query("ROLLBACK");
-      return NextResponse.json({ error: `Mesbo's service charge is now ${formatMoney(serviceCharge, "ETB")}. Check the new total and try again.` }, { status: 409 });
+      return NextResponse.json({ error: `Mesob's service charge is now ${formatMoney(serviceCharge, "ETB")}. Check the new total and try again.` }, { status: 409 });
     }
     const bought: ({ regularPrice?: number } | undefined)[] = [
       ...[...items, ...packageRequests.flatMap((request) => (request.kind === "custom" ? request.items : []))].map((item) => products.get(item.productId)),

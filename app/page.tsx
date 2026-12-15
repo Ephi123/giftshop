@@ -148,7 +148,7 @@ export default function Home() {
   const [sale, setSale] = useState<PublicSale | null>(null);
   // The admin's shipping prices; null until loaded.
   const [shippingRates, setShippingRates] = useState<ShippingRates | null>(null);
-  // Mesbo's service charge bands: the charge is worked out once from the bag's total.
+  // Mesob's service charge bands: the charge is worked out once from the bag's total.
   const [chargeBands, setChargeBands] = useState<{ products: ShopFees; services: ShopFees } | null>(null);
   // With a service, any products are brought there; only the recipient's name and phone are asked.
   const orderDelivery: DeliveryAddress = useMemo(() => (booking ? {
@@ -174,7 +174,7 @@ export default function Home() {
   const customer: CustomerAccount | null = session?.user?.id && session.user.phoneVerified
     ? {
         id: session.user.id,
-        name: session.user.name || "Mesbo customer",
+        name: session.user.name || "Mesob customer",
         ...(session.user.email ? { email: session.user.email } : {}),
         ...(session.user.phone ? { phone: session.user.phone } : {}),
         provider: session.user.email ? "google" : "phone",
@@ -397,7 +397,7 @@ export default function Home() {
     ...packageCart.map((entry) => t(entry.name)),
   ] : [];
   const pinNeeded = shippingRates !== null && shippingNeedsPin(shippingRates);
-  // Mesbo's service charge: the bag's products and packages added up and charged once on that
+  // Mesob's service charge: the bag's products and packages added up and charged once on that
   // total, plus the booked service's charge on its price. null while the bands load.
   const serviceCharge = chargeBands
     ? Math.round((bagServiceCharge(Math.round((cartTotal - (booking?.service.price ?? 0)) * 100) / 100, chargeBands.products)
@@ -661,7 +661,7 @@ export default function Home() {
     }
     // Never place an order with a charge the customer hasn't seen.
     if (serviceCharge === null) {
-      setCheckoutError(t("Mesbo's service charge couldn't be loaded. Please try again."));
+      setCheckoutError(t("Mesob's service charge couldn't be loaded. Please try again."));
       loadShippingRates();
       return;
     }
@@ -1174,7 +1174,7 @@ export default function Home() {
 
       <footer className="site-footer">
         <a className="wordmark" href="/">
-          <span className="brand-en">Mesbo</span><span className="brand-am" lang="am">መስቦ</span>
+          <span className="brand-en">Mesob</span><span className="brand-am" lang="am">መሶብ</span>
         </a>
         <span>{t("Good things, thoughtfully gathered.")}</span>
         <span>{t("Made for giving, with love")} © {new Date().getFullYear()}</span>
@@ -1231,7 +1231,7 @@ export default function Home() {
                     </div>
                   ))}
                 </div>
-                <div className="cart-summary"><div><span>{t("Subtotal")}</span><b>{price(cartTotal)}</b></div>{serviceCharge !== null && serviceCharge > 0 && <div className="cart-service-charge"><span>{t("Mesbo service charge")}</span><b>{price(serviceCharge)}</b></div>}{!serviceOnly && shippingRates !== null && (shippingRates.initialPrice > 0 || shippingRates.pricePerKm > 0) && <p className="cart-shipping-note">{shippingRates.pricePerKm > 0 ? t("Shipping is added at checkout: {initial} + {perKm} per km.", { initial: price(shippingRates.initialPrice), perKm: price(shippingRates.pricePerKm) }) : t("Shipping is added at checkout: {initial}.", { initial: price(shippingRates.initialPrice) })}</p>}<p>{customer ? booking ? serviceOnly ? t("Next: who it's for.") : t("Next: who it's for, and your message.") : t("Add their delivery details before placing your order.") : t("Create an account and verify your phone before checkout.")}</p><button type="button" className="button button-dark checkout-button" disabled={(bagEmpty && !booking) || misfits.length > 0} onClick={beginCheckout}>{customer ? booking ? t("Continue") : t("Add delivery details") : t("Sign in to checkout")} <span>↗</span></button><small>{pricing.onlinePayment ? (pricing.currency === "USD" ? t("Pay securely with Chapa in US dollars") : t("Pay securely with Chapa in birr")) : t("Online payment isn\u2019t connected yet")}</small></div>
+                <div className="cart-summary"><div><span>{t("Subtotal")}</span><b>{price(cartTotal)}</b></div>{serviceCharge !== null && serviceCharge > 0 && <div className="cart-service-charge"><span>{t("Mesob service charge")}</span><b>{price(serviceCharge)}</b></div>}{!serviceOnly && shippingRates !== null && (shippingRates.initialPrice > 0 || shippingRates.pricePerKm > 0) && <p className="cart-shipping-note">{shippingRates.pricePerKm > 0 ? t("Shipping is added at checkout: {initial} + {perKm} per km.", { initial: price(shippingRates.initialPrice), perKm: price(shippingRates.pricePerKm) }) : t("Shipping is added at checkout: {initial}.", { initial: price(shippingRates.initialPrice) })}</p>}<p>{customer ? booking ? serviceOnly ? t("Next: who it's for.") : t("Next: who it's for, and your message.") : t("Add their delivery details before placing your order.") : t("Create an account and verify your phone before checkout.")}</p><button type="button" className="button button-dark checkout-button" disabled={(bagEmpty && !booking) || misfits.length > 0} onClick={beginCheckout}>{customer ? booking ? t("Continue") : t("Add delivery details") : t("Sign in to checkout")} <span>↗</span></button><small>{pricing.onlinePayment ? (pricing.currency === "USD" ? t("Pay securely with Chapa in US dollars") : t("Pay securely with Chapa in birr")) : t("Online payment isn\u2019t connected yet")}</small></div>
               </>
             )}
           </aside>
@@ -1354,7 +1354,7 @@ export default function Home() {
               <div className="checkout-order-total checkout-order-part"><span>{cartCount === 1 ? t("1 item") : t("{count} items", { count: cartCount })}</span><b>{price(cartTotal)}</b></div>
               {(serviceCharge === null || serviceCharge > 0) && (
                 <div className="checkout-order-total checkout-order-part">
-                  <span>{t("Mesbo service charge")}</span>
+                  <span>{t("Mesob service charge")}</span>
                   <b>{serviceCharge !== null ? price(serviceCharge) : t("Loading…")}</b>
                 </div>
               )}

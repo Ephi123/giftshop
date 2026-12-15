@@ -6,8 +6,8 @@ import { checkShopFees, shopServiceCharge, type ShopFees } from "../lib/shopOwne
 import { formatPrice } from "../lib/shop";
 import ShippingAdmin from "./ShippingAdmin";
 
-// Admin → Charges & shipping: everything Mesbo adds to what customers see, in one place.
-// Products and services show their own price; at checkout the bag gets Mesbo's charge on the
+// Admin → Charges & shipping: everything Mesob adds to what customers see, in one place.
+// Products and services show their own price; at checkout the bag gets Mesob's charge on the
 // products' total and on the booked service's price, then shipping by distance.
 
 type Bands = {
@@ -25,7 +25,7 @@ const bands: Bands[] = [
   {
     address: "/api/admin/shop-fees",
     title: "On the products' total",
-    heading: "Mesbo's charge on products",
+    heading: "Mesob's charge on products",
     text: "At checkout, every product and package in the bag is added up, and this charge is worked out once from that total. Shop owners always get their own price.",
     amountLabel: "Products total",
     example: "products",
@@ -33,7 +33,7 @@ const bands: Bands[] = [
   {
     address: "/api/admin/service-fee",
     title: "On the service's price",
-    heading: "Mesbo's charge on services",
+    heading: "Mesob's charge on services",
     text: "When a bag has a booked service, this charge is worked out from the service's price (after the owner's sale) and added at checkout. Service owners always get their own price.",
     amountLabel: "Service price",
     example: "service",
@@ -52,12 +52,12 @@ function ChargeBands({ setting }: { setting: Bands }) {
     let active = true;
     (async () => {
       const response = await fetch(setting.address, { cache: "no-store" });
-      if (!response.ok) throw new Error(await readApiError(response, "Mesbo's charge could not be loaded."));
+      if (!response.ok) throw new Error(await readApiError(response, "Mesob's charge could not be loaded."));
       const loaded = await response.json() as ShopFees;
       if (!active) return;
       setFees(loaded);
       setForm(Object.fromEntries(Object.entries(loaded).map(([key, value]) => [key, String(value)])) as Record<keyof ShopFees, string>);
-    })().catch((cause: unknown) => { if (active) setError(cause instanceof Error ? cause.message : "Mesbo's charge could not be loaded."); });
+    })().catch((cause: unknown) => { if (active) setError(cause instanceof Error ? cause.message : "Mesob's charge could not be loaded."); });
     return () => { active = false; };
   }, [setting.address]);
 
@@ -87,11 +87,11 @@ function ChargeBands({ setting }: { setting: Bands }) {
     setBusy(true);
     try {
       const response = await fetch(setting.address, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(checked) });
-      if (!response.ok) throw new Error(await readApiError(response, "Mesbo's charge could not be saved."));
+      if (!response.ok) throw new Error(await readApiError(response, "Mesob's charge could not be saved."));
       setFees(await response.json() as ShopFees);
       setSaved("Saved. New orders are charged by these bands.");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Mesbo's charge could not be saved.");
+      setError(cause instanceof Error ? cause.message : "Mesob's charge could not be saved.");
     } finally {
       setBusy(false);
     }
@@ -124,7 +124,7 @@ export default function ChargesAdmin() {
         <div>
           <p className="eyebrow">What customers pay on top</p>
           <h2>Charges &amp; shipping</h2>
-          <p>Products and services show their own price. At checkout Mesbo adds its charge on the products&apos; total and on the booked service, then shipping by distance.</p>
+          <p>Products and services show their own price. At checkout Mesob adds its charge on the products&apos; total and on the booked service, then shipping by distance.</p>
         </div>
       </section>
       {bands.map((setting) => <ChargeBands key={setting.address} setting={setting} />)}

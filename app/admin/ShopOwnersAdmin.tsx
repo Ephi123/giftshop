@@ -11,7 +11,7 @@ import { type DocumentsStatus, type OwnerDocument } from "../lib/trust";
 import { PapersCheck, paperState } from "./PapersCheck";
 import { sellerPolicyVersion } from "../lib/sellerPolicy";
 
-// Admin → Shop owners: Mesbo's service charge, products waiting for approval, money to send,
+// Admin → Shop owners: Mesob's service charge, products waiting for approval, money to send,
 // new shop owner accounts, and each owner's products and money.
 
 type Owner = {
@@ -71,7 +71,7 @@ function ReviewCard({ product, onDone }: { product: ShopProductForReview; onDone
         </dl>
         <div className="service-review-price">
           <span>Owner&apos;s price, as customers see it<b>{formatPrice(product.price)}</b></span>
-          <span>Mesbo&apos;s charge<b>added on the bag at checkout</b></span>
+          <span>Mesob&apos;s charge<b>added on the bag at checkout</b></span>
         </div>
         {refusing ? (
           <form className="service-review-refuse" onSubmit={(event) => { event.preventDefault(); void answer({ notApproved: reason }, `${product.name} was sent back to ${product.businessName}.`); }}>
@@ -200,7 +200,7 @@ function ShopKinds({ onChanged }: { onChanged: () => void }) {
                     <small>{kind.unused ? "Not used yet" : [
                       kind.owners ? plural(kind.owners, "shop owner", "shop owners") : "",
                       kind.ownerProducts ? plural(kind.ownerProducts, "owner product", "owner products") : "",
-                      kind.shopProducts ? plural(kind.shopProducts, "Mesbo product", "Mesbo products") : "",
+                      kind.shopProducts ? plural(kind.shopProducts, "Mesob product", "Mesob products") : "",
                     ].filter(Boolean).join(" · ") || "Used by past products"}</small>
                   </span>
                   <span className="shop-kind-actions">
@@ -433,7 +433,7 @@ export default function ShopOwnersAdmin({ onChange }: { onChange?: () => void } 
                       {owner.rating ? <> · ★ {owner.rating.average.toFixed(1)} ({owner.rating.count})</> : " · no ratings yet"}
                       {owner.reports > 0 && <> · ⚑ {owner.reports} report{owner.reports === 1 ? "" : "s"}{owner.openReports ? ` (${owner.openReports} open)` : ""}</>}
                     </span>
-                    <span>Sold <b>{formatPrice(owner.earned)}</b> for them and <b>{formatPrice(owner.mesboEarned)}</b> for Mesbo · they can withdraw <b>{formatPrice(owner.available)}</b> · sent so far <b>{formatPrice(owner.withdrawn)}</b></span>
+                    <span>Sold <b>{formatPrice(owner.earned)}</b> for them and <b>{formatPrice(owner.mesboEarned)}</b> for Mesob · they can withdraw <b>{formatPrice(owner.available)}</b> · sent so far <b>{formatPrice(owner.withdrawn)}</b></span>
                   </div>
                   <div className="service-owner-actions">
                     <button type="button" className="text-button" onClick={() => setEditing({ id: owner.id, businessName: owner.businessName, category: owner.category })}>Edit</button>

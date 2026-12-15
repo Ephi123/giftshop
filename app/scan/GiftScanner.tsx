@@ -11,7 +11,7 @@ const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
 /**
  * Turns whatever a QR holds into a page on this site, or null if it isn't a
- * Mesbo gift. Only our own gift paths are followed, never an outside address.
+ * Mesob gift. Only our own gift paths are followed, never an outside address.
  */
 function giftPathFrom(text: string): string | null {
   const value = text.trim();
@@ -76,7 +76,7 @@ export default function GiftScanner({ missingCode }: { missingCode: string }) {
   function open(text: string): boolean {
     const path = giftPathFrom(text);
     if (!path) {
-      setError("That QR code isn't a Mesbo gift. Scan the code on the gift card, or type your message code below.");
+      setError("That QR code isn't a Mesob gift. Scan the code on the gift card, or type your message code below.");
       return false;
     }
     doneRef.current = true;
@@ -177,7 +177,7 @@ export default function GiftScanner({ missingCode }: { missingCode: string }) {
     <main className="recipient-page">
       <header className="recipient-topbar">
         <a className="wordmark recipient-wordmark" href="/">
-          <span className="brand-en">Mesbo</span><span className="brand-am" lang="am">መስቦ</span>
+          <span className="brand-en">Mesob</span><span className="brand-am" lang="am">መሶብ</span>
         </a>
         <span className="recipient-secure-label"><span>✦</span> {t("GIFT SCANNER")}</span>
         <PreferenceToggles />
@@ -236,7 +236,7 @@ export default function GiftScanner({ missingCode }: { missingCode: string }) {
         </form>
       </section>
       <footer className="recipient-footer">
-        <a href="/">Mesbo · መስቦ</a>
+        <a href="/">Mesob · መሶብ</a>
         <span>{t("Made with a little extra love")} <b>♥</b></span>
       </footer>
     </main>

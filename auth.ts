@@ -7,6 +7,7 @@ import {
   findGoogleAccount,
   verifySignupCode,
 } from "./app/lib/server/accounts";
+import { signInWithTelegram } from "./app/lib/server/telegramAuth";
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   providers: [
@@ -48,6 +49,24 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           credentials.code,
           credentials.name,
           typeof credentials.password === "string" && credentials.password ? credentials.password : undefined,
+        );
+      },
+    }),
+    Credentials({
+      // Inside the Telegram Mini App: Telegram's signed data, checked with the bot token.
+      id: "telegram",
+      name: "Telegram",
+      credentials: {
+        initData: { label: "Telegram data", type: "text" },
+        contact: { label: "Shared phone number", type: "text" },
+        create: { label: "Create an account", type: "text" },
+      },
+      async authorize(credentials) {
+        if (typeof credentials?.initData !== "string") return null;
+        return signInWithTelegram(
+          credentials.initData,
+          typeof credentials.contact === "string" ? credentials.contact : "",
+          credentials.create === "1",
         );
       },
     }),
@@ -106,7 +125,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                    ORDER BY CASE identity.provider
                      WHEN 'email_password' THEN 0
                      WHEN 'google' THEN 1
-                     ELSE 2
+                     WHEN 'telegram' THEN 2
+                     ELSE 3
                    END
                    LIMIT 1
                 ), 'phone') AS auth_method,
@@ -135,7 +155,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         session.user.accountStatus = account.account_status;
         session.user.authMethod = account.auth_method === "email_password"
           ? "email"
-          : account.auth_method === "google" ? "google" : "phone";
+          : account.auth_method === "google" ? "google"
+          : account.auth_method === "telegram" ? "telegram" : "phone";
         session.user.roles = account.account_status !== "active" || account.must_change_password
           ? []
           : validRoles;

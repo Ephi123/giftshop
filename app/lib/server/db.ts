@@ -21,14 +21,14 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_fee numeric(12, 2) NOT NULL
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_km numeric(8, 1);
 `;
 
-// Mesbo's service charge is added once on the whole bag, from its total (migration 033):
+// Mesob's service charge is added once on the whole bag, from its total (migration 033):
 // products show their own price, and each order keeps the charge it paid.
 const SERVICE_CHARGE_SQL = `
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS service_charge numeric(12, 2) NOT NULL DEFAULT 0 CHECK (service_charge >= 0);
 UPDATE products SET price = owner_price WHERE owner_id IS NOT NULL AND owner_price IS NOT NULL AND price <> owner_price;
 -- A booked service is charged by bands of its price too (a fixed amount below the low limit, a
 -- percent up to the high limit, a fixed amount above), added at checkout; services show the
--- owner's own price. The bands start as the one amount Mesbo used to add to every service.
+-- owner's own price. The bands start as the one amount Mesob used to add to every service.
 ALTER TABLE service_settings ADD COLUMN IF NOT EXISTS low_limit numeric(12, 2) CHECK (low_limit > 0);
 ALTER TABLE service_settings ADD COLUMN IF NOT EXISTS low_fee numeric(12, 2) CHECK (low_fee >= 0);
 ALTER TABLE service_settings ADD COLUMN IF NOT EXISTS service_percent numeric(5, 2) CHECK (service_percent BETWEEN 0 AND 100);
@@ -40,6 +40,24 @@ UPDATE service_settings SET low_limit = 10000000, low_fee = admin_fee, service_p
 
 // Files in Cloudflare R2 (migration 034): each place that kept a file in Postgres can keep its
 // key in R2 instead, and then the file itself isn't in the database. See lib/server/storage.ts.
+const NOTIFICATION_EMAILS_SQL = `
+ALTER TABLE user_notifications ADD COLUMN IF NOT EXISTS emailed_at timestamptz DEFAULT now();
+ALTER TABLE user_notifications ALTER COLUMN emailed_at DROP DEFAULT;
+ALTER TABLE user_notifications ADD COLUMN IF NOT EXISTS email_result text;
+CREATE INDEX IF NOT EXISTS user_notifications_email_waiting_idx
+  ON user_notifications(created_at) WHERE emailed_at IS NULL;
+ALTER TABLE customer_profiles ADD COLUMN IF NOT EXISTS notification_emails boolean NOT NULL DEFAULT true;
+`;
+
+const TELEGRAM_NOTIFICATIONS_SQL = `
+ALTER TABLE user_notifications ADD COLUMN IF NOT EXISTS telegram_at timestamptz DEFAULT now();
+ALTER TABLE user_notifications ALTER COLUMN telegram_at DROP DEFAULT;
+ALTER TABLE user_notifications ADD COLUMN IF NOT EXISTS telegram_result text;
+CREATE INDEX IF NOT EXISTS user_notifications_telegram_waiting_idx
+  ON user_notifications(created_at) WHERE telegram_at IS NULL;
+ALTER TABLE customer_profiles ADD COLUMN IF NOT EXISTS telegram_notifications boolean NOT NULL DEFAULT true;
+`;
+
 const STORAGE_SQL = `
 ALTER TABLE gift_replies ADD COLUMN IF NOT EXISTS media_storage_key text;
 ALTER TABLE owner_documents ADD COLUMN IF NOT EXISTS storage_key text;
@@ -305,7 +323,7 @@ CREATE TABLE IF NOT EXISTS service_sales (
 );
 `;
 
-const SERVICE_APPROVAL_SQL = `-- Mesbo checks every service before customers see it, and adds one amount, the same for
+const SERVICE_APPROVAL_SQL = `-- Mesob checks every service before customers see it, and adds one amount, the same for
 -- every service, to the owner's price. Services that were already on sale count as approved.
 CREATE TABLE IF NOT EXISTS service_settings (
   id boolean PRIMARY KEY DEFAULT true CHECK (id),
@@ -313,7 +331,7 @@ CREATE TABLE IF NOT EXISTS service_settings (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO service_settings (id) VALUES (true) ON CONFLICT (id) DO NOTHING;
--- Not used: Mesbo's amount is service_settings.admin_fee for every service.
+-- Not used: Mesob's amount is service_settings.admin_fee for every service.
 ALTER TABLE services ADD COLUMN IF NOT EXISTS admin_fee numeric(12, 2) NOT NULL DEFAULT 0 CHECK (admin_fee >= 0);
 ALTER TABLE services ADD COLUMN IF NOT EXISTS approved_at timestamptz DEFAULT now();
 ALTER TABLE services ALTER COLUMN approved_at DROP DEFAULT;
@@ -322,7 +340,7 @@ ALTER TABLE services ADD COLUMN IF NOT EXISTS review_note text;
 -- Approved at least once, so a change made after that shows as "changed" to the admin.
 ALTER TABLE services ADD COLUMN IF NOT EXISTS was_approved boolean NOT NULL DEFAULT false;
 UPDATE services SET was_approved = true WHERE approved_at IS NOT NULL AND NOT was_approved;
--- What a booking pays the owner, and what Mesbo added (empty for older bookings: all the owner's).
+-- What a booking pays the owner, and what Mesob added (empty for older bookings: all the owner's).
 ALTER TABLE service_bookings ADD COLUMN IF NOT EXISTS owner_price numeric(12, 2);
 ALTER TABLE service_bookings ADD COLUMN IF NOT EXISTS admin_fee numeric(12, 2);
 `;
@@ -368,7 +386,7 @@ CREATE TABLE IF NOT EXISTS admin_permissions (
 -- What Google Gemini thought of an uploaded national ID (an opinion for the admin, who decides).
 ALTER TABLE owner_documents ADD COLUMN IF NOT EXISTS ai_check jsonb;
 ALTER TABLE owner_documents ADD COLUMN IF NOT EXISTS ai_checked_at timestamptz;
--- Which version of Mesbo's seller policy the owner agreed to, and when.
+-- Which version of Mesob's seller policy the owner agreed to, and when.
 ALTER TABLE shop_owner_profiles ADD COLUMN IF NOT EXISTS policy_version text;
 ALTER TABLE shop_owner_profiles ADD COLUMN IF NOT EXISTS policy_agreed_at timestamptz;
 ALTER TABLE service_owner_profiles ADD COLUMN IF NOT EXISTS policy_version text;
@@ -424,7 +442,7 @@ ALTER TABLE services ADD COLUMN IF NOT EXISTS product_ids uuid[] NOT NULL DEFAUL
 
 const SHOP_OWNERS_SQL = `-- Shop owners sell their own products of one kind (a shop category). The admin makes the
 -- account; each new or changed product waits for approval. Customers pay the owner's price
--- plus Mesbo's service percent; each sale keeps what the owner earns, and owners withdraw it.
+-- plus Mesob's service percent; each sale keeps what the owner earns, and owners withdraw it.
 CREATE TABLE IF NOT EXISTS shop_owner_profiles (
   user_id uuid PRIMARY KEY REFERENCES app_users(id) ON DELETE CASCADE,
   business_name text NOT NULL,
@@ -438,13 +456,13 @@ CREATE TABLE IF NOT EXISTS shop_fee_settings (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO shop_fee_settings (id) VALUES (true) ON CONFLICT (id) DO NOTHING;
--- A shop owner's product: price is what customers pay (their price plus Mesbo's service percent).
+-- A shop owner's product: price is what customers pay (their price plus Mesob's service percent).
 -- is_active is kept as: shown by the owner, approved, not hidden by the admin, not removed.
 ALTER TABLE products ADD COLUMN IF NOT EXISTS owner_id uuid REFERENCES app_users(id) ON DELETE RESTRICT;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS owner_price numeric(12, 2) CHECK (owner_price > 0);
--- Shipping is charged per kilometre at checkout, so Mesbo adds only its service percent.
+-- Shipping is charged per kilometre at checkout, so Mesob adds only its service percent.
 ALTER TABLE shop_fee_settings DROP COLUMN IF EXISTS shipping_percent;
--- Mesbo's charge by price band: a fixed amount below low_limit, service_percent up to
+-- Mesob's charge by price band: a fixed amount below low_limit, service_percent up to
 -- high_limit, a fixed amount above. It starts as 300 birr below 5,000, 10% to 7,000, 700 above.
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'shop_fee_settings' AND column_name = 'low_limit') THEN
@@ -507,7 +525,7 @@ ALTER TABLE shop_withdrawals ADD COLUMN IF NOT EXISTS receipt_base64 text;
 `;
 
 // Raise this with every schema change, so a dev server that is already running applies it too.
-const SCHEMA_VERSION = 41;
+const SCHEMA_VERSION = 43;
 
 const globalForPool = globalThis as typeof globalThis & {
   mesboPool?: Pool;
@@ -544,6 +562,8 @@ export function ensureSchema(): Promise<void> {
         await client.query("ALTER TYPE account_role ADD VALUE IF NOT EXISTS 'service_owner'");
         // Shop owners' accounts (migration 030).
         await client.query("ALTER TYPE account_role ADD VALUE IF NOT EXISTS 'shop_owner'");
+        // Sign-up inside Telegram (migration 036).
+        await client.query("ALTER TYPE auth_provider ADD VALUE IF NOT EXISTS 'telegram'");
         await client.query("BEGIN");
         await client.query("ALTER TABLE gifts ADD COLUMN IF NOT EXISTS opened_at timestamptz");
         await client.query(
@@ -745,7 +765,7 @@ export function ensureSchema(): Promise<void> {
       await client.query(SERVICES_SQL);
       // Ratings of services, and their owners' sales (migration 027).
       await client.query(SERVICE_RATINGS_SALES_SQL);
-      // Approval of services and Mesbo's amount on top (migration 028).
+      // Approval of services and Mesob's amount on top (migration 028).
       await client.query(SERVICE_APPROVAL_SQL);
       // The products offered with each service (migration 029).
       await client.query(SERVICE_PRODUCTS_SQL);
@@ -753,10 +773,14 @@ export function ensureSchema(): Promise<void> {
       await client.query(SHOP_OWNERS_SQL);
       // Shop owners' papers, ratings of their products, and reports on owners (migration 031).
       await client.query(TRUST_SQL);
-      // Mesbo's charge on the whole bag, not on each product (migration 033).
+      // Mesob's charge on the whole bag, not on each product (migration 033).
       await client.query(SERVICE_CHARGE_SQL);
       // Files in Cloudflare R2 instead of Postgres (migration 034).
       await client.query(STORAGE_SQL);
+      // Notifications also sent by email (migration 035).
+      await client.query(NOTIFICATION_EMAILS_SQL);
+      // Notifications also sent by the Telegram bot (migration 037).
+      await client.query(TELEGRAM_NOTIFICATIONS_SQL);
       // The GIF made from a product's photos (migration 022).
       await client.query("ALTER TABLE products ADD COLUMN IF NOT EXISTS animation text;");
         await client.query("COMMIT");

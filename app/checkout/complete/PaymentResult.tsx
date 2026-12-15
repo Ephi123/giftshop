@@ -89,7 +89,7 @@ export default function PaymentResult({ orderId }: { orderId: string }) {
     <main className="recipient-page payment-page">
       <header className="recipient-topbar">
         <a className="wordmark recipient-wordmark" href="/">
-          <span className="brand-en">Mesbo</span><span className="brand-am" lang="am">መስቦ</span>
+          <span className="brand-en">Mesob</span><span className="brand-am" lang="am">መሶብ</span>
         </a>
         <span className="recipient-secure-label"><span>✦</span> {t("SECURE PAYMENT · CHAPA")}</span>
         <PreferenceToggles />
@@ -142,7 +142,7 @@ export default function PaymentResult({ orderId }: { orderId: string }) {
         )}
       </section>
       <footer className="recipient-footer">
-        <a href="/">Mesbo · መስቦ</a>
+        <a href="/">Mesob · መሶብ</a>
         <span>{t("Payments processed by Chapa")}</span>
       </footer>
     </main>

@@ -4,7 +4,7 @@ import { listOwnerProducts, loadShopFees, requireShopOwner, saveOwnerProduct } f
 import { papersAccepted } from "../../../lib/server/trust";
 import { policyAgreed, policyNeeded } from "../../../lib/server/sellerPolicy";
 
-// A shop owner's own products: the list (with Mesbo's service charge), and adding one.
+// A shop owner's own products: the list (with Mesob's service charge), and adding one.
 
 export async function GET() {
   const owner = await requireShopOwner();
@@ -26,7 +26,7 @@ export async function POST(request: Request) {
   if (!owner.ok) return owner.response;
   if (!(await policyAgreed(owner.ownerId, "shop"))) return policyNeeded();
   if (!(await papersAccepted(owner.ownerId, "shop"))) {
-    return NextResponse.json({ error: "Mesbo needs to check your business licence and national ID before you can add products. Send them in the Papers tab." }, { status: 403 });
+    return NextResponse.json({ error: "Mesob needs to check your business licence and national ID before you can add products. Send them in the Papers tab." }, { status: 403 });
   }
   if (Number(request.headers.get("content-length") || 0) > 5_000_000) return NextResponse.json({ error: "The photos are too large." }, { status: 413 });
   const checked = checkShopProduct(await request.json().catch(() => null));

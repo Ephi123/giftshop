@@ -7,7 +7,7 @@ import { formatPrice } from "../lib/shop";
 import type { OwnerSales as Data, OwnerSalesKind, OwnerSalesRange } from "../lib/ownerSales";
 
 // Admin → Sales → Owners' sales: every sale by shop owners and service owners, the owner's and
-// Mesbo's part of each, and what each owner's balance is right now. One series per chart.
+// Mesob's part of each, and what each owner's balance is right now. One series per chart.
 
 const rangeLabels: Record<OwnerSalesRange, string> = { "7": "Last 7 days", "30": "Last 30 days", "90": "Last 90 days", "365": "Last 12 months", all: "All time" };
 const kindLabels: Record<OwnerSalesKind, string> = { all: "Shops and services", shop: "Shops", service: "Services" };
@@ -52,7 +52,7 @@ export default function OwnerSales() {
         <div>
           <p className="eyebrow">Owners&apos; sales</p>
           <h2>Every sale by shops and services</h2>
-          <p>What customers paid, what each owner gets and what Mesbo keeps. Balances are as of now, whatever the range.</p>
+          <p>What customers paid, what each owner gets and what Mesob keeps. Balances are as of now, whatever the range.</p>
         </div>
         <div className="owner-sales-controls">
           <div className="viz-ranges" role="group" aria-label="Shops or services">
@@ -80,7 +80,7 @@ export default function OwnerSales() {
           <div className="viz-tiles">
             {kind !== "service" && <div className="viz-tile"><span>Shop sales</span><b>{formatPrice(shop.customerPaid)}</b><small>{shop.sales} {shop.sales === 1 ? "sale" : "sales"} · owners {formatPrice(shop.ownerGets)}</small></div>}
             {kind !== "shop" && <div className="viz-tile"><span>Service bookings</span><b>{formatPrice(service.customerPaid)}</b><small>{service.sales} {service.sales === 1 ? "booking" : "bookings"} · owners {formatPrice(service.ownerGets)}</small></div>}
-            <div className="viz-tile"><span>Mesbo kept</span><b>{formatPrice(shop.mesbo + service.mesbo)}</b><small>{rangeLabels[data.range].toLowerCase()}</small></div>
+            <div className="viz-tile"><span>Mesob kept</span><b>{formatPrice(shop.mesbo + service.mesbo)}</b><small>{rangeLabels[data.range].toLowerCase()}</small></div>
             <div className="viz-tile"><span>Owed to owners now</span><b>{formatPrice(owed)}</b><small>{waiting > 0 ? `${formatPrice(waiting)} asked for, to send` : "nothing asked for"}</small></div>
           </div>
 
@@ -89,7 +89,7 @@ export default function OwnerSales() {
             subtitle={`What customers paid · ${rangeLabels[data.range].toLowerCase()}`}
             table={(
               <table className="viz-table">
-                <thead><tr><th>Owner</th><th>Sales</th><th>Customers paid</th><th>Owner&apos;s part</th><th>Mesbo&apos;s part</th></tr></thead>
+                <thead><tr><th>Owner</th><th>Sales</th><th>Customers paid</th><th>Owner&apos;s part</th><th>Mesob&apos;s part</th></tr></thead>
                 <tbody>{sellers.map((row) => (
                   <tr key={`${row.kind}-${row.id}`}><td>{row.name}</td><td>{row.sales}</td><td>{formatPrice(row.customerPaid)}</td><td>{formatPrice(row.ownerGets)}</td><td>{formatPrice(row.mesbo)}</td></tr>
                 ))}</tbody>
@@ -111,7 +111,7 @@ export default function OwnerSales() {
                       <span><i>{row.kind === "shop" ? "Products sold" : "Bookings"}</i> {row.sales}</span>
                       <span><i>Customers paid</i> {formatPrice(row.customerPaid)}</span>
                       <span><i>Owner&apos;s part</i> {formatPrice(row.ownerGets)}</span>
-                      <span><i>Mesbo&apos;s part</i> {formatPrice(row.mesbo)}</span>
+                      <span><i>Mesob&apos;s part</i> {formatPrice(row.mesbo)}</span>
                     </>
                   ),
                 }))}
@@ -123,7 +123,7 @@ export default function OwnerSales() {
             <header className="viz-card-head"><div><h3>Owners and their money</h3><p>Choose an owner to see only their sales below.</p></div></header>
             <div className="viz-table-wrap owner-sales-table">
               <table className="viz-table">
-                <thead><tr><th>Owner</th><th>Sales</th><th>Customers paid</th><th>Owner&apos;s part</th><th>Mesbo&apos;s part</th><th>Balance now</th><th>Asked for</th><th>Sent in all</th><th>Not theirs yet</th></tr></thead>
+                <thead><tr><th>Owner</th><th>Sales</th><th>Customers paid</th><th>Owner&apos;s part</th><th>Mesob&apos;s part</th><th>Balance now</th><th>Asked for</th><th>Sent in all</th><th>Not theirs yet</th></tr></thead>
                 <tbody>{data.owners.map((row) => {
                   const selected = owner?.id === row.id && owner.kind === row.kind;
                   return (
@@ -153,7 +153,7 @@ export default function OwnerSales() {
             {sales.length === 0 ? <p className="viz-empty">No sales in this period yet.</p> : (
               <div className="viz-table-wrap owner-sales-table">
                 <table className="viz-table">
-                  <thead><tr><th>When</th><th>Order</th><th>Owner</th><th>What</th><th>Customer paid</th><th>Owner gets</th><th>Mesbo</th><th>State</th></tr></thead>
+                  <thead><tr><th>When</th><th>Order</th><th>Owner</th><th>What</th><th>Customer paid</th><th>Owner gets</th><th>Mesob</th><th>State</th></tr></thead>
                   <tbody>{sales.map((sale) => (
                     <tr key={`${sale.kind}-${sale.id}`}>
                       <td>{when(sale.at)}</td><td>{sale.orderNumber}</td><td>{sale.ownerName || "Removed owner"}</td>

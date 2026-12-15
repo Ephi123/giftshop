@@ -7,7 +7,7 @@ import { checkWithdrawal, type ShopBalance, type ShopWithdrawal } from "../lib/s
 import { formatPrice } from "../lib/shop";
 
 // A shop owner's or service owner's money: what they can take out, asking for it, and what
-// Mesbo sent (with the transaction number and the bill).
+// Mesob sent (with the transaction number and the bill).
 
 export type Money = { balance: ShopBalance; withdrawals: ShopWithdrawal[] };
 
@@ -30,13 +30,13 @@ export default function MoneyView({ money, kind, onDone }: { money: Money; kind:
     const checked = checkWithdrawal({ amount: Number(amount), method, account });
     if ("error" in checked) return setError(checked.error);
     if (checked.amount > balance.available) return setError(t("You can withdraw up to {amount}.", { amount: formatPrice(balance.available) }));
-    if (!window.confirm(t("Withdraw {amount} to {method} {account}? It leaves your balance when Mesbo sends it.", { amount: formatPrice(checked.amount), method: checked.method, account: checked.account }))) return;
+    if (!window.confirm(t("Withdraw {amount} to {method} {account}? It leaves your balance when Mesob sends it.", { amount: formatPrice(checked.amount), method: checked.method, account: checked.account }))) return;
     setBusy(true);
     try {
       const response = await fetch(`${base}/withdrawals`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(checked) });
       if (!response.ok) throw new Error(await readApiError(response, "The withdrawal could not be requested."));
       setAmount("");
-      onDone(t("Asked for {amount}. Mesbo sends it and tells you.", { amount: formatPrice(checked.amount) }));
+      onDone(t("Asked for {amount}. Mesob sends it and tells you.", { amount: formatPrice(checked.amount) }));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The withdrawal could not be requested.");
     } finally {
@@ -44,7 +44,7 @@ export default function MoneyView({ money, kind, onDone }: { money: Money; kind:
     }
   }
 
-  const statusText = (item: ShopWithdrawal) => item.status === "paid" ? `✓ ${t("Sent")}` : item.status === "rejected" ? `✗ ${t("Not sent: you can ask again")}` : `⏳ ${t("Waiting for Mesbo to send it")}`;
+  const statusText = (item: ShopWithdrawal) => item.status === "paid" ? `✓ ${t("Sent")}` : item.status === "rejected" ? `✗ ${t("Not sent: you can ask again")}` : `⏳ ${t("Waiting for Mesob to send it")}`;
   return (
     <div className="viz-root shop-money">
       <div className="viz-tiles">
@@ -56,7 +56,7 @@ export default function MoneyView({ money, kind, onDone }: { money: Money; kind:
 
       <form className="delivery-account-form shop-withdraw" onSubmit={(event) => void withdraw(event)} noValidate>
         <h2>{t("Withdraw money")}</h2>
-        <p className="service-hint">{t("Mesbo sends it, then tells you here with the transaction number and the bill. It leaves your balance once it's sent.")}</p>
+        <p className="service-hint">{t("Mesob sends it, then tells you here with the transaction number and the bill. It leaves your balance once it's sent.")}</p>
         <div className="form-pair">
           <label className="field-label">{t("Amount (birr)")}
             <input type="number" inputMode="decimal" min="50" step="any" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="500" />

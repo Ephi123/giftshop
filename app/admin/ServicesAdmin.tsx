@@ -74,7 +74,7 @@ function ReviewCard({ service, onDone }: { service: ServiceForReview; onDone: (m
         </dl>
         <div className="service-review-price">
           <span>Owner&apos;s price, as customers see it<b>{formatPrice(service.price)}</b></span>
-          <span>Mesbo&apos;s charge<b>added at checkout</b></span>
+          <span>Mesob&apos;s charge<b>added at checkout</b></span>
         </div>
         {refusing ? (
           <form className="service-review-refuse" onSubmit={(event) => { event.preventDefault(); void answer({ notApproved: reason }, `${service.name} was sent back to ${service.businessName}.`); }}>
@@ -85,7 +85,7 @@ function ReviewCard({ service, onDone }: { service: ServiceForReview; onDone: (m
           </form>
         ) : (
           <div className="service-review-actions">
-            <button type="button" className="button button-dark" disabled={busy} onClick={() => void answer({ approve: true }, `${service.name} is approved: customers see ${formatPrice(service.price)}, plus Mesbo's charge at checkout.`)}>Approve and publish ✓</button>
+            <button type="button" className="button button-dark" disabled={busy} onClick={() => void answer({ approve: true }, `${service.name} is approved: customers see ${formatPrice(service.price)}, plus Mesob's charge at checkout.`)}>Approve and publish ✓</button>
             <button type="button" className="button button-outline" disabled={busy} onClick={() => setRefusing(true)}>Don&apos;t approve…</button>
           </div>
         )}
@@ -260,7 +260,7 @@ export default function ServicesAdmin({ onChange }: { onChange?: () => void } = 
         <section className="service-reviews-waiting" aria-label="Services waiting for approval">
           <p className="eyebrow">Waiting for your approval · {waiting.length}</p>
           <h2>Check and publish</h2>
-          <p className="service-hint">Customers see a service only after you approve it. They see the owner&apos;s price; Mesbo&apos;s charge (Admin → Charges &amp; shipping) is added at checkout.</p>
+          <p className="service-hint">Customers see a service only after you approve it. They see the owner&apos;s price; Mesob&apos;s charge (Admin → Charges &amp; shipping) is added at checkout.</p>
           {notice && <p className="admin-notice" role="status">{notice}</p>}
           {waiting.length > 1 && <ApproveAll key={waiting.map((service) => service.updatedAt).join()} services={waiting} onDone={(message) => { setNotice(message); void refresh().catch(() => undefined); }} />}
           {waiting.map((service) => <ReviewCard key={`${service.id}-${service.updatedAt}`} service={service} onDone={(message) => { setNotice(message); void refresh().catch(() => undefined); }} />)}
@@ -345,7 +345,7 @@ export default function ServicesAdmin({ onChange }: { onChange?: () => void } = 
                     <h3>{owner.businessName}</h3>
                     <span>{owner.name} · {owner.phone}{owner.email ? ` · ${owner.email}` : ""}</span>
                     <span className="shop-owner-trust"><b className={`paper-${owner.documentsStatus}`}>{paperState[owner.documentsStatus]}</b> · {owner.policyVersion === sellerPolicyVersion && owner.policyAgreedAt ? `agreed to the seller policy on ${new Date(owner.policyAgreedAt).toLocaleDateString([], { dateStyle: "medium" })}` : owner.policyVersion ? "agreed to an older seller policy" : "hasn't agreed to the seller policy yet"}{owner.documentsStatus !== "approved" && " · their services are hidden until you accept them"}</span>
-                    <span><b>{owner.waiting}</b> booked · <b>{owner.done}</b> finished · finished services worth <b>{formatPrice(owner.earned)}</b> to them{owner.fees > 0 && <> and <b>{formatPrice(owner.fees)}</b> to Mesbo</>}</span>
+                    <span><b>{owner.waiting}</b> booked · <b>{owner.done}</b> finished · finished services worth <b>{formatPrice(owner.earned)}</b> to them{owner.fees > 0 && <> and <b>{formatPrice(owner.fees)}</b> to Mesob</>}</span>
                     {owner.sale && owner.sale.enabled && owner.sale.endsOn >= todayInEthiopia() && <span>🏷 Their own sale: <b>{owner.sale.name}, {owner.sale.percent}% off</b> {owner.sale.all ? "all services" : "some services"} · {saleIsOn(owner.sale, todayInEthiopia()) ? `on now, until ${owner.sale.endsOn}` : `from ${owner.sale.startsOn} to ${owner.sale.endsOn}`}</span>}
                   </div>
                   <div className="service-owner-actions">

@@ -214,7 +214,7 @@ export default function ServicePage() {
               : t("Next: their name and phone, and payment. We then text them the place, the time and their service code.")}</p>
         </form>
       </section>
-      <footer className="portal-footer"><a href="/services">← {t("All services")}</a><span>Mesbo · መስቦ</span></footer>
+      <footer className="portal-footer"><a href="/services">← {t("All services")}</a><span>Mesob · መሶብ</span></footer>
     </main>
   );
 }

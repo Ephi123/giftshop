@@ -22,7 +22,7 @@ export async function POST(_request: Request, context: { params: Promise<{ id: s
     );
     if (!owner.rowCount) return NextResponse.json({ error: "Shop owner not found." }, { status: 404 });
     const temporaryPassword = await resetAccountPasswordByAdmin(id);
-    await notifyUser(id, "password_reset", "Mesbo reset your password. Sign in with the temporary password Mesbo gave you, then choose your own.").catch(() => undefined);
+    await notifyUser(id, "password_reset", "Mesob reset your password. Sign in with the temporary password Mesob gave you, then choose your own.").catch(() => undefined);
     return NextResponse.json({ temporaryPassword });
   } catch (error) {
     const message = error instanceof Error ? error.message : "";

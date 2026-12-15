@@ -117,15 +117,15 @@ export async function POST(
       messages.push(sendSms(
         current.sender_phone,
         current.business_name
-          ? `Mesbo: your order ${current.order_number} arrived at ${current.business_name}. ${current.recipient_name} gets it at the service.`
-          : `Mesbo: your gift (order ${current.order_number}) was delivered to ${current.recipient_name} and confirmed by them.`,
+          ? `Mesob: your order ${current.order_number} arrived at ${current.business_name}. ${current.recipient_name} gets it at the service.`
+          : `Mesob: your gift (order ${current.order_number}) was delivered to ${current.recipient_name} and confirmed by them.`,
       ));
     }
     // At a service the QR card is handed over later, with the flower.
     if (current.gift_id && !current.business_name) {
       messages.push(sendSms(
         current.recipient_phone,
-        `Mesbo: your gift has arrived! Scan the QR code on the parcel, or open ${origin}/gift/${current.gift_id}. We'll text you a code to open the message.`,
+        `Mesob: your gift has arrived! Scan the QR code on the parcel, or open ${origin}/gift/${current.gift_id}. We'll text you a code to open the message.`,
       ));
     }
     const results = await Promise.allSettled(messages);

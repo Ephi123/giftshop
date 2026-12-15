@@ -1,4 +1,4 @@
-// Shared form validation for Mesbo.
+// Shared form validation for Mesob.
 // Every rule here runs in the browser (instant, field-level messages) and on the
 // server (the API never trusts the browser). Keep both sides using these helpers
 // so the limits always match.

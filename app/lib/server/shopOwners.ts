@@ -13,7 +13,7 @@ import { isPublicFileUrl, storePhotos } from "./storage";
 type Db = Pool | PoolClient;
 
 // Shop owners' products, their approval, sales, balance and withdrawals. A shop owner's
-// product is a row in products like Mesbo's own, so the bag, checkout, stock and delivery
+// product is a row in products like Mesob's own, so the bag, checkout, stock and delivery
 // treat it the same; owner_id says whose it is.
 
 /** The signed-in shop owner, or the answer to send back. */
@@ -33,8 +33,8 @@ export async function requireShopOwner(): Promise<
   const owner = result.rows[0];
   if (!owner?.active) {
     const error = owner?.offReason
-      ? `Your shop account is turned off: ${owner.offReason} Contact Mesbo.`
-      : "Your shop account is turned off. Contact Mesbo.";
+      ? `Your shop account is turned off: ${owner.offReason} Contact Mesob.`
+      : "Your shop account is turned off. Contact Mesob.";
     return { ok: false, response: NextResponse.json({ error }, { status: 403 }) };
   }
   return { ok: true, ownerId: access.session.user.id, businessName: owner.businessName, categoryId: owner.categoryId, category: owner.category };
@@ -48,7 +48,7 @@ export async function loadShopFees(db: Db = getDb()): Promise<ShopFees> {
   return result.rows[0] || defaultShopFees;
 }
 
-/** Changes Mesbo's service charge bands; bags are charged by them from now on (orders keep theirs). */
+/** Changes Mesob's service charge bands; bags are charged by them from now on (orders keep theirs). */
 export async function saveShopFees(fees: ShopFees) {
   await getDb().query(
     `INSERT INTO shop_fee_settings (id, low_limit, low_fee, service_percent, high_limit, high_fee, updated_at)
@@ -58,7 +58,7 @@ export async function saveShopFees(fees: ShopFees) {
   );
 }
 
-/** Shown to customers only when the owner shows it, Mesbo approved it, and the owner's account is on. */
+/** Shown to customers only when the owner shows it, Mesob approved it, and the owner's account is on. */
 export async function syncShown(db: Db, ownerId: string, productId?: string) {
   await db.query(
     `UPDATE products SET is_active = (
@@ -108,7 +108,7 @@ export async function saveOwnerProduct(ownerId: string, categoryId: string, inpu
   const client = await getDb().connect();
   try {
     await client.query("BEGIN");
-    // Customers see the owner's own price; Mesbo's charge is added once on the whole bag.
+    // Customers see the owner's own price; Mesob's charge is added once on the whole bag.
     const price = product.price;
     let productId = id;
     let submitted = true;
@@ -167,7 +167,7 @@ export async function saveOwnerProduct(ownerId: string, categoryId: string, inpu
   }
 }
 
-/** Stock or showing it: no check by Mesbo needed. */
+/** Stock or showing it: no check by Mesob needed. */
 export async function updateOwnerProduct(ownerId: string, id: string, change: { stock?: number; isActive?: boolean }): Promise<boolean> {
   const result = await getDb().query(
     `UPDATE products SET stock_quantity = COALESCE($3, stock_quantity), owner_active = COALESCE($4, owner_active)
@@ -241,7 +241,7 @@ export async function reviewShopProduct(id: string, version: Date, answer: { app
       "INSERT INTO user_notifications (recipient_user_id, event_type, message) VALUES ($1, 'product_reviewed', $2)",
       [product.owner_id, approve
         ? `"${product.name}" is approved: customers can buy it now for ${formatPrice(product.price)}.`
-        : `"${product.name}" isn't approved yet: ${"note" in answer ? answer.note : ""} Change it and save, and Mesbo looks again.`],
+        : `"${product.name}" isn't approved yet: ${"note" in answer ? answer.note : ""} Change it and save, and Mesob looks again.`],
     );
     await client.query("COMMIT");
     return "";
@@ -255,8 +255,8 @@ export async function reviewShopProduct(id: string, version: Date, answer: { app
 
 /**
  * Keeps what each shop owner earns from an order: every product of theirs in it, on its own or in a package.
- * chargeShare: Mesbo's service charge on the bag as a share of its products' total (0.06 = 6%); each
- * sale's customer price carries its part, so Mesbo's part of every sale still shows in Admin.
+ * chargeShare: Mesob's service charge on the bag as a share of its products' total (0.06 = 6%); each
+ * sale's customer price carries its part, so Mesob's part of every sale still shows in Admin.
  */
 export async function recordShopSales(client: PoolClient, orderId: string, quantities: Map<string, number>, chargeShare = 0) {
   if (!quantities.size) return;

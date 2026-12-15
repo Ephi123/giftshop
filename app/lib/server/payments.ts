@@ -122,7 +122,7 @@ export async function startChapaPayment(orderId: string, pricing: Pricing, origi
     txRef,
     amount,
     currency: pricing.currency,
-    firstName: firstName || "Mesbo",
+    firstName: firstName || "Mesob",
     lastName: rest.join(" ") || "Customer",
     email: order.email || undefined,
     phone: order.phone_e164 || undefined,
@@ -211,12 +211,12 @@ export async function refreshOrderPayment(orderId: string, origin: string): Prom
   return outcome === "paid" ? "paid" : "pending";
 }
 
-/** Tells the admin about a new order (when placed without payment, or once paid). */
+/** Tells the admin and the customer about a new order (when placed without payment, or once paid). */
 export async function addOrderPlacedNotification(client: PoolClient, orderId: string, paid: boolean) {
   await client.query("SAVEPOINT order_notification");
   try {
-    const info = await client.query<{ order_number: string; recipient_name: string; city: string; has_gift: boolean; currency: string; amount_due: string; service_name: string | null; business_name: string | null; starts_at: Date | null }>(
-      `SELECT orders.order_number, deliveries.recipient_name, deliveries.city, orders.currency, orders.amount_due::text,
+    const info = await client.query<{ customer_id: string | null; order_number: string; recipient_name: string; city: string; has_gift: boolean; currency: string; amount_due: string; service_name: string | null; business_name: string | null; starts_at: Date | null }>(
+      `SELECT orders.customer_id::text, orders.order_number, deliveries.recipient_name, deliveries.city, orders.currency, orders.amount_due::text,
               EXISTS (SELECT 1 FROM gifts WHERE gifts.order_id = orders.id) AS has_gift,
               bookings.service_name, bookings.business_name, bookings.starts_at
          FROM orders JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
@@ -234,6 +234,25 @@ export async function addOrderPlacedNotification(client: PoolClient, orderId: st
           ? `New service booking ${row.order_number}: ${row.service_name} at ${row.business_name} for ${row.recipient_name} on ${bookingTime(row.starts_at)}. Bring the flower or products there before then`
           : `New order ${row.order_number} for ${row.recipient_name} in ${row.city}`}${paidText}${row.has_gift ? " — includes a gift message QR to print" : ""}.`],
       );
+      // The customer's own confirmation (also sent by email and Telegram, see notificationEmails.ts).
+      if (row.customer_id) {
+        const amount = `${row.currency} ${Number(row.amount_due).toFixed(2)}`;
+        const booking = row.service_name && row.starts_at;
+        await client.query(
+          `INSERT INTO user_notifications (recipient_user_id, order_id, event_type, message, message_am)
+           VALUES ($1, $2, 'order_placed', $3, $4)`,
+          [
+            row.customer_id,
+            orderId,
+            booking
+              ? `Your booking ${row.order_number} is confirmed: ${row.service_name} at ${row.business_name} for ${row.recipient_name} on ${bookingTime(row.starts_at!)}${paid ? `. Paid ${amount}` : ""}.`
+              : `Your order ${row.order_number} for ${row.recipient_name} is confirmed${paid ? ` — paid ${amount}` : ""}. We'll let you know when it's on its way.`,
+            booking
+              ? `ቀጠሮዎ ${row.order_number} ተረጋግጧል፦ ${row.service_name}፣ ${row.business_name}፣ ለ${row.recipient_name}${paid ? `። የተከፈለ ${amount}` : ""}።`
+              : `ለ${row.recipient_name} ያዘዙት ትዕዛዝ ${row.order_number} ተረጋግጧል${paid ? ` — የተከፈለ ${amount}` : ""}። ሲላክ እናሳውቅዎታለን።`,
+          ],
+        );
+      }
     }
     await addBookingNotification(client, orderId);
     await addShopSaleNotifications(client, orderId);
@@ -273,7 +292,7 @@ export async function notifyGiftRecipient(orderId: string, origin: string): Prom
     // The message itself opens later: they scan the QR on the parcel and we text a code.
     await sendSms(
       gift.phone,
-      `Mesbo: Hi ${recipient}, a gift from ${sender} is on its way to you! ` +
+      `Mesob: Hi ${recipient}, a gift from ${sender} is on its way to you! ` +
       `Please confirm or change the delivery location: ${publicSiteUrl(origin)}/m/${gift.message_code} ` +
       `When it arrives, scan the QR code on the parcel to open ${sender}'s message.`,
     );

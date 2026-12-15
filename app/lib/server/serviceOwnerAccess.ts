@@ -17,8 +17,8 @@ export async function requireServiceOwner(): Promise<
   const owner = result.rows[0];
   if (!owner?.active) {
     const error = owner?.offReason
-      ? `Your service account is turned off: ${owner.offReason} Contact Mesbo.`
-      : "Your service account is turned off. Contact Mesbo.";
+      ? `Your service account is turned off: ${owner.offReason} Contact Mesob.`
+      : "Your service account is turned off. Contact Mesob.";
     return { ok: false, response: NextResponse.json({ error }, { status: 403 }) };
   }
   return { ok: true, ownerId: access.session.user.id, businessName: owner.businessName, serviceType: owner.serviceType };

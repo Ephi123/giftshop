@@ -111,12 +111,12 @@ export async function POST(request: Request) {
 
 function arrivingText(order: ActiveOrder) {
   if (order.for_service) {
-    return { phone: order.recipient_phone, message: `Mesbo: the flower or products for your booking (order ${order.order_number}) are a few minutes away.` };
+    return { phone: order.recipient_phone, message: `Mesob: the flower or products for your booking (order ${order.order_number}) are a few minutes away.` };
   }
   const from = order.sender_name?.trim().split(" ")[0];
   return {
     phone: order.recipient_phone,
-    message: `Mesbo: Hi ${order.recipient_name.split(" ")[0]}, your gift${from ? ` from ${from}` : ""} is a few minutes away. Please be ready to receive it.`,
+    message: `Mesob: Hi ${order.recipient_name.split(" ")[0]}, your gift${from ? ` from ${from}` : ""} is a few minutes away. Please be ready to receive it.`,
   };
 }
 

@@ -36,7 +36,7 @@ if (!token) {
 const endpoint = process.env.AFROMESSAGE_SEND_URL?.trim() || "https://api.afromessage.com/api/send";
 const sender = noSender ? "" : process.env.AFROMESSAGE_SENDER?.trim();
 const from = process.env.AFROMESSAGE_IDENTIFIER_ID?.trim();
-const message = words.join(" ") || "Mesbo test message: AfroMessage is set up correctly.";
+const message = words.join(" ") || "Mesob test message: AfroMessage is set up correctly.";
 
 console.log(`Sending to ${to} via ${endpoint}`);
 console.log(`  sender name: ${sender || "(account default)"}   identifier id: ${from || "(account default)"}`);

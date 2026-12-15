@@ -27,7 +27,7 @@ type ServiceRow = {
 export type BookableService = Service & { ownerId: string; ownerPhone: string; ownerShare: number; adminFee: number };
 
 function priceFor(row: ServiceRow): { price: number; regularPrice?: number } {
-  // Customers see the owner's price (after their sale); Mesbo's charge is added at checkout.
+  // Customers see the owner's price (after their sale); Mesob's charge is added at checkout.
   const usual = Number(row.price);
   if (!row.sale) return { price: usual };
   return { price: salePrice(usual, row.sale.percent), regularPrice: usual };
@@ -35,7 +35,7 @@ function priceFor(row: ServiceRow): { price: number; regularPrice?: number } {
 
 const toService = (row: ServiceRow): Service => ({
   id: row.id, name: row.name, description: row.description,
-  // Customers pay the owner's price and Mesbo's amount. The owner's sale is on their part only.
+  // Customers pay the owner's price and Mesob's amount. The owner's sale is on their part only.
   ...priceFor(row),
   ...(row.sale ? { sale: { name: row.sale.name, nameAm: row.sale.nameAm, endsOn: row.sale.endsOn } } : {}),
   ...(row.rating ? { rating: row.rating } : {}),
@@ -88,7 +88,7 @@ export async function loadBookableService(id: string, db: Db = getDb()): Promise
   const row = result.rows[0];
   if (!row) return null;
   const service = toService(row);
-  // The owner gets the price customers see; Mesbo's charge on it comes from the service bands.
+  // The owner gets the price customers see; Mesob's charge on it comes from the service bands.
   return { ...service, ownerId: row.owner_id, ownerPhone: row.phone || "", ownerShare: service.price, adminFee: bagServiceCharge(service.price, await loadServiceFees(db)) };
 }
 
@@ -108,9 +108,9 @@ export async function listOwnerServices(ownerId: string, db: Db = getDb()): Prom
 }
 
 /**
- * Mesbo's charge on a booked service, by band of the service's price (the same kind of bands
+ * Mesob's charge on a booked service, by band of the service's price (the same kind of bands
  * as products): a fixed amount below the low limit, a percent up to the high limit, a fixed
- * amount above. Added at checkout as part of Mesbo's service charge.
+ * amount above. Added at checkout as part of Mesob's service charge.
  */
 export async function loadServiceFees(db: Db = getDb()): Promise<ShopFees> {
   const result = await db.query<ShopFees>(
@@ -349,7 +349,7 @@ export async function textAboutBooking(orderId: string, origin: string): Promise
     if (booking.business_phone) {
       texts.push(sendSms(
         booking.business_phone,
-        `Mesbo: new booking! ${booking.service_name} for ${booking.recipient_name} on ${when}. See it at ${site}/service-owner`,
+        `Mesob: new booking! ${booking.service_name} for ${booking.recipient_name} on ${when}. See it at ${site}/service-owner`,
       ));
     }
     if (booking.text_recipient) {
@@ -359,7 +359,7 @@ export async function textAboutBooking(orderId: string, origin: string): Promise
         : `good news! ${firstName(booking.sender) || "Someone"} got you ${what}`;
       texts.push(sendSms(
         booking.phone,
-        `Mesbo: Hi ${firstName(booking.recipient_name) || "there"}, ${opening} at ${booking.business_name}, ${booking.address}, on ${when}. ` +
+        `Mesob: Hi ${firstName(booking.recipient_name) || "there"}, ${opening} at ${booking.business_name}, ${booking.address}, on ${when}. ` +
         `Your service code: ${formatGiftCode(booking.service_code)}. Show it when you get there. Details: ${site}/s/${booking.service_code}`,
       ).then(() => getDb().query("UPDATE service_bookings SET recipient_texted_at = now() WHERE order_id = $1", [orderId])));
     }
@@ -384,7 +384,7 @@ export async function textAboutRating(bookingId: string, origin: string): Promis
     if (!booking) return;
     await sendSms(
       booking.phone,
-      `Mesbo: Hi ${firstName(booking.recipient_name) || "there"}, how was ${booking.service_name} at ${booking.business_name}? ` +
+      `Mesob: Hi ${firstName(booking.recipient_name) || "there"}, how was ${booking.service_name} at ${booking.business_name}? ` +
       `Give it stars: ${publicSiteUrl(origin)}${ratingPath(booking.service_code, booking.rating_token)}`,
     );
   } catch (error) {

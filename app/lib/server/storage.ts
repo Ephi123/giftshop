@@ -63,16 +63,25 @@ export function newKey(folder: string, contentType: string): string {
 export async function putFile(bucket: Bucket, key: string, body: Uint8Array, contentType: string): Promise<string> {
   const config = settings();
   if (!config) throw new Error("Cloud storage is not set up.");
-  const response = await config.client.fetch(objectUrl(config, bucket, key), {
+  const bytes = new Uint8Array(body);
+  const signed = await config.client.sign(objectUrl(config, bucket, key), {
     method: "PUT",
-    body: new Uint8Array(body),
+    body: bytes,
     headers: {
       "Content-Type": contentType,
       // A key never gets new content: a new upload gets a new key.
       ...(bucket === "public" ? { "Cache-Control": "public, max-age=31536000, immutable" } : {}),
     },
   });
-  if (!response.ok) throw new Error(`Cloud storage refused the file (${response.status}).`);
+  // Sent with the bytes themselves, not the signed Request: inside Next.js a Request's body is
+  // passed on as a stream with no length, and R2 refuses that (411 Length Required).
+  const headers = new Headers(signed.headers);
+  headers.set("Content-Length", String(bytes.byteLength));
+  const response = await fetch(signed.url, { method: "PUT", headers, body: bytes, cache: "no-store" });
+  if (!response.ok) {
+    const detail = (await response.text().catch(() => "")).match(/<Code>([^<]+)<\/Code>/)?.[1];
+    throw new Error(`Cloud storage refused the file (${response.status}${detail ? ` ${detail}` : ""}).`);
+  }
   return key;
 }
 

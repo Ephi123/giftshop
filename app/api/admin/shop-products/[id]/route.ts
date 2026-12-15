@@ -26,8 +26,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       if (!result.rows[0]) return notFound();
       await syncShown(getDb(), result.rows[0].owner_id, id);
       await notifyUser(result.rows[0].owner_id, "product_hidden", body.hidden
-        ? `Mesbo took ${result.rows[0].name} off the shop. Contact Mesbo to ask why.`
-        : `Mesbo put ${result.rows[0].name} back on the shop.`);
+        ? `Mesob took ${result.rows[0].name} off the shop. Contact Mesob to ask why.`
+        : `Mesob put ${result.rows[0].name} back on the shop.`);
       return NextResponse.json({ updated: true });
     }
     if (body.approve !== true && typeof body.notApproved !== "string") return notFound();

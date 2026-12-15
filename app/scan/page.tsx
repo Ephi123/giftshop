@@ -5,8 +5,8 @@ import { getTranslator } from "../lib/i18n/server";
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslator();
   return {
-    title: t("Scan your gift · Mesbo"),
-    description: t("Scan the QR code on your Mesbo gift, or type your message code, to open your private message."),
+    title: t("Scan your gift · Mesob"),
+    description: t("Scan the QR code on your Mesob gift, or type your message code, to open your private message."),
   };
 }
 

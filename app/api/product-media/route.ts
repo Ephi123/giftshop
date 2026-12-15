@@ -43,7 +43,9 @@ export async function POST(request: Request) {
     );
     return NextResponse.json({ url: path }, { status: 201 });
   } catch (error) {
-    console.error("[mesbo] Product media could not be saved:", error instanceof Error ? error.message : error);
-    return NextResponse.json({ error: "The file could not be uploaded. Please try again." }, { status: 500 });
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error("[mesbo] Product media could not be saved:", reason);
+    // Only admins upload here, so they see why (e.g. cloud storage refused the file).
+    return NextResponse.json({ error: `The file could not be uploaded (${reason.slice(0, 200)}). Please try again.` }, { status: 500 });
   }
 }

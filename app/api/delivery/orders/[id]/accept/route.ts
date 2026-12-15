@@ -95,7 +95,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (senderPhone) {
     await sendSms(
       senderPhone,
-      `Mesbo: your gift (order ${orderNumber}) is on its way${recipientName ? ` to ${recipientName}` : ""}. Track it live: ${origin}/account/orders?order=${id}`,
+      `Mesob: your gift (order ${orderNumber}) is on its way${recipientName ? ` to ${recipientName}` : ""}. Track it live: ${origin}/account/orders?order=${id}`,
     ).catch(() => undefined);
   }
   return NextResponse.json({ accepted: true, orderNumber, recipientTexted });

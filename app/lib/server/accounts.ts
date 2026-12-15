@@ -431,7 +431,7 @@ export async function sendPhoneVerification(
   if (!verificationId) throw new Error("Could not create a phone verification.");
 
   try {
-    const result = await sendSms(phone, `Your Mesbo verification code is ${code}. It expires in 10 minutes.`);
+    const result = await sendSms(phone, `Your Mesob verification code is ${code}. It expires in 10 minutes.`);
     return {
       verificationId,
       ...(result.mocked && process.env.NODE_ENV !== "production" ? { demoCode: code } : {}),
@@ -514,7 +514,7 @@ export async function checkSignupCode(
     const account = await findPhoneAccount(client, phone, false);
     await client.query("COMMIT");
     if (account && account.account_status !== "active") {
-      return { ok: false, error: "This account can't be used. Contact Mesbo support." };
+      return { ok: false, error: "This account can't be used. Contact Mesob support." };
     }
     return { ok: true, existingAccount: Boolean(account), hasPassword: Boolean(account?.has_password) };
   } catch (error) {

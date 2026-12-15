@@ -243,15 +243,15 @@ export async function PATCH(request: Request) {
     const areaNames = (areas: string[]) => adminAreas.filter((area) => areas.includes(area.id)).map((area) => area.label).join(", ");
     if (wasAdmin !== isAdmin || JSON.stringify(before.areas) !== JSON.stringify(after.areas)) {
       await notifyUser(body.userId, "admin_access", !isAdmin
-        ? "Your Mesbo admin access was removed."
+        ? "Your Mesob admin access was removed."
         : after.areas === null
-          ? `Mesbo gave you full admin access. Open Admin from your menu.`
-          : `${wasAdmin ? "Your Mesbo admin access changed" : "Mesbo gave you admin access"}: ${areaNames(after.areas)}. Open Admin from your menu.`, client);
+          ? `Mesob gave you full admin access. Open Admin from your menu.`
+          : `${wasAdmin ? "Your Mesob admin access changed" : "Mesob gave you admin access"}: ${areaNames(after.areas)}. Open Admin from your menu.`, client);
     }
     if (before.roles.includes("delivery") !== after.roles.includes("delivery")) {
       await notifyUser(body.userId, "delivery_access", after.roles.includes("delivery")
-        ? "You can now deliver Mesbo orders. Open the delivery portal from your menu."
-        : "Your Mesbo delivery access was removed.", client);
+        ? "You can now deliver Mesob orders. Open the delivery portal from your menu."
+        : "Your Mesob delivery access was removed.", client);
     }
     await client.query("COMMIT");
 

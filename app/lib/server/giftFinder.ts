@@ -128,7 +128,7 @@ function forAi(candidates: Candidate[]): Candidate[] {
 
 async function pickWithAi(answers: GiftAnswers, candidates: Candidate[]): Promise<SuggestedGift[]> {
   const answer = await askGemini<{ gifts?: { number?: unknown; reasonEn?: unknown; reasonAm?: unknown }[] }>({
-    instructions: "You help a customer of Mesbo, an Ethiopian gift shop, choose a gift for someone they love. "
+    instructions: "You help a customer of Mesob, an Ethiopian gift shop, choose a gift for someone they love. "
       + `From the numbered gifts, choose up to ${SHOWN} that this person would enjoy most, best first, and as different from each `
       + "other as the list allows. Some are packages, several products together: think about them as much as about single "
       + "products, and include at least one when one suits the person. Every gift already fits the budget. Think about the person's age, sex, who they are to the "

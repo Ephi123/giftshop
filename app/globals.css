@@ -400,7 +400,7 @@ html[data-theme="dark"] .category-chip:is(:hover, .active) { color: white; }
 .admin-user-roles legend { margin-bottom: 7px; color: #7d8178; font-size: var(--fs-8); text-transform: uppercase; letter-spacing: .08em; }
 .admin-user-roles label { display: inline-flex; align-items: center; gap: 5px; color: #60675e; font-size: var(--fs-9); cursor: pointer; }
 .admin-user-roles input { accent-color: #52694e; }
-/* Mesbo's seller policy: agreed before an owner's page opens. */
+/* Mesob's seller policy: agreed before an owner's page opens. */
 .seller-policy { display: grid; gap: 14px; max-width: 760px; margin: 0 auto; padding: 24px; border: 1px solid #e1e1d8; border-radius: 14px; background: #fcfbf7; }
 .seller-policy h2 { margin: 0; font: 30px/1.1 var(--serif); }
 .seller-policy > p { margin: 0; color: #5d665f; }
@@ -501,6 +501,9 @@ html[data-theme="dark"] .category-chip:is(:hover, .active) { color: white; }
 .google-demo-button { display: flex; width: 100%; min-height: 44px; align-items: center; justify-content: center; gap: 10px; border: 1px solid #d9dbd2; background: #fff; font-size: var(--fs-10); cursor: pointer; }
 .google-mark { font: 700 15px Arial, sans-serif; color: #4285f4; }
 .google-demo-button small { color: #989b92; font-size: var(--fs-7); letter-spacing: .08em; }
+.telegram-signup { display: grid; gap: 8px; margin-top: 6px; }
+.telegram-signup-button { width: 100%; justify-content: center; }
+.telegram-signup small { color: #7d8578; font-size: var(--fs-8); }
 .signin-divider { display: flex; align-items: center; gap: 10px; margin: 17px 0; color: #999c93; font-size: var(--fs-8); }
 .signin-divider::before, .signin-divider::after { height: 1px; flex: 1; background: #e4e4dc; content: ""; }
 .phone-signin-form .button { width: 100%; justify-content: space-between; }
@@ -1152,14 +1155,14 @@ html[data-theme="dark"] .category-chip:is(:hover, .active) { color: white; }
   height: 74px; max-width: 1320px; margin: 0 auto; padding: 0 clamp(18px, 5vw, 64px);
 }
 .nav-brand { display: inline-flex; align-items: center; gap: 10px; color: var(--ink); }
-.nav-brand-mark {
-  display: grid; width: 38px; height: 38px; place-items: center; border-radius: 12px;
-  background: linear-gradient(145deg, #3d5d4b, #243c30); color: #f3d9a4;
-  box-shadow: 0 6px 16px -8px rgba(36, 60, 48, .8), inset 0 1px 0 rgba(255,255,255,.15);
-}
-.nav-brand-mark svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.nav-brand-mark { display: block; width: 62px; height: 70px; flex: none; }
+.nav-brand-mark svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.mesob-mark text { fill: #fff4d6; font: 800 30px/1 "Noto Sans Ethiopic", "Nyala", "Ebrima", var(--sans); }
+.mesob-mark-lid { transform-origin: 112px 40px; animation: mesob-mark-open .9s .25s cubic-bezier(.3, 1.4, .5, 1) backwards; }
+@keyframes mesob-mark-open { from { transform: translate(-9px, 31px) rotate(-13deg); } }
+@media (prefers-reduced-motion: reduce) { .mesob-mark-lid { animation: none; } }
 .nav-brand-text { display: inline-flex; align-items: baseline; gap: 6px; font-family: var(--serif); font-size: 26px; letter-spacing: -.05em; line-height: 1; }
-.nav-brand-text .brand-am { color: #64785f; font: 600 var(--fs-13)/1 var(--sans); letter-spacing: 0; }
+.nav-brand-text .brand-am { color: #b3261e; font: 700 .72em/1 var(--sans); letter-spacing: 0; }
 
 .nav-links {
   justify-self: center; display: inline-flex; align-items: center; gap: 2px; padding: 5px;
@@ -1241,7 +1244,7 @@ html[data-theme="dark"] .category-chip:is(:hover, .active) { color: white; }
   .nav-burger { display: block; }
   .nav-links { display: none; }
   .nav-brand { justify-self: center; }
-  .nav-brand-mark { width: 32px; height: 32px; border-radius: 10px; }
+  .nav-brand-mark { width: 53px; height: 60px; }
   .nav-brand-text { font-size: 23px; }
   .nav-actions { gap: 6px; }
   .nav-actions .profile-menu-label, .nav-actions .profile-menu-caret { display: none; }
@@ -2508,7 +2511,7 @@ html[data-theme="dark"] .nav-services.active > :is(a, button) { color: #141815; 
   .services-browser .shop-select select { flex: none; width: 100%; height: 44px; }
 }
 
-/* Admin → Services: approving services, and Mesbo's amount on top. */
+/* Admin → Services: approving services, and Mesob's amount on top. */
 .service-reviews-waiting { margin-bottom: 26px; padding: 22px; border: 1px solid #e3d9bb; border-radius: 14px; background: #fbf6e6; }
 .service-reviews-waiting h2 { margin: 0 0 6px; font: 26px var(--serif); }
 .service-review-card { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 22px; margin-top: 16px; padding: 18px; border: 1px solid #e1e1d8; border-radius: 12px; background: #fffefa; font-size: var(--fs-13); }
@@ -2560,11 +2563,11 @@ html[data-theme="dark"] .nav-services.active > :is(a, button) { color: #141815; 
 .service-product-search { width: 100%; min-height: 42px; margin-bottom: 10px; padding: 8px 12px; border: 1px solid #dfe0d8; border-radius: var(--radius); background: #fbfaf6; color: #30362f; font: inherit; font-size: var(--fs-14); }
 .service-products button:disabled { opacity: .45; cursor: default; }
 
-/* Shop owners: Mesbo's percents, stock in place, sales and money. */
+/* Shop owners: Mesob's percents, stock in place, sales and money. */
 .shop-percents > div:last-child { flex-wrap: wrap; align-items: end; }
 .shop-percent { display: grid; gap: 4px; color: #5d665f; font-size: var(--fs-12); font-weight: 600; }
 .shop-percents .shop-percent input { width: 110px; }
-/* Mesbo's charge by price band: three lines of "price → charge". */
+/* Mesob's charge by price band: three lines of "price → charge". */
 .service-fee-box.shop-charge { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
 .shop-charge-bands { display: grid !important; gap: 8px; }
 .shop-charge-bands p { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin: 0; padding: 10px 12px; border-radius: 10px; background: #f1f0e8; }

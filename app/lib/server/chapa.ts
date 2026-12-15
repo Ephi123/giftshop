@@ -46,11 +46,11 @@ export async function initializeChapa(input: ChapaInitialize): Promise<string> {
     amount: input.amount.toFixed(2),
     currency: input.currency,
     tx_ref: input.txRef,
-    first_name: chapaText(input.firstName, 50) || "Mesbo",
+    first_name: chapaText(input.firstName, 50) || "Mesob",
     last_name: chapaText(input.lastName, 50) || "Customer",
     callback_url: input.callbackUrl,
     return_url: input.returnUrl,
-    customization: { title: "Mesbo Gifts", description: chapaText(`Payment for order ${input.orderNumber}`, 50) },
+    customization: { title: "Mesob Gifts", description: chapaText(`Payment for order ${input.orderNumber}`, 50) },
     meta: { order_number: input.orderNumber },
   };
   if (input.email) body.email = input.email;

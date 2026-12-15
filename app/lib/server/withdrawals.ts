@@ -67,7 +67,7 @@ export async function requestWithdrawal(ownerId: string, kind: OwnerKind, reques
     );
     if (!owner.rows[0]) {
       await client.query("ROLLBACK");
-      return kind === "shop" ? "Your shop account is turned off. Contact Mesbo." : "Your service account is turned off. Contact Mesbo.";
+      return kind === "shop" ? "Your shop account is turned off. Contact Mesob." : "Your service account is turned off. Contact Mesob.";
     }
     const balance = await loadBalance(ownerId, kind, client);
     if (request.amount > balance.available + 1e-9) {
@@ -145,7 +145,7 @@ export async function decideWithdrawal(id: string, adminId: string, answer: Payo
     await client.query(
       "INSERT INTO user_notifications (recipient_user_id, event_type, message) VALUES ($1, 'withdrawal_decided', $2)",
       [row.owner_id, paid
-        ? `Mesbo sent your ${formatPrice(row.amount)} to ${row.method} ${row.account}. Transaction number: ${answer.transactionRef}. Your balance is now ${formatPrice(now.balance)}.${answer.note ? ` ${answer.note}` : ""}`
+        ? `Mesob sent your ${formatPrice(row.amount)} to ${row.method} ${row.account}. Transaction number: ${answer.transactionRef}. Your balance is now ${formatPrice(now.balance)}.${answer.note ? ` ${answer.note}` : ""}`
         : `Your withdrawal of ${formatPrice(row.amount)} wasn't sent; you can ask for it again. ${answer.note}`],
     );
     await client.query("COMMIT");

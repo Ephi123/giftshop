@@ -4,7 +4,7 @@ import { getTranslator } from "../../lib/i18n/server";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslator();
-  return { title: t("Payment · Mesbo") };
+  return { title: t("Payment · Mesob") };
 }
 
 export default async function CheckoutCompletePage({ searchParams }: { searchParams: Promise<{ order?: string }> }) {

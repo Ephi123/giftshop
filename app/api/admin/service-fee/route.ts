@@ -5,7 +5,7 @@ import { requireAdmin } from "../../../lib/server/access";
 import { ensureSchema } from "../../../lib/server/db";
 import { loadServiceFees, saveServiceFees } from "../../../lib/server/services";
 
-// Admin → Charges & shipping: Mesbo's charge on a booked service, by band of the service's price.
+// Admin → Charges & shipping: Mesob's charge on a booked service, by band of the service's price.
 // Services show the owner's price; the charge is added at checkout. Bookings made keep theirs.
 
 export async function GET() {
@@ -16,7 +16,7 @@ export async function GET() {
     return NextResponse.json(await loadServiceFees());
   } catch (error) {
     console.error("[mesbo] Service charge could not be loaded:", error instanceof Error ? error.message : error);
-    return NextResponse.json({ error: "Mesbo's service charge could not be loaded." }, { status: 500 });
+    return NextResponse.json({ error: "Mesob's service charge could not be loaded." }, { status: 500 });
   }
 }
 
@@ -29,10 +29,10 @@ export async function PUT(request: Request) {
     await ensureSchema();
     await saveServiceFees(fees);
     const birr = (amount: number) => amount.toLocaleString("en-US", { maximumFractionDigits: 2 });
-    await notifyOwners("service", "fees_changed", `Mesbo changed its charge on services: ${birr(fees.lowFee)} birr below ${birr(fees.lowLimit)} birr, ${fees.servicePercent}% from ${birr(fees.lowLimit)} to ${birr(fees.highLimit)} birr, ${birr(fees.highFee)} birr above, added at checkout. Customers see your own price, and you still get it.`);
+    await notifyOwners("service", "fees_changed", `Mesob changed its charge on services: ${birr(fees.lowFee)} birr below ${birr(fees.lowLimit)} birr, ${fees.servicePercent}% from ${birr(fees.lowLimit)} to ${birr(fees.highLimit)} birr, ${birr(fees.highFee)} birr above, added at checkout. Customers see your own price, and you still get it.`);
     return NextResponse.json(fees);
   } catch (error) {
     console.error("[mesbo] Service charge could not be saved:", error instanceof Error ? error.message : error);
-    return NextResponse.json({ error: "Mesbo's service charge could not be saved." }, { status: 500 });
+    return NextResponse.json({ error: "Mesob's service charge could not be saved." }, { status: 500 });
   }
 }

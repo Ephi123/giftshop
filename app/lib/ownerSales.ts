@@ -11,7 +11,7 @@ export type OwnerSales = {
   totals: { shop: Sums; service: Sums };
   owners: (Sums & {
     kind: "shop" | "service"; id: string; name: string; active: boolean;
-    /** Right now, whatever the range: what Mesbo owes them, asked for and not sent yet, sent in all, not theirs yet. */
+    /** Right now, whatever the range: what Mesob owes them, asked for and not sent yet, sent in all, not theirs yet. */
     balance: number; waiting: number; sent: number; onTheWay: number;
   })[];
   sales: {

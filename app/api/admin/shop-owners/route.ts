@@ -130,8 +130,8 @@ export async function PATCH(request: Request) {
       result = await client.query("UPDATE shop_owner_profiles SET active = $2, off_reason = CASE WHEN $2 THEN NULL ELSE off_reason END WHERE user_id = $1", [body.id, body.active]);
       if (result.rowCount) {
         await notifyUser(body.id, "account_status", body.active
-          ? "Mesbo turned your shop back on. Your approved products are on sale again."
-          : "Mesbo turned your shop off. Your products are off the shop until Mesbo turns it back on. Contact Mesbo to ask why.", client);
+          ? "Mesob turned your shop back on. Your approved products are on sale again."
+          : "Mesob turned your shop off. Your products are off the shop until Mesob turns it back on. Contact Mesob to ask why.", client);
       }
     } else {
       const shop = checkShop(body);
@@ -144,7 +144,7 @@ export async function PATCH(request: Request) {
       // Their products move to the new kind with them.
       if (result.rowCount) {
         await client.query("UPDATE products SET category_id = $2 WHERE owner_id = $1", [body.id, id]);
-        await notifyUser(body.id, "owner_updated", `Mesbo updated your shop: ${shop.businessName}, selling ${shop.category}.`, client);
+        await notifyUser(body.id, "owner_updated", `Mesob updated your shop: ${shop.businessName}, selling ${shop.category}.`, client);
       }
     }
     if (!result.rowCount) {

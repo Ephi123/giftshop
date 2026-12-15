@@ -3,7 +3,7 @@ import { isUuid } from "../../../../lib/services";
 import { checkShopProduct, checkStock } from "../../../../lib/shopOwners";
 import { removeOwnerProduct, requireShopOwner, saveOwnerProduct, updateOwnerProduct } from "../../../../lib/server/shopOwners";
 
-// One of the owner's products: change it (checked by Mesbo again), change its stock or
+// One of the owner's products: change it (checked by Mesob again), change its stock or
 // whether it is shown (not checked), or take it out of the shop.
 
 const notFound = () => NextResponse.json({ error: "This product no longer exists." }, { status: 404 });

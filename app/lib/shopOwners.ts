@@ -1,7 +1,7 @@
-// Shop owners sell their own products through Mesbo. The admin makes their account for
+// Shop owners sell their own products through Mesob. The admin makes their account for
 // one kind of product (a shop category); they add products and keep the stock right, and
-// Mesbo checks each new or changed product before customers see it. Customers pay the
-// owner's price plus Mesbo's service percent, and shipping by distance at checkout like
+// Mesob checks each new or changed product before customers see it. Customers pay the
+// owner's price plus Mesob's service percent, and shipping by distance at checkout like
 // every order; the owner earns their price.
 
 export const shopLimits = {
@@ -16,7 +16,7 @@ export const shopLimits = {
 } as const;
 
 /**
- * Mesbo's service charge, by band of the bag's total (the admin sets each number): below
+ * Mesob's service charge, by band of the bag's total (the admin sets each number): below
  * lowLimit a fixed lowFee; from lowLimit to highLimit a percent of the total; above highLimit a
  * fixed highFee. Starts as 300 birr below 5,000, 10% to 7,000, 700 birr above.
  * Products show their own price; the charge is added once, on the whole bag, at checkout.
@@ -25,7 +25,7 @@ export type ShopFees = { lowLimit: number; lowFee: number; servicePercent: numbe
 
 export const defaultShopFees: ShopFees = { lowLimit: 5000, lowFee: 300, servicePercent: 10, highLimit: 7000, highFee: 700 };
 
-/** Mesbo's service charge on an amount, to the cent. */
+/** Mesob's service charge on an amount, to the cent. */
 export function shopServiceCharge(amount: number, fees: ShopFees) {
   if (amount < fees.lowLimit) return fees.lowFee;
   if (amount <= fees.highLimit) return Math.round(amount * fees.servicePercent) / 100;
@@ -33,9 +33,9 @@ export function shopServiceCharge(amount: number, fees: ShopFees) {
 }
 
 /**
- * Mesbo's service charge on a whole bag: the products and packages in it are added up first,
+ * Mesob's service charge on a whole bag: the products and packages in it are added up first,
  * then the charge is worked out once from that total. A booked service isn't counted: it
- * carries its own Mesbo amount. Nothing in the bag, no charge.
+ * carries its own Mesob amount. Nothing in the bag, no charge.
  */
 export const bagServiceCharge = (itemsTotal: number, fees: ShopFees) =>
   itemsTotal > 0 ? shopServiceCharge(itemsTotal, fees) : 0;
@@ -62,7 +62,7 @@ export type OwnerProduct = {
 
 /** A product waiting for the admin. */
 export type ShopProductForReview = Omit<OwnerProduct, "review" | "reviewNote" | "sold" | "isActive" | "hiddenByAdmin"> & {
-  /** Whether Mesbo accepted the owner's papers; until then an approved product isn't for sale. */
+  /** Whether Mesob accepted the owner's papers; until then an approved product isn't for sale. */
   papersOk: boolean;
   businessName: string;
   ownerName: string;
@@ -93,7 +93,7 @@ export function checkTransactionRef(value: unknown): string | null {
 }
 
 /** The owner's money: earned from delivered orders, still on the way, and taken out. */
-/** balance: what Mesbo still owes the owner (money asked for stays in it until Mesbo sends it);
+/** balance: what Mesob still owes the owner (money asked for stays in it until Mesob sends it);
  * available: the part they can still ask for (balance minus what they already asked for). */
 export type ShopBalance = { balance: number; available: number; pending: number; withdrawn: number; requested: number; earned: number };
 
@@ -160,7 +160,7 @@ export function checkPercent(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= shopLimits.maxPercent ? Math.round(value * 100) / 100 : null;
 }
 
-/** Mesbo's charge in words, for the owner: "300 birr below 5,000 · 10% from 5,000 to 7,000 · 700 birr above 7,000". */
+/** Mesob's charge in words, for the owner: "300 birr below 5,000 · 10% from 5,000 to 7,000 · 700 birr above 7,000". */
 export function chargeInWords(fees: ShopFees, t: (text: string, values?: Record<string, string | number>) => string) {
   const birr = (amount: number) => amount.toLocaleString("en-US", { maximumFractionDigits: 2 });
   return t("{lowFee} birr below {lowLimit} birr · {percent}% from {lowLimit} to {highLimit} birr · {highFee} birr above {highLimit} birr", {

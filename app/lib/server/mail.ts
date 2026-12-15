@@ -16,7 +16,10 @@ const settings = () => ({
   host: process.env.SMTP_HOST?.trim() || "smtp.gmail.com",
   port: Number(process.env.SMTP_PORT) || 465,
   user: process.env.SMTP_USER?.trim() || "",
-  password: process.env.SMTP_PASSWORD?.trim() || "",
+  // Google shows app passwords as "abcd efgh ijkl mnop"; the spaces aren't part of it.
+  password: (process.env.SMTP_HOST?.trim() || "smtp.gmail.com") === "smtp.gmail.com"
+    ? (process.env.SMTP_PASSWORD || "").replace(/\s+/g, "")
+    : process.env.SMTP_PASSWORD?.trim() || "",
   from: process.env.MAIL_FROM?.trim() || process.env.SMTP_USER?.trim() || "",
 });
 
@@ -47,7 +50,7 @@ function buildMessage(mail: Mail, from: string): string {
   const part = (type: string, body: string) =>
     `--${boundary}\r\nContent-Type: ${type}; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${base64Lines(body)}\r\n`;
   return [
-    `From: Mesbo <${from}>`,
+    `From: Mesob <${from}>`,
     `To: <${mail.to}>`,
     `Subject: ${encodeHeader(mail.subject)}`,
     `Date: ${new Date().toUTCString().replace("GMT", "+0000")}`,

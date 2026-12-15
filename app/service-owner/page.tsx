@@ -19,7 +19,7 @@ import ServiceForm from "./ServiceForm";
 import { notificationLink, notificationPlace } from "../lib/notificationLinks";
 
 // The service owner's dashboard: their bookings, their services and packages, their sale, and
-// their papers (business licence and national ID), which Mesbo checks before they can add services.
+// their papers (business licence and national ID), which Mesob checks before they can add services.
 
 type Dashboard = { businessName: string; serviceType: string; services: OwnerService[]; sale: ServiceSale | null };
 type Notice = { id: string; message: string; eventType?: string; orderId?: string | null; forRole?: string | null; createdAt: string; readAt: string | null };
@@ -57,7 +57,7 @@ export default function ServiceOwnerPage() {
       load<Dashboard>("/api/service-owner/services", "Your services could not be loaded."),
       load<OwnerBooking[]>("/api/service-owner/bookings", "Your bookings could not be loaded."),
       load<OwnerDocuments>("/api/service-owner/documents", "Your papers could not be loaded."),
-      load<Policy>("/api/service-owner/policy", "Mesbo's seller policy could not be loaded."),
+      load<Policy>("/api/service-owner/policy", "Mesob's seller policy could not be loaded."),
       load<Money>("/api/service-owner/withdrawals", "Your balance could not be loaded."),
       load<Notice[]>("/api/notifications", "Notifications could not be loaded."),
     ]);
@@ -141,13 +141,13 @@ export default function ServiceOwnerPage() {
           {session?.user?.mustChangePassword ? (
             <>
               <h2>{t("Choose your own password first.")}</h2>
-              <p>{t("You're using the temporary password from Mesbo. Change it, then your dashboard opens.")}</p>
+              <p>{t("You're using the temporary password from Mesob. Change it, then your dashboard opens.")}</p>
               <a className="button button-dark" href="/account/security">{t("Change password")} <span>→</span></a>
             </>
           ) : (
             <>
               <h2>{t("This page is for service owners.")}</h2>
-              <p>{t("Sign in with the account Mesbo made for you. No account yet? Contact Mesbo.")}</p>
+              <p>{t("Sign in with the account Mesob made for you. No account yet? Contact Mesob.")}</p>
               {!session?.user?.id && <a className="button button-dark" href="/account?return=/service-owner">{t("Sign in")} <span>→</span></a>}
             </>
           )}
@@ -166,7 +166,7 @@ export default function ServiceOwnerPage() {
             isPackage={form.isPackage}
             services={services}
             onCancel={() => setForm(null)}
-            onSaved={() => { setForm(null); setTab("services"); setNotice(t("Saved. Mesbo checks changes before customers see them.")); void refresh().catch(() => undefined); }}
+            onSaved={() => { setForm(null); setTab("services"); setNotice(t("Saved. Mesob checks changes before customers see them.")); void refresh().catch(() => undefined); }}
           />
         </section>
       ) : (
@@ -231,7 +231,7 @@ export default function ServiceOwnerPage() {
               <div className="service-add">
                 <button type="button" className="button button-dark" disabled={papers?.status !== "approved"} onClick={() => openForm(null, false)}>{t("Add a service")} <span>+</span></button>
                 <button type="button" className="button button-outline" onClick={() => openForm(null, true)} disabled={singles.length < 2 || papers?.status !== "approved"}>{t("Make a package")} <span>🎁</span></button>
-                {papers?.status !== "approved" ? <small>{t("You can add services once Mesbo checks your papers.")}</small> : singles.length < 2 && <small>{t("Add at least two services, then you can sell them together as a package.")}</small>}
+                {papers?.status !== "approved" ? <small>{t("You can add services once Mesob checks your papers.")}</small> : singles.length < 2 && <small>{t("Add at least two services, then you can sell them together as a package.")}</small>}
               </div>
               <div className="owner-services">
                 {services.map((service) => (
@@ -243,10 +243,10 @@ export default function ServiceOwnerPage() {
                       <RatingMark rating={service.rating} />
                       {service.includes.length > 0 && <p>{service.includes.map((part) => part.name).join(" + ")}</p>}
                       <small className={service.hiddenByAdmin || !service.isActive || service.review !== "approved" || papers?.status !== "approved" ? "off" : "on"}>
-                        {service.review === "waiting" ? `⏳ ${t("Waiting for Mesbo's approval")}`
+                        {service.review === "waiting" ? `⏳ ${t("Waiting for Mesob's approval")}`
                           : service.review === "not-approved" ? `✗ ${t("Not approved: {reason}", { reason: service.reviewNote || "" })}`
-                          : service.hiddenByAdmin ? t("Hidden by Mesbo")
-                          : papers?.status !== "approved" ? `⏳ ${t("Approved: customers can book it once Mesbo checks your papers")}`
+                          : service.hiddenByAdmin ? t("Hidden by Mesob")
+                          : papers?.status !== "approved" ? `⏳ ${t("Approved: customers can book it once Mesob checks your papers")}`
                           : service.isActive ? t("Customers can book it") : t("Not shown to customers")}
                       </small>
                     </div>
@@ -261,7 +261,7 @@ export default function ServiceOwnerPage() {
           )}
         </section>
       )}
-      <footer className="portal-footer"><a href="/">← {t("Back to the shop")}</a><span>Mesbo · መስቦ</span></footer>
+      <footer className="portal-footer"><a href="/">← {t("Back to the shop")}</a><span>Mesob · መሶብ</span></footer>
     </main>
   );
 }
@@ -303,7 +303,7 @@ function BookingCard({ booking, onDone }: { booking: OwnerBooking; onDone: (mess
         <b>💐 {t("Give them this with the service:")}</b>
         <ul>{booking.products.map((product, index) => <li key={index}>{formatQuantity(product.quantity, product.unit)} × {t(product.name)}</li>)}</ul>
         {booking.hasMessage && <p>♥ {t("It carries a QR card with a private message. Give them the card too.")}</p>}
-        <small className={booking.productsArrived ? "on" : "off"}>{booking.productsArrived ? `✓ ${t("It has arrived at your place")}` : t("Mesbo brings it to you before the service")}</small>
+        <small className={booking.productsArrived ? "on" : "off"}>{booking.productsArrived ? `✓ ${t("It has arrived at your place")}` : t("Mesob brings it to you before the service")}</small>
       </div>}
       <form className="booking-finish" onSubmit={(event) => void finish(event)} noValidate>
         <label className="field-label">{t("{name}'s service code", { name: firstName })}

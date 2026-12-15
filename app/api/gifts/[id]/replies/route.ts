@@ -126,7 +126,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const origin = publicSiteUrl(process.env.AUTH_URL || new URL(request.url).origin);
     await sendSms(
       gift.sender_phone,
-      `Mesbo: ${gift.recipient_name} sent you a thank-you ${hasMedia ? "voice message" : "note"} for your gift. See it in My orders: ${origin}/account/orders`,
+      `Mesob: ${gift.recipient_name} sent you a thank-you ${hasMedia ? "voice message" : "note"} for your gift. See it in My orders: ${origin}/account/orders`,
     ).catch((smsError: unknown) => {
       console.error("[mesbo] Gift-reply SMS failed:", smsError instanceof Error ? smsError.message : smsError);
     });

@@ -401,7 +401,7 @@ export default function GiftPage() {
       {gift && <FloatingPetals />}
       <header className="recipient-topbar">
         <a className="wordmark recipient-wordmark" href="/">
-          <span className="brand-en">Mesbo</span><span className="brand-am" lang="am">መስቦ</span>
+          <span className="brand-en">Mesob</span><span className="brand-am" lang="am">መሶብ</span>
         </a>
         <span className="recipient-secure-label"><span>✦</span> {t("A PRIVATE LITTLE SURPRISE")}</span>
         <PreferenceToggles />
@@ -409,7 +409,7 @@ export default function GiftPage() {
       <section className="recipient-card" aria-live="polite">{body}</section>
       {summary?.stage === "on-the-way" && summary.canConfirmLocation && !gift && <DeliveryLocationCard giftId={params.id} />}
       <footer className="recipient-footer">
-        <a href="/">Mesbo · መስቦ</a>
+        <a href="/">Mesob · መሶብ</a>
         <span>{t("Made with a little extra love")} <b>♥</b></span>
         <span>{t("Private · opens only with the code texted to the recipient")}</span>
       </footer>

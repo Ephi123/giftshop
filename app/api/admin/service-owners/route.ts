@@ -105,8 +105,8 @@ export async function PATCH(request: Request) {
       result = await getDb().query("UPDATE service_owner_profiles SET active = $2, off_reason = CASE WHEN $2 THEN NULL ELSE off_reason END WHERE user_id = $1", [body.id, body.active]);
       if (result.rowCount) {
         await notifyUser(body.id, "account_status", body.active
-          ? "Mesbo turned your service account back on. Your approved services can be booked again."
-          : "Mesbo turned your service account off. Your services can't be booked until Mesbo turns it back on. Contact Mesbo to ask why.");
+          ? "Mesob turned your service account back on. Your approved services can be booked again."
+          : "Mesob turned your service account off. Your services can't be booked until Mesob turns it back on. Contact Mesob to ask why.");
       }
     } else {
       const business = checkBusiness(body);
@@ -115,7 +115,7 @@ export async function PATCH(request: Request) {
         "UPDATE service_owner_profiles SET business_name = $2, service_type = $3 WHERE user_id = $1",
         [body.id, business.businessName, business.serviceType],
       );
-      if (result.rowCount) await notifyUser(body.id, "owner_updated", `Mesbo updated your business: ${business.businessName}, ${business.serviceType}.`);
+      if (result.rowCount) await notifyUser(body.id, "owner_updated", `Mesob updated your business: ${business.businessName}, ${business.serviceType}.`);
     }
     if (!result.rowCount) return NextResponse.json({ error: "Service owner not found." }, { status: 404 });
     return NextResponse.json({ updated: true });

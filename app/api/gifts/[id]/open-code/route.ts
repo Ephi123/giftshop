@@ -54,7 +54,7 @@ export async function POST(_request: Request, context: { params: Promise<{ id: s
     try {
       const sent = await sendSms(
         gift.phone,
-        `Mesbo: your code to open ${sender}'s gift message is ${code}. It expires in ${openCode.lifetimeMinutes} minutes. Don't share it with anyone.`,
+        `Mesob: your code to open ${sender}'s gift message is ${code}. It expires in ${openCode.lifetimeMinutes} minutes. Don't share it with anyone.`,
       );
       return NextResponse.json({
         sent: true,

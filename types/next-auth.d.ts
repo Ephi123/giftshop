@@ -9,7 +9,7 @@ declare module "next-auth" {
       phoneVerified: boolean;
       mustChangePassword: boolean;
       accountStatus: "active" | "suspended" | "deleted";
-      authMethod: "google" | "phone" | "email";
+      authMethod: "google" | "phone" | "email" | "telegram";
       roles: Array<"customer" | "admin" | "delivery" | "service_owner" | "shop_owner">;
       /** The parts of Admin this admin may use; null for a full admin (and for non-admins). */
       adminAreas: string[] | null;
