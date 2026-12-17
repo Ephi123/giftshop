@@ -1,11 +1,12 @@
 import type { Pool, PoolClient } from "pg";
 import { NextResponse } from "next/server";
-import { checkTransactionRef, checkWithdrawal, shopLimits, type ShopBalance, type ShopWithdrawal } from "../shopOwners";
+import { checkTransactionRef, checkWithdrawal, shopLimits, type ShopBalance, type ShopWithdrawal, type WithdrawalRequest } from "../shopOwners";
 import { formatPrice } from "../shop";
 import { checkFile, type CheckedFile } from "../trust";
 import { getDb } from "./db";
 import type { OwnerKind } from "./trust";
 import { newKey, putFile, redirectToPrivateFile, storageEnabled } from "./storage";
+import { sendWithdrawalCode, takeWithdrawalCode, withdrawalConfirmWays } from "./withdrawalCodes";
 
 // Shop owners' and service owners' money: what they earned, and taking it out. Asking holds the
 // amount (it can't be asked for twice); it leaves the balance when the admin sends it and enters
@@ -48,7 +49,7 @@ export async function loadBalance(ownerId: string, kind: OwnerKind, db: Db = get
 
 export async function listWithdrawals(ownerId: string, kind: OwnerKind): Promise<ShopWithdrawal[]> {
   const result = await getDb().query<ShopWithdrawal & { requestedAt: Date; decidedAt: Date | null }>(
-    `SELECT id::text, amount::float8 AS amount, method, account, status, note, transaction_ref AS "transactionRef",
+    `SELECT id::text, amount::float8 AS amount, method, account, account_name AS "accountName", status, note, transaction_ref AS "transactionRef",
             (receipt_base64 IS NOT NULL OR receipt_storage_key IS NOT NULL) AS "hasReceipt", created_at AS "requestedAt", decided_at AS "decidedAt"
        FROM shop_withdrawals WHERE owner_id = $1 AND kind = $2 ORDER BY created_at DESC LIMIT 100`,
     [ownerId, kind],
@@ -56,8 +57,17 @@ export async function listWithdrawals(ownerId: string, kind: OwnerKind): Promise
   return result.rows.map((row) => ({ ...row, requestedAt: row.requestedAt.toISOString(), decidedAt: row.decidedAt ? row.decidedAt.toISOString() : null }));
 }
 
-/** Takes money out of the owner's balance at once; the admin then sends it. Says what is wrong, or "". */
-export async function requestWithdrawal(ownerId: string, kind: OwnerKind, request: { amount: number; method: string; account: string }): Promise<string> {
+/** What's wrong with taking this much out now, or "". */
+function balanceProblem(balance: ShopBalance, amount: number, kind: OwnerKind): string {
+  if (amount <= balance.available + 1e-9) return "";
+  if (balance.available >= shopLimits.withdrawal.min) return `You can withdraw up to ${formatPrice(balance.available)}.`;
+  return kind === "shop"
+    ? "You can withdraw once you have at least 50 birr from delivered orders."
+    : "You can withdraw once you have at least 50 birr from finished bookings.";
+}
+
+/** With the right code, asks for the withdrawal that code was sent for. Says what is wrong, or the amount. */
+export async function confirmWithdrawal(ownerId: string, kind: OwnerKind, confirmationId: string, code: string): Promise<{ amount: number } | { error: string }> {
   const client = await getDb().connect();
   try {
     await client.query("BEGIN");
@@ -67,26 +77,36 @@ export async function requestWithdrawal(ownerId: string, kind: OwnerKind, reques
     );
     if (!owner.rows[0]) {
       await client.query("ROLLBACK");
-      return kind === "shop" ? "Your shop account is turned off. Contact Mesob." : "Your service account is turned off. Contact Mesob.";
+      return { error: kind === "shop" ? "Your shop account is turned off. Contact Mesob." : "Your service account is turned off. Contact Mesob." };
     }
-    const balance = await loadBalance(ownerId, kind, client);
-    if (request.amount > balance.available + 1e-9) {
+    const taken = await takeWithdrawalCode(client, ownerId, kind, confirmationId, code);
+    if ("error" in taken) {
+      await client.query("COMMIT");
+      return taken;
+    }
+    const { amount, method, account, accountName }: WithdrawalRequest = taken.request;
+    const problem = balanceProblem(await loadBalance(ownerId, kind, client), amount, kind);
+    if (problem) {
       await client.query("ROLLBACK");
-      if (balance.available >= shopLimits.withdrawal.min) return `You can withdraw up to ${formatPrice(balance.available)}.`;
-      return kind === "shop"
-        ? "You can withdraw once you have at least 50 birr from delivered orders."
-        : "You can withdraw once you have at least 50 birr from finished bookings.";
+      return { error: problem };
     }
     await client.query(
-      "INSERT INTO shop_withdrawals (owner_id, kind, amount, method, account) VALUES ($1, $2, $3, $4, $5)",
-      [ownerId, kind, request.amount, request.method, request.account],
+      "INSERT INTO shop_withdrawals (owner_id, kind, amount, method, account, account_name) VALUES ($1, $2, $3, $4, $5, $6)",
+      [ownerId, kind, amount, method, account, accountName],
     );
+    const where = `${method} ${account} (${accountName})`;
     await client.query(
       "INSERT INTO user_notifications (recipient_role, event_type, message) VALUES ('admin', $2, $1)",
-      [`${owner.rows[0].business_name} asks to withdraw ${formatPrice(request.amount)} to ${request.method} ${request.account}. Send it in Admin → Withdrawals.`, `${kind}_withdrawal_requested`],
+      [`${owner.rows[0].business_name} asks to withdraw ${formatPrice(amount)} to ${where}. Send it in Admin → Withdrawals.`, `${kind}_withdrawal_requested`],
+    );
+    // The owner hears of it too, in case it wasn't them.
+    await client.query(
+      "INSERT INTO user_notifications (recipient_user_id, event_type, message, message_am) VALUES ($1, 'withdrawal_requested', $2, $3)",
+      [ownerId, `You asked to withdraw ${formatPrice(amount)} to ${where}. If this wasn't you, change your password and contact Mesob now.`,
+        `${formatPrice(amount)} ወደ ${where} ለማውጣት ጠይቀዋል። እርስዎ ካልሆኑ የይለፍ ቃልዎን ቀይረው መሶብን አሁኑኑ ያነጋግሩ።`],
     );
     await client.query("COMMIT");
-    return "";
+    return { amount };
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
@@ -190,8 +210,8 @@ export function ownerMoneyRoutes(kind: OwnerKind, requireOwner: () => Promise<Ow
       const owner = await requireOwner();
       if (!owner.ok) return owner.response;
       try {
-        const [balance, withdrawals] = await Promise.all([loadBalance(owner.ownerId, kind), listWithdrawals(owner.ownerId, kind)]);
-        return NextResponse.json({ balance, withdrawals }, { headers: { "Cache-Control": "no-store" } });
+        const [balance, withdrawals, confirm] = await Promise.all([loadBalance(owner.ownerId, kind), listWithdrawals(owner.ownerId, kind), withdrawalConfirmWays(owner.ownerId)]);
+        return NextResponse.json({ balance, withdrawals, confirm }, { headers: { "Cache-Control": "no-store" } });
       } catch (error) {
         console.error("[mesbo] Withdrawals could not be loaded:", error instanceof Error ? error.message : error);
         return NextResponse.json({ error: "Your balance could not be loaded." }, { status: 500 });
@@ -200,12 +220,24 @@ export function ownerMoneyRoutes(kind: OwnerKind, requireOwner: () => Promise<Ow
     async POST(request: Request) {
       const owner = await requireOwner();
       if (!owner.ok) return owner.response;
-      const checked = checkWithdrawal(await request.json().catch(() => null));
-      if ("error" in checked) return NextResponse.json({ error: checked.error }, { status: 400 });
+      const body: unknown = await request.json().catch(() => null);
+      const raw = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
       try {
-        const problem = await requestWithdrawal(owner.ownerId, kind, checked);
+        // Step 2: the code, which brings back the withdrawal it was sent for.
+        if (raw.step === "confirm") {
+          const id = typeof raw.confirmationId === "string" ? raw.confirmationId : "";
+          const code = typeof raw.code === "string" ? raw.code.trim() : "";
+          if (!isUuid(id) || !/^\d{6}$/.test(code)) return NextResponse.json({ error: "The verification code is exactly 6 digits." }, { status: 400 });
+          const done = await confirmWithdrawal(owner.ownerId, kind, id, code);
+          return "error" in done ? NextResponse.json({ error: done.error }, { status: 400 }) : NextResponse.json({ requested: true }, { status: 201 });
+        }
+        // Step 1: where the money goes, and the password. Nothing is asked for until the code comes back.
+        const checked = checkWithdrawal(raw);
+        if ("error" in checked) return NextResponse.json({ error: checked.error }, { status: 400 });
+        const problem = balanceProblem(await loadBalance(owner.ownerId, kind), checked.amount, kind);
         if (problem) return NextResponse.json({ error: problem }, { status: 400 });
-        return NextResponse.json({ requested: true }, { status: 201 });
+        const sent = await sendWithdrawalCode(owner.ownerId, kind, checked, typeof raw.password === "string" ? raw.password : "", raw.channel === "email" ? "email" : "sms");
+        return "error" in sent ? NextResponse.json({ error: sent.error }, { status: 400 }) : NextResponse.json(sent, { headers: { "Cache-Control": "no-store" } });
       } catch (error) {
         console.error("[mesbo] Withdrawal could not be requested:", error instanceof Error ? error.message : error);
         return NextResponse.json({ error: "The withdrawal could not be requested." }, { status: 500 });

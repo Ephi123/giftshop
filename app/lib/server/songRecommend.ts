@@ -32,7 +32,7 @@ async function pickWithAi(note: string, recipient: string, songs: MusicCard[]): 
     id: song.id,
     title: song.title,
     artist: song.artist,
-    category: song.category ? `${song.category.word}${song.category.meaningEn ? ` (${song.category.meaningEn})` : ""}` : "",
+    category: song.category ? `${song.category.name}${song.category.nameAm ? ` (${song.category.nameAm})` : ""}` : "",
     words: song.note,
     lyricsStart: plainLyrics(song.lyrics).slice(0, 220),
   }));
@@ -71,7 +71,7 @@ async function pickWithAi(note: string, recipient: string, songs: MusicCard[]): 
 
 type Feeling = { en: string; am: string; categories: string[]; words: string[] };
 
-// Words that show a feeling, and the word-card categories that carry it.
+// Words that show a feeling, and the names of music categories that carry it.
 const FEELINGS: Feeling[] = [
   { en: "love", am: "ፍቅር", categories: ["ፍቅር", "love"],
     words: ["love", "darling", "sweetheart", "honey", "my heart", "beloved", "valentine", "babe", "ፍቅር", "ውዴ", "ልቤ", "እወድ", "አፈቅር", "ማሬ", "ፍቅሬ", "ውዷ", "ውዱ"] },
@@ -98,7 +98,7 @@ export function matchSongs(note: string, songs: MusicCard[]): SongSuggestion[] {
     .filter((match) => match.hits > 0);
   const noteWords = tokens(note);
   const scored = songs.map((song, order) => {
-    const category = `${song.category?.word || ""} ${song.category?.meaningEn || ""}`.toLowerCase();
+    const category = `${song.category?.name || ""} ${song.category?.nameAm || ""}`.toLowerCase();
     const feeling = found.find((match) => match.feeling.categories.some((name) => category.includes(name.toLowerCase())));
     const songWords = tokens(`${song.title} ${song.note} ${plainLyrics(song.lyrics)}`);
     const shared = [...noteWords].filter((word) => songWords.has(word)).length;

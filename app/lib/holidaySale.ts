@@ -1,3 +1,4 @@
+import { showDay, type CalendarKind } from "./ethiopianCalendar";
 import type { Lang, Translate } from "./i18n";
 import { defaultCustomLook, isSaleTemplate, readCustomLook, type CustomLook, type SaleTemplate } from "./saleTemplates";
 
@@ -69,9 +70,27 @@ export function putOnSale<T extends { price: number }>(item: T, percent: number 
   return percent ? { ...item, price: salePrice(item.price, percent), regularPrice: item.price } : item;
 }
 
+/** Every sale that changes prices today. */
+export type ActiveSale = {
+  /** Mesob's holiday sale, when it is on. */
+  mesob: HolidaySale | null;
+  /** Each shop owner's products and packages: the percent off in their own sale, or null. Mesob's sale leaves them alone. */
+  owned: Map<string, number | null>;
+};
+
 /** The percent off a product, or null when it isn't on sale. */
-export function percentOff(sale: HolidaySale | null, productId: string, categoryId: string): number | null {
-  return sale && sale.categoryIds.includes(categoryId) && !sale.excludedProductIds.includes(productId) ? sale.percent : null;
+export function percentOff(sale: ActiveSale | null, productId: string, categoryId: string): number | null {
+  if (!sale) return null;
+  if (sale.owned.has(productId)) return sale.owned.get(productId) ?? null;
+  const { mesob } = sale;
+  return mesob && mesob.categoryIds.includes(categoryId) && !mesob.excludedProductIds.includes(productId) ? mesob.percent : null;
+}
+
+/** The percent off a ready-made package, or null when it isn't on sale. */
+export function packagePercentOff(sale: ActiveSale | null, packageId: string): number | null {
+  if (!sale) return null;
+  if (sale.owned.has(packageId)) return sale.owned.get(packageId) ?? null;
+  return sale.mesob?.packages ? sale.mesob.percent : null;
 }
 
 /** Today's date in Ethiopia (UTC+3, no daylight saving). */
@@ -127,8 +146,7 @@ export const wishOf = (sale: Pick<HolidaySale, "greeting" | "greetingAm">, lang:
   (lang === "am" ? sale.greetingAm || sale.greeting : sale.greeting || sale.greetingAm);
 
 /** "7 January", for a sale's first or last day. */
-export const saleDay = (date: string, lang: Lang) =>
-  new Date(`${date}T12:00:00Z`).toLocaleDateString(lang === "am" ? "am-ET" : "en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
+export const saleDay = (date: string, lang: Lang, calendar: CalendarKind = "gregorian") => showDay(date, lang, calendar, { year: false });
 
 /** The sale in words: "Genna sale: 20% off selected products", "from 1 January to 7 January". */
 export function describeSale(sale: PublicSale, lang: Lang, t: Translate): { title: string; dates: string } {

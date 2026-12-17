@@ -1,8 +1,9 @@
 import type { Pool, PoolClient } from "pg";
 import { checkGiftFit, readGiftFit, type GiftFit } from "../giftFinder";
-import { percentOff, putOnSale, type HolidaySale } from "../holidaySale";
+import { packagePercentOff, percentOff, putOnSale, type ActiveSale } from "../holidaySale";
 import { packageLimits, type ShopPackage } from "../packages";
 import { isValidQuantity } from "../units";
+import { isPublicFileUrl } from "./storage";
 
 // Loads packages with their products' current names, prices, steps and stock.
 
@@ -11,6 +12,8 @@ type Db = Pool | PoolClient;
 const packageSelect = `
   SELECT p.id::text AS id, p.name, p.description, p.image_url, p.tag, p.price::float8 AS price,
          p.allow_budget, p.is_active, p.sort_order, p.gift_fit,
+         (SELECT business_name FROM shop_owner_profiles WHERE user_id = p.owner_id) AS seller,
+         (SELECT page_id::text FROM shop_owner_profiles WHERE user_id = p.owner_id) AS seller_id,
          (SELECT count(*) FROM order_items oi WHERE oi.package_id = p.id)::int AS order_count,
          COALESCE(json_agg(json_build_object(
            'productId', pr.id::text, 'categoryId', pr.category_id::text, 'name', pr.name, 'quantity', pi.quantity::float8,
@@ -26,7 +29,7 @@ const packageSelect = `
 
 type RawLine = { productId: string; categoryId: string; name: string; quantity: number; unit: string; unitStep: number; price: number; active: boolean; stock: number; image: string | null };
 
-export function mapPackage(row: Record<string, unknown>, sale: HolidaySale | null): ShopPackage {
+function mapPackage(row: Record<string, unknown>, sale: ActiveSale | null): ShopPackage {
   const lines = (Array.isArray(row.items) ? row.items : []) as RawLine[];
   const items = lines.map((line) => putOnSale({
     productId: line.productId,
@@ -50,10 +53,12 @@ export function mapPackage(row: Record<string, unknown>, sale: HolidaySale | nul
     items,
     ...(row.gift_fit ? { fit: readGiftFit(row.gift_fit) } : {}),
     orderCount: Number(row.order_count) || 0,
-  }, sale?.packages ? sale.percent : null);
+    ...(typeof row.seller === "string" && typeof row.seller_id === "string" ? { seller: row.seller, sellerId: row.seller_id } : {}),
+  }, packagePercentOff(sale, String(row.id)));
 }
 
-export async function loadPackages(db: Db, options: { admin?: boolean; ids?: string[]; sale?: HolidaySale | null } = {}): Promise<ShopPackage[]> {
+/** owner: only this shop owner's packages, or only Mesob's; left out: everyone's. */
+export async function loadPackages(db: Db, options: { admin?: boolean; ids?: string[]; sale?: ActiveSale | null; owner?: string | "mesob" } = {}): Promise<ShopPackage[]> {
   const where: string[] = [];
   const params: unknown[] = [];
   if (!options.admin) where.push("p.is_active");
@@ -61,9 +66,14 @@ export async function loadPackages(db: Db, options: { admin?: boolean; ids?: str
     params.push(options.ids);
     where.push(`p.id = ANY($${params.length}::uuid[])`);
   }
+  if (options.owner === "mesob") where.push("p.owner_id IS NULL");
+  else if (options.owner) {
+    params.push(options.owner);
+    where.push(`p.owner_id = $${params.length}`);
+  }
   const result = await db.query(
     `${packageSelect} ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
-     GROUP BY p.id ORDER BY p.sort_order, p.created_at`,
+     GROUP BY p.id ORDER BY p.owner_id IS NOT NULL, p.sort_order, p.created_at`,
     params,
   );
   return result.rows.map((row) => mapPackage(row as Record<string, unknown>, options.sale ?? null));
@@ -78,8 +88,8 @@ export type PackageInput = {
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Checks an admin's package; product steps are checked against the database. */
-export async function parsePackageInput(db: Db, value: unknown): Promise<{ input: PackageInput } | { error: string }> {
+/** Checks a package; product steps are checked against the database. A shop owner's holds only their own products. */
+export async function parsePackageInput(db: Db, value: unknown, ownerId: string | null = null): Promise<{ input: PackageInput } | { error: string }> {
   if (typeof value !== "object" || value === null) return { error: "Send the package as JSON." };
   const body = value as Record<string, unknown>;
   const text = (field: unknown) => (typeof field === "string" ? field.trim() : "");
@@ -92,7 +102,11 @@ export async function parsePackageInput(db: Db, value: unknown): Promise<{ input
   if (name.length > packageLimits.name) return { error: `Keep the name under ${packageLimits.name} characters.` };
   if (description.length > packageLimits.description) return { error: `Keep the description under ${packageLimits.description} characters.` };
   if (tag.length > packageLimits.tag) return { error: `Keep the label under ${packageLimits.tag} characters.` };
-  if (image && !/^https?:\/\/\S+$/i.test(image)) return { error: "The picture must be a full link starting with https://, or left empty to use the first product's photo." };
+  const badPhoto = { error: "This photo can't be used. Choose another one." };
+  if (image.startsWith("data:")) {
+    if (image.length > 700_000 || !/^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(image)) return badPhoto;
+  } else if (ownerId && image && !isPublicFileUrl(image)) return badPhoto;
+  else if (image && !/^https?:\/\/\S+$/i.test(image)) return { error: "The picture must be a full link starting with https://, or left empty to use the first product's photo." };
   if (!Number.isFinite(price) || price <= 0 || price > 10_000_000 || Math.abs(price * 100 - Math.round(price * 100)) > 1e-6) {
     return { error: "Enter a package price above 0, to the cent." };
   }
@@ -108,8 +122,8 @@ export async function parsePackageInput(db: Db, value: unknown): Promise<{ input
     items.push({ productId: item.productId, quantity: Number(item.quantity) });
   }
   const products = await db.query<{ id: string; name: string; sale_unit: string; unit_step: number }>(
-    "SELECT id::text, name, sale_unit, unit_step::float8 AS unit_step FROM products WHERE id = ANY($1::uuid[]) AND is_active",
-    [items.map((item) => item.productId)],
+    "SELECT id::text, name, sale_unit, unit_step::float8 AS unit_step FROM products WHERE id = ANY($1::uuid[]) AND is_active AND ($2::uuid IS NULL OR owner_id = $2)",
+    [items.map((item) => item.productId), ownerId],
   );
   const byId = new Map(products.rows.map((row) => [row.id, row]));
   for (const item of items) {

@@ -1,18 +1,17 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
 import { describeSale, wishOf, type PublicSale } from "../lib/holidaySale";
 import { sortProductsByNewest, type Product } from "../lib/shop";
 import { soldByKg } from "../lib/units";
 import ProductMedia from "./ProductMedia";
 import { usePreferences } from "./Preferences";
 import { RegularPrice } from "./SalePrice";
+import SlideShow from "./SlideShow";
 
 // The holiday sale at the top of the shop. One category on sale: a slide for each
 // product. Several: a slide for each category, with pictures of some of its products.
 // Only packages on sale: just the wish and the words.
 
-const EVERY_MS = 5000;
 const MAX_PRODUCT_SLIDES = 8;
 const PICTURES_PER_CATEGORY = 4;
 
@@ -27,30 +26,12 @@ type Props = {
 
 export default function SaleSlides({ sale, products, price, onShow }: Props) {
   const { t, lang } = usePreferences();
-  const track = useRef<HTMLDivElement>(null);
-  const [current, setCurrent] = useState(0);
-  const [paused, setPaused] = useState(false);
-
   const newest = sortProductsByNewest(products);
   const categories = Array.from(new Set(newest.map((product) => product.category)))
     .map((name) => ({ name, products: newest.filter((product) => product.category === name) }));
   const byCategory = categories.length > 1;
   const productSlides = newest.slice(0, MAX_PRODUCT_SLIDES);
-  const slideCount = byCategory ? categories.length : productSlides.length;
-
-  function goTo(index: number) {
-    const element = track.current;
-    if (!element) return;
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    element.scrollTo({ left: ((index + slideCount) % slideCount) * element.clientWidth, behavior: still ? "instant" : "smooth" });
-  }
-
-  useEffect(() => {
-    if (slideCount < 2 || paused || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const timer = window.setInterval(() => { if (!document.hidden) goTo(current + 1); }, EVERY_MS);
-    return () => window.clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current, paused, slideCount]);
+  const hasSlides = newest.length > 0;
 
   const wish = wishOf(sale, lang);
   const { title, dates } = describeSale(sale, lang, t);
@@ -58,27 +39,14 @@ export default function SaleSlides({ sale, products, price, onShow }: Props) {
   const perKg = (product: Product) => (soldByKg(product) ? ` ${t("per kg")}` : "");
 
   return (
-    <section
-      className="sale-slides tilet-cloth"
-      aria-label={t("Holiday sale")}
-      aria-roledescription="carousel"
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
-      onFocus={() => setPaused(true)}
-      onBlur={() => setPaused(false)}
-      onTouchStart={() => setPaused(true)}
-    >
-      <div className="sale-slides-heading">
+    <SlideShow
+      label={t("Holiday sale")}
+      heading={<div className="sale-slides-heading">
         {wish && <p className="holiday-wish">{wish}</p>}
         <p><b>{title}</b> {dates}</p>
-        <a href={slideCount ? "#shop" : "#packages"} onClick={() => onShow(null)}>{t("Shop the sale")} →</a>
-      </div>
-      {slideCount > 0 && <div
-        className="sale-slides-track"
-        ref={track}
-        onScroll={(event) => setCurrent(Math.round(event.currentTarget.scrollLeft / event.currentTarget.clientWidth))}
-      >
-        {byCategory ? categories.map((category, index) => {
+        <a href={hasSlides ? "#shop" : "#packages"} onClick={() => onShow(null)}>{t("Shop the sale")} →</a>
+      </div>}
+      slides={byCategory ? categories.map((category, index) => {
           const pictures = category.products.slice(0, PICTURES_PER_CATEGORY);
           const lowest = category.products.reduce((best, product) => (product.price < best.price ? product : best));
           return (
@@ -115,25 +83,6 @@ export default function SaleSlides({ sale, products, price, onShow }: Props) {
             </div>
           </a>
         ))}
-      </div>}
-      {slideCount > 1 && (
-        <div className="sale-slides-controls">
-          <button type="button" onClick={() => goTo(current - 1)} aria-label={t("Previous slide")}>←</button>
-          <div>
-            {Array.from({ length: slideCount }, (_, index) => (
-              <button
-                type="button"
-                key={index}
-                className={index === current ? "active" : ""}
-                aria-label={t("Show slide {number}", { number: index + 1 })}
-                aria-current={index === current}
-                onClick={() => goTo(index)}
-              />
-            ))}
-          </div>
-          <button type="button" onClick={() => goTo(current + 1)} aria-label={t("Next slide")}>→</button>
-        </div>
-      )}
-    </section>
+    />
   );
 }

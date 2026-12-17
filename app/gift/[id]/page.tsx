@@ -8,7 +8,7 @@ import DeliveryLocationCard from "../../components/DeliveryLocationCard";
 import { FloatingPetals, GiftPhotos, MesobReveal, type RevealItem } from "../../components/GiftReveal";
 import { celebrate } from "../../components/celebrate";
 import { PreferenceToggles, usePreferences } from "../../components/Preferences";
-import SongPlayer, { type SongPlayerHandle } from "../../components/SongPlayer";
+import SongPlayer, { SongPhoto, type SongPlayerHandle } from "../../components/SongPlayer";
 import { musicAudioUrl } from "../../lib/musicCards";
 import SyncedLyrics from "../../components/SyncedLyrics";
 import type { GiftReply } from "../../lib/shop";
@@ -39,7 +39,7 @@ type OpenedGift = GiftSummary & {
   mediaType: "video" | "audio" | null;
   mediaName: string;
   mediaData: string;
-  song?: { id: string; title: string; artist: string; lyrics: string; category: string; categorySymbol: string; audioVersion: number } | null;
+  song?: { id: string; title: string; artist: string; lyrics: string; category: string; categoryAm: string; artistPhoto: string; audioVersion: number } | null;
   items?: RevealItem[];
   replies?: GiftReply[];
   replyToken: string;
@@ -264,7 +264,8 @@ export default function GiftPage() {
         {gift.song && (
           <section className="recipient-song" aria-label={gift.song.title}>
             <Bi as="span" className="recipient-song-label" am={sender ? `🎶 ${sender} ይህን ዘፈን ልከውልዎታል` : "🎶 ዘፈን ተልኮልዎታል"} en={sender ? `🎶 ${sender} sent you this song` : "🎶 A song for you"} />
-            {gift.song.category && <span className="music-card-category" lang="am">{gift.song.categorySymbol} የ{gift.song.category}</span>}
+            {gift.song.artistPhoto && <SongPhoto song={gift.song} className="recipient-song-photo" />}
+            {gift.song.category && <Bi as="span" className="music-card-category" am={gift.song.categoryAm || gift.song.category} en={gift.song.category} />}
             <h2>{gift.song.title}</h2>
             {gift.song.artist && <p className="music-card-artist">{gift.song.artist}</p>}
             <SongPlayer

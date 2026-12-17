@@ -31,16 +31,7 @@ for (const match of validation.matchAll(/"([A-Z][^"]*[.?!])"/g)) keys.add(match[
 const adminOnly = new Set([
   "Assign a delivery person before marking the order shipped.",
   "Choose a delivery status.",
-  "Each size should appear only once.",
-  "Enter a price.",
-  "Enter how many are in stock (0 or more).",
-  "Give every colour option a name.",
   "Give the account at least one access role.",
-  "Stock must be a whole number of 0 or more.",
-  "That price is too high. Check the amount.",
-  "That stock quantity is too high.",
-  "The price must be greater than zero.",
-  "Use at most two decimal places.",
   "Use letters, numbers, spaces, - _ / # only.",
 ]);
 for (const key of adminOnly) keys.delete(key);

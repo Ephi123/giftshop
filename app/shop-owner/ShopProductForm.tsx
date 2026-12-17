@@ -1,10 +1,10 @@
 "use client";
 
-import { type ChangeEvent, type FormEvent, useState } from "react";
-import { compressImage } from "../admin/uploadPicture";
+import { useState } from "react";
 import { usePreferences } from "../components/Preferences";
-import { CharacterCount, SubmitButton, readApiError } from "../components/form";
-import { chargeInWords, checkShopProduct, shopLimits, type OwnerProduct, type ShopFees } from "../lib/shopOwners";
+import ProductForm from "../components/ProductForm";
+import { readApiError } from "../components/form";
+import { chargeInWords, type OwnerProduct, type ShopFees } from "../lib/shopOwners";
 import { formatPrice } from "../lib/shop";
 
 type Props = {
@@ -16,117 +16,38 @@ type Props = {
   onCancel: () => void;
 };
 
-/** A shop owner's product: what customers read, the owner's price, the stock and photos. */
+/** A shop owner's product: the admin's product form, saved to their own shop and checked by Mesob. */
 export default function ShopProductForm({ editing, fees, category, onSaved, onCancel }: Props) {
   const { t } = usePreferences();
-  const [name, setName] = useState(editing?.name || "");
-  const [description, setDescription] = useState(editing?.description || "");
-  const [price, setPrice] = useState(editing ? String(editing.price) : "");
-  const [stock, setStock] = useState(editing ? String(editing.stock) : "");
-  const [images, setImages] = useState<string[]>(editing?.images || []);
   const [isActive, setIsActive] = useState(editing?.isActive ?? true);
-  const [uploading, setUploading] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const ownerPrice = Number(price);
-
-  async function addPhotos(event: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.target.files || []);
-    event.target.value = "";
-    if (!files.length) return;
-    setError("");
-    if (images.length + files.length > shopLimits.images) return setError("Add up to 6 photos.");
-    setUploading(true);
-    try {
-      for (const file of files) {
-        const image = await compressImage(file);
-        setImages((current) => [...current, image]);
-      }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The photo could not be added.");
-    } finally {
-      setUploading(false);
-    }
-  }
-
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError("");
-    const checked = checkShopProduct({ name, description, price: Number(price), stock: stock.trim() === "" ? NaN : Number(stock), images, isActive });
-    if ("error" in checked) return setError(checked.error);
-    setSaving(true);
-    try {
-      const response = await fetch(editing ? `/api/shop-owner/products/${editing.id}` : "/api/shop-owner/products", {
-        method: editing ? "PUT" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(checked.product),
-      });
-      if (!response.ok) throw new Error(await readApiError(response, "The product could not be saved."));
-      onSaved();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The product could not be saved.");
-    } finally {
-      setSaving(false);
-    }
-  }
 
   return (
-    <form className="delivery-account-form service-form" onSubmit={(event) => void save(event)} noValidate>
-      <h2>{editing ? t("Change {name}", { name: editing.name }) : t("New product")}</h2>
-      <p className="service-hint">{t("It goes in {category}.", { category: t(category) })}</p>
-
-      <label className="field-label">{t("Name")}
-        <input value={name} onChange={(event) => setName(event.target.value)} maxLength={shopLimits.name.max} placeholder={t("e.g. Handwoven scarf")} />
-      </label>
-      <div className="form-pair">
-        <label className="field-label">{t("Your price (birr)")}
-          <input type="number" inputMode="decimal" min="1" step="any" value={price} onChange={(event) => setPrice(event.target.value)} />
-          <small>{ownerPrice >= 1
-            ? t("Customers see {price} and you get {price}. Mesob adds its service charge once on the customer's whole bag at checkout, plus shipping.", { price: formatPrice(ownerPrice) })
-            : t("What you get for one, and what customers see. Mesob adds its service charge once on the whole bag at checkout ({charge}), plus shipping.", { charge: chargeInWords(fees, t) })}</small>
-        </label>
-        <label className="field-label">{t("In stock")}
-          <input type="number" inputMode="numeric" min="0" step="1" value={stock} onChange={(event) => setStock(event.target.value)} placeholder="0" />
-          <small>{t("How many you have now. You can change it any time without waiting for Mesob.")}</small>
-        </label>
-      </div>
-      <label className="field-label">{t("Description")}
-        <textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={4} maxLength={shopLimits.description.max} placeholder={t("What it is, what it's made of, its size")} />
-        <CharacterCount value={description} max={shopLimits.description.max} />
-      </label>
-
-      <fieldset>
-        <legend>{t("Photos")}</legend>
-        <p className="service-hint">{t("Up to {count}. The first one is the main photo.", { count: shopLimits.images })}</p>
-        <div className="service-form-photos">
-          {images.map((image, index) => (
-            <div key={image.slice(-40) + index} className={index === 0 ? "main" : ""}>
-              <img src={image} alt={t("Photo {number}", { number: index + 1 })} />
-              <span>
-                {index > 0 && <button type="button" onClick={() => setImages([image, ...images.filter((_, at) => at !== index)])}>{t("Make main")}</button>}
-                <button type="button" onClick={() => setImages(images.filter((_, at) => at !== index))}>{t("Remove")}</button>
-              </span>
-            </div>
-          ))}
-          {images.length < shopLimits.images && (
-            <label className="product-picture-add">
-              <input type="file" accept="image/*" multiple onChange={(event) => void addPhotos(event)} disabled={uploading} />
-              <i aria-hidden="true">+</i><b>{uploading ? t("Adding…") : t("Add photos")}</b>
-            </label>
-          )}
-        </div>
-      </fieldset>
-
-      <label className="service-show"><input type="checkbox" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} /> {t("Show it to customers")}</label>
-      <p className="service-hint">{editing
-        ? t("Changes to the name, price, description or photos are checked by Mesob first. Until then customers can't buy it.")
-        : t("Mesob checks every new product first. You get a notification when customers can buy it.")}</p>
-
-      {error && <p className="form-error form-error-banner" role="alert">{t(error)}</p>}
-      <div className="service-form-actions">
-        <SubmitButton busy={saving} busyLabel={t("Saving…")}>{t("Save")}</SubmitButton>
-        <button type="button" className="button button-outline" onClick={onCancel}>{t("Cancel")}</button>
-      </div>
-    </form>
+    <div className="shop-product-form">
+      <ProductForm
+        editing={editing?.details || null}
+        fixedCategory={category}
+        links={false}
+        priceHint={(price) => price > 0
+          ? t("Customers see {price} and you get {price}. Mesob adds its service charge once on the customer's whole bag at checkout, plus shipping.", { price: formatPrice(price) })
+          : t("What you get for one, and what customers see. Mesob adds its service charge once on the whole bag at checkout ({charge}), plus shipping.", { charge: chargeInWords(fees, t) })}
+        stockHint={t("How many you have now. You can change it any time without waiting for Mesob.")}
+        saveLabel={t("Save")}
+        onCancel={onCancel}
+        onSave={async (product) => {
+          const response = await fetch(editing ? `/api/shop-owner/products/${editing.id}` : "/api/shop-owner/products", {
+            method: editing ? "PUT" : "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...product, isActive }),
+          });
+          if (!response.ok) throw new Error(await readApiError(response, "The product could not be saved."));
+          onSaved();
+        }}
+      >
+        <label className="service-show"><input type="checkbox" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} /> {t("Show it to customers")}</label>
+        <p className="service-hint">{editing
+          ? t("If you change anything except the stock, Mesob checks the product first. Until then customers can't buy it.")
+          : t("Mesob checks every new product first. You get a notification when customers can buy it.")}</p>
+      </ProductForm>
+    </div>
   );
 }

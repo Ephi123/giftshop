@@ -3,9 +3,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import type { CalendarKind } from "../lib/ethiopianCalendar";
 import { LANG_COOKIE, THEME_STORAGE_KEY, translator, type Lang, type Translate } from "../lib/i18n";
 
 type Theme = "light" | "dark";
+const CALENDAR_KEY = "mesbo-calendar";
 
 type Preferences = {
   lang: Lang;
@@ -13,6 +15,9 @@ type Preferences = {
   t: Translate;
   theme: Theme;
   toggleTheme: () => void;
+  /** The calendar this person picks dates in. */
+  calendar: CalendarKind;
+  setCalendar: (calendar: CalendarKind) => void;
 };
 
 const PreferencesContext = createContext<Preferences | null>(null);
@@ -37,6 +42,15 @@ export function PreferencesProvider({ initialLang, children }: { initialLang: La
     return () => media.removeEventListener("change", follow);
   }, []);
 
+  const [calendar, setCalendarState] = useState<CalendarKind>("gregorian");
+  useEffect(() => {
+    try { if (localStorage.getItem(CALENDAR_KEY) === "ethiopian") setCalendarState("ethiopian"); } catch { /* private mode */ }
+  }, []);
+  const setCalendar = useCallback((next: CalendarKind) => {
+    try { localStorage.setItem(CALENDAR_KEY, next); } catch { /* private mode */ }
+    setCalendarState(next);
+  }, []);
+
   const toggleTheme = useCallback(() => {
     const next: Theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = next;
@@ -52,7 +66,7 @@ export function PreferencesProvider({ initialLang, children }: { initialLang: La
     router.refresh();
   }, [router]);
 
-  const value = useMemo(() => ({ lang, setLang, t: translator(lang), theme, toggleTheme }), [lang, setLang, theme, toggleTheme]);
+  const value = useMemo(() => ({ lang, setLang, t: translator(lang), theme, toggleTheme, calendar, setCalendar }), [lang, setLang, theme, toggleTheme, calendar, setCalendar]);
   return <PreferencesContext.Provider value={value}>{children}</PreferencesContext.Provider>;
 }
 

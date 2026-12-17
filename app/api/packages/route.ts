@@ -6,7 +6,7 @@ import { loadPackages, parsePackageInput, savePackageItems } from "../../lib/ser
 import { storePhoto } from "../../lib/server/storage";
 
 // GET: packages on sale (anyone), with their products' current prices and stock.
-// GET ?admin=1: every package, hidden ones too (admins). POST: add a package (admins).
+// GET ?admin=1: every package of Mesob's, hidden ones too (admins; shop owners' are in Admin → Shop owners). POST: add a package (admins).
 
 export async function GET(request: Request) {
   const adminView = new URL(request.url).searchParams.get("admin") === "1";
@@ -16,7 +16,7 @@ export async function GET(request: Request) {
   }
   try {
     await ensureSchema();
-    const packages = await loadPackages(getDb(), { admin: adminView, sale: adminView ? null : await loadActiveSale() });
+    const packages = await loadPackages(getDb(), adminView ? { admin: true, owner: "mesob" } : { sale: await loadActiveSale() });
     // The shop only shows packages that still have products in them.
     const shown = adminView ? packages : packages.filter((pkg) => pkg.items.length > 0).map(({ orderCount: _count, ...pkg }) => pkg);
     return NextResponse.json(shown, { headers: { "Cache-Control": "no-store" } });

@@ -6,16 +6,19 @@ import { QRCodeSVG } from "qrcode.react";
 import { translator } from "./lib/i18n";
 import HeroBestSellers from "./components/HeroBestSellers";
 import type { GiftRecord } from "./lib/gifts";
+import HomeSales from "./components/HomeSales";
 import SaleSlides from "./components/SaleSlides";
 import SiteHeader from "./components/SiteHeader";
 import MessageRecorder from "./components/MessageRecorder";
 import { usePreferences } from "./components/Preferences";
 import { usePricing } from "./lib/usePricing";
 import { DEFAULT_WORD_CARDS, isWordCard, type WordCard } from "./lib/wordCards";
-import { isMusicCard, musicAudioUrl, plainLyrics, type MusicCard, type MusicCategory } from "./lib/musicCards";
+import { categoryName, isMusicCard, musicAudioUrl, plainLyrics, type MusicCard, type MusicCategory } from "./lib/musicCards";
+import ProductCard from "./components/ProductCard";
 import ProductMedia from "./components/ProductMedia";
-import { RegularPrice, SaleBadge } from "./components/SalePrice";
-import SongPlayer from "./components/SongPlayer";
+import SellersSection from "./components/Sellers";
+import { RegularPrice } from "./components/SalePrice";
+import SongPlayer, { SongPhoto } from "./components/SongPlayer";
 import SongChooser from "./components/SongChooser";
 import SongSuggestions, { noteReadyForSongs } from "./components/SongSuggestions";
 import SongSuggestPopup from "./components/SongSuggestPopup";
@@ -40,10 +43,13 @@ import { saleLook } from "./lib/saleTemplates";
 import { isShippingRates, quoteShipping, shippingNeedsPin, type ShippingRates } from "./lib/shipping";
 import { bagServiceCharge, type ShopFees } from "./lib/shopOwners";
 import GiftFinder from "./components/GiftFinder";
+import DateField from "./components/DateField";
 import PackagesSection from "./components/PackagesSection";
 import ServicesSection from "./components/ServicesSection";
+import { checkDeliveryPlace, cityAt, findCity, type DeliveryCity } from "./lib/deliveryCities";
+import { showMoment } from "./lib/ethiopianCalendar";
 import { bookingStorageKey, bookingTime, checkBookingTime, ethiopiaTime, readBookingDraft, type Service, type ServiceBookingDraft } from "./lib/services";
-import { packageCartStorageKey, packageOrderRequest, readPackageCart, repricePackageCart, savePackageCart, type PackageCartEntry, type ShopPackage } from "./lib/packages";
+import { addToPackageCart, packageCartStorageKey, packageOrderRequest, readPackageCart, repricePackageCart, savePackageCart, type PackageCartEntry, type ShopPackage } from "./lib/packages";
 const emptyDelivery: DeliveryAddress = {
   recipientName: "",
   phone: "",
@@ -102,8 +108,7 @@ function localDateTimeValue(date: Date) {
 
 export default function Home() {
   const { data: session } = useSession();
-  const { t, lang } = usePreferences();
-  const dateLocale = lang === "am" ? "am-ET" : [];
+  const { t, lang, calendar } = usePreferences();
   const [products, setProducts] = useState<Product[]>([]);
   const [activeCategory, setActiveCategory] = useState("Everything");
   const [onlySale, setOnlySale] = useState(false);
@@ -155,6 +160,15 @@ export default function Home() {
     ...delivery, addressLine1: booking.service.addressLine1, addressLine2: "", city: booking.service.city, region: booking.service.region,
     postalCode: "", country: emptyDelivery.country, latitude: booking.service.latitude, longitude: booking.service.longitude,
   } : delivery), [delivery, booking]);
+  // Where Mesob delivers now; null until loaded (the server checks again).
+  const [cities, setCities] = useState<DeliveryCity[] | null>(null);
+  const place = !booking && cities?.length ? checkDeliveryPlace(cities, delivery.city, typeof delivery.latitude === "number" && typeof delivery.longitude === "number"
+    ? { latitude: delivery.latitude, longitude: delivery.longitude } : null) : null;
+  const placeProblem = place && "error" in place ? place : null;
+  // The only city there is needs no choosing.
+  useEffect(() => {
+    if (cities?.length === 1 && !findCity(cities, delivery.city)) setDelivery((current) => ({ ...current, city: cities[0].name }));
+  }, [cities, delivery.city]);
   const deliveryForm = useFormValidation(orderDelivery, validateDelivery);
   // A song picked from the music cards; with one, the recording is optional.
   const [selectedSong, setSelectedSong] = useState<MusicCard | null>(null);
@@ -199,7 +213,7 @@ export default function Home() {
     return () => { cancelled = true; };
   }, []);
 
-  // Songs from Admin → Music cards, grouped by their word card category.
+  // Songs from Admin → Music cards, in the categories written there.
   const [musicCards, setMusicCards] = useState<MusicCard[]>([]);
   const [songCategory, setSongCategory] = useState("all");
   useEffect(() => {
@@ -213,7 +227,7 @@ export default function Home() {
   const songCategories = useMemo(() => {
     const seen = new Map<string, MusicCategory>();
     for (const song of musicCards) if (song.category && !seen.has(song.category.id)) seen.set(song.category.id, song.category);
-    return [...seen.values()];
+    return [...seen.values()].sort((a, b) => a.order - b.order);
   }, [musicCards]);
   const shownSongs = songCategory === "all"
     ? musicCards
@@ -407,6 +421,10 @@ export default function Home() {
   const bagEmpty = cartItems.length === 0 && packageCart.length === 0;
 
   function loadShippingRates() {
+    void fetch("/api/delivery-cities", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((value: unknown) => { if (Array.isArray(value)) setCities(value as DeliveryCity[]); })
+      .catch(() => undefined);
     void fetch("/api/shipping", { cache: "no-store" })
       .then((response) => (response.ok ? response.json() : null))
       .then((rates: unknown) => { if (isShippingRates(rates)) setShippingRates(rates); })
@@ -493,10 +511,7 @@ export default function Home() {
   }
 
   function addPackage(entry: PackageCartEntry) {
-    const same = packageCart.find((existing) => existing.key === entry.key);
-    persistPackageCart(same
-      ? packageCart.map((existing) => (existing.key === entry.key ? { ...existing, quantity: Math.min(20, existing.quantity + 1) } : existing))
-      : [...packageCart, entry]);
+    persistPackageCart(addToPackageCart(packageCart, entry));
     setNotice(t("{name} added to your bag", { name: t(entry.name) }));
   }
 
@@ -647,6 +662,11 @@ export default function Home() {
     }
     if (!deliveryForm.check(event)) {
       setCheckoutError(t("Please fix the highlighted details."));
+      return;
+    }
+    if (placeProblem) {
+      setCheckoutError(t(placeProblem.error));
+      document.getElementById(placeProblem.field === "pin" ? "delivery-pin" : "delivery-city")?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
     if (!shipping) {
@@ -854,7 +874,6 @@ export default function Home() {
       ...current,
       addressLine1: current.addressLine1.trim() || found.addressLine1.slice(0, limits.addressLine1.max),
       region: current.region.trim() || found.region.slice(0, limits.region.max),
-      city: (current.city.trim() && current.city !== emptyDelivery.city) || !found.city ? current.city : found.city.slice(0, limits.city.max),
     }));
   }
 
@@ -883,7 +902,8 @@ export default function Home() {
 
       {sale && showSaleSlides && (catalogLoading && sale.categories.length > 0
         ? <div className="sale-slides sale-slides-loading tilet-cloth" aria-hidden="true" />
-        : <SaleSlides sale={sale} products={saleProducts} price={price} onShow={(category) => { clearFilters(); chooseCategory(category ?? "Everything"); setOnlySale(true); }} />)}
+        : <SaleSlides sale={sale} products={saleProducts.filter((product) => !product.sellerId)} price={price} onShow={(category) => { clearFilters(); chooseCategory(category ?? "Everything"); setOnlySale(true); }} />)}
+      <HomeSales />
 
       <section className="hero">
         <div className="hero-copy">
@@ -1010,26 +1030,7 @@ export default function Home() {
         ) : (
         <div className="product-grid">
           {shownProducts.map((product, index) => (
-            <article className="product-card" key={product.id}>
-              <div className="product-image" style={{ backgroundColor: product.color }}>
-                <a className="product-image-link" href={`/product/${product.id}`} aria-label={t("View {name}", { name: t(product.name) })}>
-                  <ProductMedia src={product.image} alt={t(product.name)} loading="lazy" video="loop" />
-                </a>
-                {product.tag && <span className="product-tag">{t(product.tag)}</span>}
-                <SaleBadge item={product} />
-                <button
-                  type="button"
-                  className="quick-add"
-                  onClick={() => addToCart(product)}
-                  aria-label={t("Add {name} to bag", { name: t(product.name) })}
-                >+</button>
-                <span className="image-index">{String(index + 1).padStart(2, "0")}</span>
-              </div>
-              <div className="product-details">
-                <div><a className="product-title-link" href={`/product/${product.id}`}><h3>{t(product.name)}</h3></a><span className="product-price">{price(product.price)}{soldByKg(product) && <small className="price-unit"> {t("per kg")}</small>} <RegularPrice item={product} price={price} /></span></div>
-                <p>{t(product.description)}</p>
-              </div>
-            </article>
+            <ProductCard key={product.id} product={product} index={index} onAdd={(item, options) => void addToCart(item, options)} />
           ))}
         </div>
         )}
@@ -1051,6 +1052,8 @@ export default function Home() {
       <PackagesSection products={products} onAdd={addPackage} />
 
       <ServicesSection />
+
+      <SellersSection />
 
       {wordCards.length > 0 && <section className="feelings-section" id="feelings" aria-labelledby="feelings-title">
         <div className="section-heading">
@@ -1104,8 +1107,7 @@ export default function Home() {
                 aria-pressed={songCategory === category.id}
                 onClick={() => setSongCategory(category.id)}
               >
-                {category.symbol && <span aria-hidden="true">{category.symbol} </span>}<span lang="am">የ{category.word}</span>
-                {lang !== "am" && category.meaningEn && <small> · {category.meaningEn}</small>}
+                {categoryName(category, lang)} <small>{musicCards.filter((song) => song.category?.id === category.id).length}</small>
               </button>
             ))}
             {musicCards.some((song) => !song.category) && (
@@ -1117,8 +1119,9 @@ export default function Home() {
           {shownSongs.map((song) => {
             const chosen = selectedSong?.id === song.id;
             return (
-              <article className={`music-card feeling-${song.category?.colour || "green"}${chosen ? " chosen" : ""}`} key={song.id}>
-                {song.category && <span className="music-card-category" lang="am">{song.category.symbol} የ{song.category.word}</span>}
+              <article className={`music-card${chosen ? " chosen" : ""}`} key={song.id}>
+                {song.artistPhoto && <SongPhoto song={song} className="music-card-photo" />}
+                {song.category && <span className="music-card-category">{categoryName(song.category, lang)}</span>}
                 <h3>{song.title}</h3>
                 {song.artist && <p className="music-card-artist">{song.artist}</p>}
                 <SongPlayer src={musicAudioUrl(song)} title={song.title} playLabel={t("Play")} pauseLabel={t("Pause")} />
@@ -1203,7 +1206,7 @@ export default function Home() {
                       <div className="cart-item-info">
                         <h3>{booking.service.name}</h3>
                         <small className="cart-option">{booking.service.businessName} · {booking.forSelf ? t("For me") : t("For someone I love")}</small>
-                        <small className="cart-option">📅 {bookingTime(ethiopiaTime(booking.date, booking.time), lang)}</small>
+                        <small className="cart-option">📅 {bookingTime(ethiopiaTime(booking.date, booking.time), lang, calendar)}</small>
                         <span>{price(booking.service.price)} <RegularPrice item={booking.service} price={price} /></span>
                         <div className="cart-service-actions"><a href={`/services/${booking.service.id}`}>{t("Change")}</a><button type="button" onClick={() => changeBooking(null)}>{t("Remove")}</button></div>
                       </div>
@@ -1264,7 +1267,7 @@ export default function Home() {
                   <span aria-hidden="true">🎀</span>
                   <div>
                     <b>{booking.service.name}</b>
-                    <small>📅 {bookingTime(ethiopiaTime(booking.date, booking.time), lang)}</small>
+                    <small>📅 {bookingTime(ethiopiaTime(booking.date, booking.time), lang, calendar)}</small>
                     <small>📍 {booking.service.businessName}, {booking.service.addressLine1}, {booking.service.city}</small>
                   </div>
                 </div>
@@ -1298,9 +1301,14 @@ export default function Home() {
                   <FieldHint>{pinNeeded ? t("We use it to work out the shipping fee and to find the exact door. We'll fill in the address below where we can.") : t("Helps the delivery person find the exact door. We'll fill in the address below where we can.")}</FieldHint>
                   <LocationPicker
                     value={deliveryPin}
-                    onChange={(point) => setDelivery((current) => ({ ...current, latitude: point?.latitude ?? null, longitude: point?.longitude ?? null }))}
+                    onChange={(point) => setDelivery((current) => ({
+                      ...current, latitude: point?.latitude ?? null, longitude: point?.longitude ?? null,
+                      // The pin says which of our cities it is.
+                      city: (point && cities && cityAt(cities, point)?.name) || current.city,
+                    }))}
                     onAddressFound={fillAddressFromMap}
                   />
+                  {placeProblem?.field === "pin" && <p className="field-error" role="alert">{t(placeProblem.error)}</p>}
                 </div>
                 <label className="field-label full-width">{t("Street address or landmark")}
                   <input {...deliveryField("addressLine1")} autoComplete="shipping address-line1" maxLength={limits.addressLine1.max} placeholder={t("e.g. Bole, near Edna Mall")} />
@@ -1311,8 +1319,15 @@ export default function Home() {
                   <FieldError idPrefix="delivery" name="addressLine2" message={deliveryForm.errors.addressLine2} />
                 </label>
                 <label className="field-label">{t("City")}
-                  <input {...deliveryField("city")} autoComplete="shipping address-level2" maxLength={limits.city.max} />
+                  <select id="delivery-city" value={cities ? findCity(cities, delivery.city)?.name ?? "" : delivery.city} autoComplete="off"
+                    onChange={(event) => setDelivery({ ...delivery, city: event.target.value })} {...deliveryForm.field("city", "delivery")}>
+                    {cities ? <>
+                      {!findCity(cities, delivery.city) && <option value="" disabled>{t("Choose the city")}</option>}
+                      {cities.map((city) => <option key={city.id} value={city.name}>{lang === "am" && city.nameAm ? city.nameAm : city.name}</option>)}
+                    </> : <option value={delivery.city}>{t(delivery.city)}</option>}
+                  </select>
                   <FieldError idPrefix="delivery" name="city" message={deliveryForm.errors.city} />
+                  {cities && <FieldHint>{t("We deliver only in {cities} for now.", { cities: cities.map((city) => (lang === "am" && city.nameAm ? city.nameAm : city.name)).join(", ") })}</FieldHint>}
                 </label>
                 <label className="field-label">{t("Sub-city / region")}
                   <input {...deliveryField("region")} autoComplete="shipping address-level1" maxLength={limits.region.max} placeholder={t("e.g. Bole")} />
@@ -1321,10 +1336,6 @@ export default function Home() {
                 <label className="field-label">{t("Postal code")} <span>{t("OPTIONAL")}</span>
                   <input {...deliveryField("postalCode")} autoComplete="shipping postal-code" maxLength={limits.postalCode.max} />
                   <FieldError idPrefix="delivery" name="postalCode" message={deliveryForm.errors.postalCode} />
-                </label>
-                <label className="field-label">{t("Country")}
-                  <input {...deliveryField("country")} autoComplete="shipping country-name" maxLength={limits.country.max} />
-                  <FieldError idPrefix="delivery" name="country" message={deliveryForm.errors.country} />
                 </label>
                 </>}
               </div>
@@ -1339,7 +1350,7 @@ export default function Home() {
                   <div><b>{[
                     checkoutGift.mediaType ? `${checkoutGift.mediaType === "video" ? t("Video message") : t("Voice message")} · ${checkoutGift.mediaName}` : "",
                     checkoutGift.songTitle ? `♪ ${checkoutGift.songTitle}` : "",
-                  ].filter(Boolean).join(" + ")}</b><small>{t("Opens {date}", { date: new Date(checkoutGift.unlockAt).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" }) })} · {t("we print a QR card for the parcel")}</small></div>
+                  ].filter(Boolean).join(" + ")}</b><small>{t("Opens {date}", { date: showMoment(checkoutGift.unlockAt, lang, calendar) })} · {t("we print a QR card for the parcel")}</small></div>
                   <button type="button" onClick={() => setCheckoutGift(null)}>{t("Remove")}</button>
                 </div>
               ) : (
@@ -1446,9 +1457,9 @@ export default function Home() {
                     <div className="composer-song">
                       <span className="composer-song-label">{t("Send a song")} <small>{t("OPTIONAL")}</small></span>
                       {selectedSong ? (
-                        <div className={`composer-song-chosen feeling-${selectedSong.category?.colour || "green"}`}>
+                        <div className="composer-song-chosen">
                           <div className="composer-song-title">
-                            <span aria-hidden="true">🎶</span>
+                            <SongPhoto song={selectedSong} />
                             <span><b>{selectedSong.title}</b>{selectedSong.artist && <small>{selectedSong.artist}</small>}</span>
                             <button type="button" className="text-button" onClick={() => setSongChooser("pick")}>{t("Change")}</button>
                             <button type="button" className="text-button" onClick={() => chooseSong(null)}>{t("Remove")}</button>
@@ -1489,15 +1500,18 @@ export default function Home() {
                     <FieldError idPrefix="gift" name="media" message={giftForm.errors.media || (formError && !mediaFile ? formError : "")} />
                   </div>
                   <div className="form-pair">
-                    <label className="field-label">{t("Opens on")}
-                      <input type="datetime-local" value={unlockAt} min={localDateTimeValue(new Date())} onChange={(event) => setUnlockAt(event.target.value)} {...giftForm.field("unlockAt", "gift")} />
+                    <DateField label={t("Opens on")} value={unlockAt.slice(0, 10)} min={localDateTimeValue(new Date()).slice(0, 10)} invalid={Boolean(giftForm.errors.unlockAt)} describedBy={giftForm.errors.unlockAt ? "gift-unlockAt-error" : undefined}
+                      onChange={(day) => setUnlockAt(day ? `${day}T${unlockAt.slice(11, 16) || "09:00"}` : "")} />
+                    <div className="field-label">
+                      <label htmlFor="gift-unlock-time">{t("Time")}</label>
+                      <input id="gift-unlock-time" type="time" value={unlockAt.slice(11, 16)} disabled={!unlockAt} onChange={(event) => { if (event.target.value) setUnlockAt(`${unlockAt.slice(0, 10)}T${event.target.value}`); }} />
                       <span className="preset-row">
                         <button type="button" onClick={() => setUnlockAt(unlockPreset("soon"))}>{t("On arrival")}</button>
                         <button type="button" onClick={() => setUnlockAt(unlockPreset("tomorrow"))}>{t("Tomorrow 9:00")}</button>
                         <button type="button" onClick={() => setUnlockAt(unlockPreset("weekend"))}>{t("Saturday")}</button>
                       </span>
                       <FieldError idPrefix="gift" name="unlockAt" message={giftForm.errors.unlockAt} />
-                    </label>
+                    </div>
                   </div>
                   {/* With a service, the checkout asks this about the booking instead. */}
                   {!booking && <label className="notify-recipient">
@@ -1520,7 +1534,7 @@ export default function Home() {
                 <div className="staged-gift-summary">
                   <b>{[gift.mediaName, gift.songTitle ? `♪ ${gift.songTitle}` : ""].filter(Boolean).join(" + ")}</b>
                   <span>{t("For {name}", { name: gift.recipient || delivery.recipientName || t("your recipient") })}</span>
-                  <span>{t("Opens {date}", { date: new Date(gift.unlockAt).toLocaleString(dateLocale, { dateStyle: "medium", timeStyle: "short" }) })}</span>
+                  <span>{t("Opens {date}", { date: showMoment(gift.unlockAt, lang, calendar) })}</span>
                   <span>{booking ? t("They open it at the service, with the QR card on the gift") : gift.notifyRecipient === false ? t("No SMS: it stays a complete surprise") : t("We'll text them when it's on its way, with a link to confirm where to deliver it")}</span>
                 </div>
                 <div className="created-actions">

@@ -155,19 +155,21 @@ export async function sellersForOrders(orderIds: string[], customerId: string): 
   if (!orderIds.length) return sellers;
   const db = getDb();
   const [shops, services, reports] = await Promise.all([
-    db.query<{ order_id: string; owner_id: string; business_name: string; products: { productId: string; name: string; stars: number | null; text: string | null }[] }>(
-      `SELECT sales.order_id::text, sales.owner_id::text, owners.business_name,
+    db.query<{ order_id: string; owner_id: string; business_name: string; page_id: string; products: { productId: string; name: string; stars: number | null; text: string | null }[] }>(
+      `SELECT sales.order_id::text, sales.owner_id::text, owners.business_name, owners.page_id::text,
               json_agg(json_build_object('productId', sales.product_id, 'name', sales.product_name, 'stars', ratings.stars, 'text', ratings.review)
                        ORDER BY sales.product_name) AS products
          FROM shop_sales sales
          JOIN shop_owner_profiles owners ON owners.user_id = sales.owner_id
          LEFT JOIN shop_ratings ratings ON ratings.order_id = sales.order_id AND ratings.product_id = sales.product_id
         WHERE sales.order_id = ANY($1::uuid[])
-        GROUP BY sales.order_id, sales.owner_id, owners.business_name`,
+        GROUP BY sales.order_id, sales.owner_id, owners.business_name, owners.page_id`,
       [orderIds],
     ),
-    db.query<{ order_id: string; owner_id: string; business_name: string }>(
-      "SELECT order_id::text, owner_id::text, business_name FROM service_bookings WHERE order_id = ANY($1::uuid[]) AND owner_id IS NOT NULL",
+    db.query<{ order_id: string; owner_id: string; business_name: string; page_id: string | null }>(
+      `SELECT bookings.order_id::text, bookings.owner_id::text, bookings.business_name, owners.page_id::text
+         FROM service_bookings bookings LEFT JOIN service_owner_profiles owners ON owners.user_id = bookings.owner_id
+        WHERE bookings.order_id = ANY($1::uuid[]) AND bookings.owner_id IS NOT NULL`,
       [orderIds],
     ),
     db.query<{ order_id: string; owner_id: string; status: "open" | "closed"; action: ReportAction | null; admin_note: string | null }>(
@@ -181,11 +183,11 @@ export async function sellersForOrders(orderIds: string[], customerId: string): 
   };
   const add = (orderId: string, seller: OrderSeller) => sellers.set(orderId, [...(sellers.get(orderId) || []), seller]);
   for (const row of services.rows) {
-    add(row.order_id, { ownerId: row.owner_id, kind: "service", businessName: row.business_name, products: [], ...reportOf(row.order_id, row.owner_id) });
+    add(row.order_id, { ownerId: row.owner_id, kind: "service", businessName: row.business_name, ...(row.page_id ? { pageId: row.page_id } : {}), products: [], ...reportOf(row.order_id, row.owner_id) });
   }
   for (const row of shops.rows) {
     add(row.order_id, {
-      ownerId: row.owner_id, kind: "shop", businessName: row.business_name, ...reportOf(row.order_id, row.owner_id),
+      ownerId: row.owner_id, kind: "shop", businessName: row.business_name, pageId: row.page_id, ...reportOf(row.order_id, row.owner_id),
       products: row.products.map((product) => ({
         productId: product.productId, name: product.name,
         ...(product.stars ? { stars: product.stars } : {}), ...(product.text ? { text: product.text } : {}),

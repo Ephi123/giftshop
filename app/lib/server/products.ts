@@ -1,6 +1,11 @@
-import { percentOff, putOnSale, type HolidaySale } from "../holidaySale";
-import { readGiftFit } from "../giftFinder";
-import type { Product } from "../shop";
+import type { PoolClient } from "pg";
+import { percentOff, putOnSale, type ActiveSale } from "../holidaySale";
+import { checkGiftFit, everyone, readGiftFit, type GiftFit } from "../giftFinder";
+import { isGifSource, isUploadedFile, isUploadedMedia } from "../productMedia";
+import { isProduct, type Product } from "../shop";
+import { quantityStep } from "../units";
+import { firstError, hasErrors, validateProduct } from "../validation";
+import { storePhotos } from "./storage";
 
 export const productSelectQuery = `
   SELECT p.id::text AS id, p.name, p.category_id::text AS category_id, categories.name AS category, p.price::float8 AS price,
@@ -8,6 +13,7 @@ export const productSelectQuery = `
          p.stock_quantity::float8 AS "stockQuantity", p.created_at AS "createdAt",
          p.sale_unit, p.unit_step::float8 AS unit_step,
          (SELECT business_name FROM shop_owner_profiles WHERE user_id = p.owner_id) AS seller,
+         (SELECT page_id::text FROM shop_owner_profiles WHERE user_id = p.owner_id) AS seller_id,
          (SELECT json_build_object('average', round(avg(ratings.stars), 1)::float8, 'count', count(*)) FROM shop_ratings ratings
            WHERE ratings.product_id = p.id AND NOT ratings.hidden HAVING count(*) > 0) AS rating,
          COALESCE((
@@ -59,12 +65,105 @@ export function mapProductRecord(row: Record<string, unknown>): Product {
     ...(Array.isArray(row.colors) && row.colors.length ? { colors: row.colors } : {}),
     ...(Array.isArray(row.sizes) && row.sizes.length ? { sizes: row.sizes } : {}),
     ...(typeof row.seller === "string" ? { seller: row.seller } : {}),
+    ...(typeof row.seller_id === "string" ? { sellerId: row.seller_id } : {}),
     ...(row.rating && typeof row.rating === "object" ? { rating: row.rating as { average: number; count: number } } : {}),
   };
 }
 
 /** A product as customers see it: at the sale price while its category is on sale. */
-export function mapProductForShop(row: Record<string, unknown>, sale: HolidaySale | null): Product {
+export function mapProductForShop(row: Record<string, unknown>, sale: ActiveSale | null): Product {
   const product = mapProductRecord(row);
   return putOnSale(product, percentOff(sale, product.id, String(row.category_id)));
 }
+
+/**
+ * Checks a product from the product form; the admin's products and the shop owners' pass the same
+ * checks. fit is null when it wasn't sent.
+ */
+export function checkProductInput(input: unknown): { product: Product; fit: GiftFit | null } | { error: string } {
+  // Says what is wrong with the ages, instead of "details are invalid".
+  const checkedFit = typeof input === "object" && input !== null && "fit" in input ? checkGiftFit(input.fit) : null;
+  if (checkedFit && "error" in checkedFit) return { error: checkedFit.error };
+  if (!isProduct(input)) return { error: "Product details or stock quantity are invalid." };
+  const product = input;
+  const errors = validateProduct({
+    name: product.name,
+    category: product.category,
+    price: product.price,
+    stockQuantity: product.stockQuantity ?? "",
+    saleUnit: product.saleUnit === "kg" ? "kg" : "piece",
+    description: product.description,
+    image: product.image,
+    galleryUrls: (product.gallery || []).filter((image) => !isUploadedMedia(image)),
+    colors: product.colors || [],
+    sizes: product.sizes || [],
+    tag: product.tag || "",
+  });
+  if (!/^#[0-9a-f]{6}$/i.test(product.color)) errors.tag ||= "Choose a valid image background colour.";
+  if ((product.gallery || []).some((image) => !isUploadedMedia(image) && !/^https?:\/\//i.test(image))) {
+    errors.gallery ||= "Each gallery image must be a full https:// link or an uploaded photo, GIF or video.";
+  }
+  if (product.animation && !(isUploadedFile(product.animation) && isGifSource(product.animation))) {
+    errors.gallery ||= "The product's GIF isn't valid. Please save the product again.";
+  }
+  if (hasErrors(errors)) return { error: firstError(errors) };
+  if (typeof product.stockQuantity !== "number" || !product.image.trim()) {
+    return { error: "Add a main picture and how many are in stock." };
+  }
+  return { product, fit: checkedFit?.fit ?? null };
+}
+
+/** Every picture of a product: the main ones, and each colour's. */
+export const productPictures = (product: Product) =>
+  [product.image, ...(product.gallery || []), ...(product.colors || []).flatMap((color) => color.images || [])].filter(Boolean);
+
+/** New photos go to cloud storage (when it is set up); web links and saved ones stay as they are. */
+export async function storeProductPictures(product: Product): Promise<Product> {
+  // A picture used twice (the main one and a colour's) is stored once.
+  const pictures = Array.from(new Set(productPictures(product)));
+  const addresses = await storePhotos(pictures, "products");
+  const stored = new Map(pictures.map((picture, index) => [picture, addresses[index]]));
+  const at = (picture: string) => stored.get(picture) ?? picture;
+  return {
+    ...product,
+    image: at(product.image),
+    gallery: Array.from(new Set(product.gallery || [])).filter((picture) => picture && picture !== product.image).map(at),
+    colors: (product.colors || []).map((color) => ({ name: color.name.trim(), hex: color.hex, images: Array.from(new Set(color.images || [])).map(at) })),
+  };
+}
+
+/** Saves a product's pictures, colours (each with its own pictures) and sizes, in place of the old ones. */
+export async function saveProductOptions(client: PoolClient, productId: string, product: Product) {
+  await client.query("DELETE FROM product_images WHERE product_id = $1", [productId]);
+  await client.query("DELETE FROM product_color_options WHERE product_id = $1", [productId]);
+  await client.query("DELETE FROM product_size_options WHERE product_id = $1", [productId]);
+  const addPictures = async (images: string[], colorId: string | null) => {
+    for (const [position, image] of images.entries()) {
+      await client.query(
+        `INSERT INTO product_images (product_id, color_option_id, image_url, position, is_primary)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [productId, colorId, image, position, position === 0],
+      );
+    }
+  };
+  await addPictures([product.image, ...(product.gallery || [])], null);
+  for (const [position, option] of (product.colors || []).entries()) {
+    const color = await client.query<{ id: string }>(
+      `INSERT INTO product_color_options (product_id, name, swatch_hex, position)
+       VALUES ($1, $2, $3, $4) RETURNING id`,
+      [productId, option.name, option.hex, position],
+    );
+    await addPictures(option.images || [], color.rows[0].id);
+  }
+  for (const [position, size] of (product.sizes || []).entries()) {
+    await client.query("INSERT INTO product_size_options (product_id, name, position) VALUES ($1, $2, $3)", [productId, size, position]);
+  }
+}
+
+/** Everything about a product except its stock, as one text: two that are equal look the same to customers. */
+export const productFingerprint = (product: Product) => JSON.stringify([
+  product.name.trim(), product.description.trim(), product.price, product.saleUnit === "kg" ? quantityStep(product) : "piece",
+  product.image, product.gallery || [], product.animation || "", product.color.toLowerCase(), product.tag?.trim() || "",
+  (product.colors || []).map((color) => [color.name, color.hex.toLowerCase(), color.images || []]),
+  product.sizes || [], readGiftFit(product.fit ?? everyone),
+]);

@@ -28,6 +28,7 @@ const KEEP = [
   "hero-slide",         // product photos with their own background colours
   "viz",                // sales charts: dark colours chosen and validated by hand
   "modal-backdrop",    // the dim layer behind pop-ups stays dark
+  "::backdrop", "data-network", // the same for the Share window, and the networks' own colours
   "admin-needs button.waiting b", // the red count on what waits for the admin stays red with white
   "song-play-button",   // white play icon on the woven band's green, which stays
 ];

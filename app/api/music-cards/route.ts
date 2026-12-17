@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "../../lib/server/access";
 import { ensureSchema, getDb } from "../../lib/server/db";
-import { mapMusicCard, musicCardSelect } from "../../lib/server/musicCards";
+import { mapMusicCard, musicCardSelect, storeArtistPhoto } from "../../lib/server/musicCards";
 import { parseMusicAudio, validateMusicCard } from "../../lib/musicCards";
 import { songSeconds, trimSong } from "../../lib/server/audioTrim";
 import { newKey, putFile, storageEnabled } from "../../lib/server/storage";
@@ -61,18 +61,20 @@ export async function POST(request: Request) {
     await ensureSchema();
     const db = getDb();
     if (card.categoryId) {
-      const category = await db.query("SELECT 1 FROM word_cards WHERE id = $1", [card.categoryId]);
+      const category = await db.query("SELECT 1 FROM music_categories WHERE id = $1", [card.categoryId]);
       if (!category.rowCount) return NextResponse.json({ error: "That category no longer exists. Choose another." }, { status: 400 });
     }
+    const artistPhoto = await storeArtistPhoto(card.artistPhoto);
+    if (artistPhoto === null) return NextResponse.json({ error: "This picture can't be used. Choose another one." }, { status: 400 });
     // With Cloudflare R2 set up, the song goes there (public) and only its key stays here.
     const audioKey = storageEnabled() ? await putFile("public", newKey("songs", half.contentType), half.data, half.contentType) : null;
     const inserted = await db.query<{ id: string }>(
-      `INSERT INTO music_cards (title, artist, word_card_id, lyrics, note, is_active, audio_content_type,
-                                audio_file_name, audio_data, audio_storage_key, audio_size_bytes, audio_seconds, original_seconds, clip_start_seconds, sort_order)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, (SELECT COALESCE(MAX(sort_order), 0) + 10 FROM music_cards))
+      `INSERT INTO music_cards (title, artist, category_id, lyrics, note, is_active, audio_content_type,
+                                audio_file_name, audio_data, audio_storage_key, audio_size_bytes, audio_seconds, original_seconds, clip_start_seconds, artist_photo, sort_order)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, (SELECT COALESCE(MAX(sort_order), 0) + 10 FROM music_cards))
        RETURNING id::text`,
       [card.title, card.artist, card.categoryId, card.lyrics, card.note, card.active,
-        half.contentType, fileName, audioKey ? null : half.data, audioKey, half.data.length, half.seconds, half.originalSeconds, half.start],
+        half.contentType, fileName, audioKey ? null : half.data, audioKey, half.data.length, half.seconds, half.originalSeconds, half.start, artistPhoto || null],
     );
     const saved = await db.query(`${musicCardSelect} WHERE music_cards.id = $1`, [inserted.rows[0].id]);
     return NextResponse.json(mapMusicCard(saved.rows[0] as Record<string, unknown>), { status: 201 });

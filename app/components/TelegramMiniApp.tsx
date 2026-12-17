@@ -1,8 +1,9 @@
 "use client";
 
-import { signIn, useSession } from "next-auth/react";
+import { getSession, signIn, useSession } from "next-auth/react";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { dashboardFor } from "../lib/afterSignIn";
 import { openedInTelegram } from "../lib/telegram";
 
 // Inside Telegram: loads Telegram's Mini App script, opens the shop full height, matches
@@ -14,6 +15,7 @@ type TelegramWebApp = {
   initData?: string;
   ready(): void;
   expand(): void;
+  openTelegramLink?(url: string): void;
   setHeaderColor?(color: string): void;
   setBackgroundColor?(color: string): void;
   BackButton: { show(): void; hide(): void; onClick(callback: () => void): void; offClick(callback: () => void): void };
@@ -66,8 +68,14 @@ export default function TelegramMiniApp() {
       return;
     }
     void signIn("telegram", { initData: app.initData, create: "0", redirect: false })
-      .then((result) => {
-        if (result && !result.error) window.location.reload();
+      .then(async (result) => {
+        if (!result || result.error) return;
+        // Staff who opened the shop's front page go to their dashboard; a link from a
+        // notification stays on its page.
+        const session = window.location.pathname === "/" ? await getSession() : null;
+        const dashboard = dashboardFor(session?.user?.roles ?? []);
+        if (dashboard) window.location.replace(dashboard);
+        else window.location.reload();
       })
       .catch(() => undefined);
   }, [app, status]);

@@ -1,8 +1,7 @@
 import { limits } from "./validation";
-import type { WordCardColour } from "./wordCards";
 
-// Music cards: songs admins add (Admin → Music cards), grouped by the word cards
-// (ፍቅር, ናፍቆት, …) as their categories. Customers play a song on the shop and send
+// Music cards: songs admins add (Admin → Music cards), in categories the admin writes, with
+// the musician's picture. Customers play a song on the shop and send
 // it with their gift; the recipient hears it and reads its lyrics after opening.
 // `note` is the words that go on the gift note with the song.
 // Only a clip of each song is kept, at most half of it, picked by the admin (see
@@ -10,16 +9,32 @@ import type { WordCardColour } from "./wordCards";
 
 export type MusicCategory = {
   id: string;
-  word: string;
-  symbol: string;
-  colour: WordCardColour;
-  meaningEn: string;
-  meaningAm: string;
+  name: string;
+  /** Empty: the English name shows in Amharic too. */
+  nameAm: string;
+  /** Its place among the categories. */
+  order: number;
 };
+
+/** The category's name in the reader's language. */
+export const categoryName = (category: MusicCategory, lang: string) => (lang === "am" && category.nameAm ? category.nameAm : category.name);
+
+export const musicCategoryLimit = 40;
+
+export function checkMusicCategory(value: unknown): { category: Pick<MusicCategory, "name" | "nameAm"> } | { error: string } {
+  const raw = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  const word = (field: unknown) => (typeof field === "string" ? field.replace(/\s+/g, " ").trim() : "");
+  const name = word(raw.name), nameAm = word(raw.nameAm);
+  if (!name) return { error: "Write the category's name." };
+  if ([...name].length > musicCategoryLimit || [...nameAm].length > musicCategoryLimit) return { error: `Keep the name under ${musicCategoryLimit} characters.` };
+  return { category: { name, nameAm } };
+}
 
 export type MusicCardInput = {
   title: string;
   artist: string;
+  /** The musician's picture; empty: none. */
+  artistPhoto: string;
   categoryId: string | null;
   lyrics: string;
   note: string;
@@ -62,6 +77,7 @@ export const musicWholeAudioAccept = "audio/*,.mp3,.wav,.m4a,.aac,.ogg,.webm,.fl
 export const emptyMusicCard: MusicCardInput = {
   title: "",
   artist: "",
+  artistPhoto: "",
   categoryId: null,
   lyrics: "",
   note: "",
@@ -82,6 +98,7 @@ export function validateMusicCard(value: unknown): { card: MusicCardInput } | { 
   const card: MusicCardInput = {
     title: text(input.title),
     artist: text(input.artist),
+    artistPhoto: text(input.artistPhoto),
     categoryId: text(input.categoryId) || null,
     lyrics: typeof input.lyrics === "string" ? input.lyrics.replace(/\r\n/g, "\n").trim() : "",
     note: text(input.note),
@@ -90,6 +107,9 @@ export function validateMusicCard(value: unknown): { card: MusicCardInput } | { 
   if (!card.title) return { error: "Give the song a title." };
   if ([...card.title].length > musicCardLimits.title) return { error: `Keep the title under ${musicCardLimits.title} characters.` };
   if ([...card.artist].length > musicCardLimits.artist) return { error: `Keep the artist under ${musicCardLimits.artist} characters.` };
+  if (card.artistPhoto && (card.artistPhoto.length > 700_000 || !/^(data:image\/jpeg;base64,[a-z0-9+/]+=*|https:\/\/[^\s"'<>]+)$/i.test(card.artistPhoto))) {
+    return { error: "This picture can't be used. Choose another one." };
+  }
   if ([...card.lyrics].length > musicCardLimits.lyrics) return { error: `Keep the lyrics under ${musicCardLimits.lyrics} characters.` };
   if ([...card.note].length > musicCardLimits.note) return { error: `Keep the gift note words under ${musicCardLimits.note} characters.` };
   if (card.categoryId && !isUuid(card.categoryId)) return { error: "Choose a category from the list." };

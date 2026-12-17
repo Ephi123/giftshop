@@ -2,9 +2,11 @@
 
 import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from "react";
 import { readApiError } from "../components/form";
-import SongPlayer from "../components/SongPlayer";
+import PictureField from "../components/PictureField";
+import SongPlayer, { SongPhoto } from "../components/SongPlayer";
 import ClipChooser, { type Clip } from "./ClipChooser";
 import LyricsSync from "./LyricsSync";
+import MusicCategoriesAdmin from "./MusicCategoriesAdmin";
 import {
   emptyMusicCard,
   isMusicCard,
@@ -14,12 +16,11 @@ import {
   musicCardLimits,
   type MusicCard,
   type MusicCardInput,
+  type MusicCategory,
 } from "../lib/musicCards";
-import { isWordCard, type WordCard } from "../lib/wordCards";
 
-// Admin → Music cards: songs customers can send with a gift, grouped by the word
-// cards (ፍቅር, ናፍቆት, …) as categories. Each song has its lyrics and the words
-// that go on the gift note.
+// Admin → Music cards: songs customers can send with a gift, in categories the admin writes, with
+// the musician's picture. Each song has its lyrics and the words that go on the gift note.
 
 function clock(seconds: number) {
   const whole = Math.round(seconds);
@@ -32,7 +33,7 @@ function formatSize(bytes: number) {
 
 export default function MusicCardsAdmin() {
   const [songs, setSongs] = useState<MusicCard[]>([]);
-  const [categories, setCategories] = useState<WordCard[]>([]);
+  const [categories, setCategories] = useState<MusicCategory[]>([]);
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState<MusicCardInput>(emptyMusicCard);
   const [editing, setEditing] = useState<MusicCard | null>(null);
@@ -50,17 +51,15 @@ export default function MusicCardsAdmin() {
 
   const load = useCallback(async () => {
     try {
-      const [songResponse, cardResponse] = await Promise.all([
+      const [songResponse, categoryResponse] = await Promise.all([
         fetch("/api/music-cards?admin=1", { cache: "no-store" }),
-        fetch("/api/word-cards?admin=1", { cache: "no-store" }),
+        fetch("/api/music-categories", { cache: "no-store" }),
       ]);
       if (!songResponse.ok) throw new Error(await readApiError(songResponse, "The songs could not be loaded."));
       const songResult: unknown = await songResponse.json();
       setSongs(Array.isArray(songResult) ? songResult.filter(isMusicCard) : []);
-      if (cardResponse.ok) {
-        const cardResult: unknown = await cardResponse.json();
-        setCategories(Array.isArray(cardResult) ? cardResult.filter(isWordCard) : []);
-      }
+      if (!categoryResponse.ok) throw new Error(await readApiError(categoryResponse, "The categories could not be loaded."));
+      setCategories(await categoryResponse.json() as MusicCategory[]);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The songs could not be loaded.");
     } finally {
@@ -72,7 +71,13 @@ export default function MusicCardsAdmin() {
   useEffect(() => () => { if (audio?.preview) URL.revokeObjectURL(audio.preview); }, [audio]);
 
   const set = <K extends keyof MusicCardInput>(key: K, value: MusicCardInput[K]) => setDraft((card) => ({ ...card, [key]: value }));
-  const category = categories.find((card) => card.id === draft.categoryId);
+
+  /** The same musician's picture from another song, so it is uploaded only once. */
+  function reusePhoto() {
+    const artist = draft.artist.trim().toLowerCase();
+    const known = artist && !draft.artistPhoto && songs.find((song) => song.artistPhoto && song.artist.trim().toLowerCase() === artist);
+    if (known) set("artistPhoto", known.artistPhoto);
+  }
 
   function scrollToEditor() {
     document.getElementById("music-card-editor")?.scrollIntoView({ behavior: "smooth" });
@@ -92,7 +97,7 @@ export default function MusicCardsAdmin() {
   function edit(song: MusicCard) {
     setSyncing(false);
     setEditing(song);
-    setDraft({ title: song.title, artist: song.artist, categoryId: song.categoryId, lyrics: song.lyrics, note: song.note, active: song.active });
+    setDraft({ title: song.title, artist: song.artist, artistPhoto: song.artistPhoto, categoryId: song.categoryId, lyrics: song.lyrics, note: song.note, active: song.active });
     setAudio(null);
     setKeepWhole(false);
     setError("");
@@ -170,7 +175,7 @@ export default function MusicCardsAdmin() {
     try {
       await request(`/api/music-cards/${song.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ title: song.title, artist: song.artist, categoryId: song.categoryId, lyrics: song.lyrics, note: song.note, active: !song.active }),
+        body: JSON.stringify({ title: song.title, artist: song.artist, artistPhoto: song.artistPhoto, categoryId: song.categoryId, lyrics: song.lyrics, note: song.note, active: !song.active }),
       }, "The song could not be changed.");
       setNotice(song.active ? `“${song.title}” is hidden from the shop. Gifts already sent with it still play it.` : `“${song.title}” is on the shop again.`);
       await load();
@@ -211,7 +216,7 @@ export default function MusicCardsAdmin() {
         <div>
           <p className="eyebrow">Songs for the gift message</p>
           <h2>Music cards</h2>
-          <p>Songs customers can play on the shop and send with their gift, with the lyrics and the words for the gift note. The word cards are the categories.</p>
+          <p>Songs customers can play on the shop and send with their gift, with the lyrics and the words for the gift note. Customers choose them by the categories you write below.</p>
         </div>
         <button type="button" className="button button-dark" onClick={startNew}>Add a song <span>+</span></button>
       </div>
@@ -221,6 +226,12 @@ export default function MusicCardsAdmin() {
       {error && <p className="portal-error" role="alert">{error}</p>}
       {notice && <p className="admin-notice" role="status">{notice}</p>}
 
+      <MusicCategoriesAdmin
+        categories={categories}
+        counts={new Map(categories.map((category) => [category.id, songs.filter((song) => song.categoryId === category.id).length]))}
+        onChanged={load}
+      />
+
       <div className="admin-products-layout">
         <div className="admin-product-list">
           {songs.length > 0 && (
@@ -228,7 +239,7 @@ export default function MusicCardsAdmin() {
               <button type="button" className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>All ({songs.length})</button>
               {usedCategories.map((card) => (
                 <button type="button" key={card.id} className={filter === card.id ? "active" : ""} onClick={() => setFilter(card.id)}>
-                  <span lang="am">{card.word}</span> ({songs.filter((song) => song.categoryId === card.id).length})
+                  {card.name} ({songs.filter((song) => song.categoryId === card.id).length})
                 </button>
               ))}
               {songs.some((song) => !song.categoryId) && (
@@ -240,10 +251,10 @@ export default function MusicCardsAdmin() {
           {!loading && songs.length === 0 && <p className="word-card-empty">No songs yet. The music section is hidden on the shop until you add one.</p>}
           {shown.map((song, index) => (
             <article className={`admin-product-row word-card-row music-card-row${song.active ? "" : " hidden-card"}`} key={song.id}>
-              <span className={`word-card-swatch feeling-${song.category?.colour || "green"}`} aria-hidden="true">♪</span>
+              <SongPhoto song={song} />
               <div className="admin-product-info">
                 <span>
-                  {song.category ? <span lang="am">{song.category.word}</span> : "No category"}
+                  {song.category ? song.category.name : "No category"}
                   {song.giftCount ? ` · Sent ${song.giftCount}×` : ""}{song.active ? "" : " · Hidden"}
                 </span>
                 <h3>{song.title}</h3>
@@ -302,25 +313,28 @@ export default function MusicCardsAdmin() {
               <input value={draft.title} onChange={(event) => set("title", event.target.value)} maxLength={musicCardLimits.title} placeholder="Song title" required />
             </label>
             <label className="field-label">Artist <span>OPTIONAL</span>
-              <input value={draft.artist} onChange={(event) => set("artist", event.target.value)} maxLength={musicCardLimits.artist} placeholder="Artist name" />
+              <input value={draft.artist} onChange={(event) => set("artist", event.target.value)} onBlur={reusePhoto} maxLength={musicCardLimits.artist} placeholder="Artist name" />
             </label>
           </div>
+
+          <div className="field-label">The musician&apos;s picture <span>OPTIONAL</span></div>
+          <PictureField value={draft.artistPhoto} label="Add a picture" onChange={(picture) => set("artistPhoto", picture)} onError={setError} />
+          <small className="word-card-count">Customers see it on the music card. Use a picture you have the right to show.</small>
 
           <label className="field-label">Category
             <select value={draft.categoryId || ""} onChange={(event) => set("categoryId", event.target.value || null)}>
               <option value="">No category</option>
               {categories.map((card) => (
-                <option value={card.id} key={card.id}>{card.word}{card.meaningEn ? ` · ${card.meaningEn}` : ""}{card.active ? "" : " (hidden card)"}</option>
+                <option value={card.id} key={card.id}>{card.name}{card.nameAm ? ` · ${card.nameAm}` : ""}</option>
               ))}
             </select>
-            <small className="word-card-count">The categories are your word cards. Add more in Admin → Word cards.</small>
+            <small className="word-card-count">Write more in “Music categories” above.</small>
           </label>
 
           <label className="field-label">Words for the gift note <span>OPTIONAL</span>
             <textarea value={draft.note} onChange={(event) => set("note", event.target.value)} maxLength={musicCardLimits.note} rows={3} lang="am" placeholder="ይህ ዘፈን ላንተ/ላንቺ ነው።" />
             <small className="word-card-count">
               {[...draft.note].length}/{musicCardLimits.note} · Put on the gift note when a customer picks this song; they can change them.
-              {category && draft.note !== category.note && <> <button type="button" className="text-button" onClick={() => set("note", category.note)}>Use the <span lang="am">{category.word}</span> card&apos;s words</button></>}
             </small>
           </label>
 

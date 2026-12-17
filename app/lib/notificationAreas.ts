@@ -6,6 +6,8 @@ import type { AdminArea } from "./adminAccess";
 
 export const adminEventAreas: Record<string, readonly AdminArea[]> = {
   product_submitted: ["shops"],
+  package_submitted: ["shops"],
+  owner_sale_saved: ["settings"],
   shop_documents_submitted: ["shops"],
   shop_withdrawal_requested: ["shops"],
   shop_policy_agreed: ["shops"],

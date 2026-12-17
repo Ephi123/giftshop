@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { checkService } from "../../../lib/services";
 import { requireServiceOwner } from "../../../lib/server/serviceOwnerAccess";
-import { listOwnerServices, loadServiceSale, saveService } from "../../../lib/server/services";
+import { listOwnerServices, saveService } from "../../../lib/server/services";
+import { loadOwnerSale } from "../../../lib/server/ownSales";
 import { papersAccepted } from "../../../lib/server/trust";
 import { policyAgreed, policyNeeded } from "../../../lib/server/sellerPolicy";
 
@@ -11,8 +12,8 @@ export async function GET() {
   const access = await requireServiceOwner();
   if (!access.ok) return access.response;
   try {
-    const [services, sale] = await Promise.all([listOwnerServices(access.ownerId), loadServiceSale(access.ownerId)]);
-    return NextResponse.json({ businessName: access.businessName, serviceType: access.serviceType, services, sale }, { headers: { "Cache-Control": "no-store" } });
+    const [services, offer] = await Promise.all([listOwnerServices(access.ownerId), loadOwnerSale(access.ownerId, "service")]);
+    return NextResponse.json({ businessName: access.businessName, serviceType: access.serviceType, services, offer }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("[mesbo] Owner services could not be loaded:", error instanceof Error ? error.message : error);
     return NextResponse.json({ error: "Your services could not be loaded." }, { status: 500 });

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "../../../lib/server/access";
 import { ensureSchema, getDb } from "../../../lib/server/db";
-import { mapMusicCard, musicCardSelect } from "../../../lib/server/musicCards";
+import { mapMusicCard, musicCardSelect, storeArtistPhoto } from "../../../lib/server/musicCards";
 import { parseMusicAudio, validateMusicCard } from "../../../lib/musicCards";
 import { songSeconds, trimSong } from "../../../lib/server/audioTrim";
 import { deleteFile, newKey, putFile, storageEnabled } from "../../../lib/server/storage";
@@ -67,10 +67,12 @@ export async function PATCH(request: Request, context: Context) {
   if (trimmed && "error" in trimmed) return NextResponse.json({ error: trimmed.error }, { status: 400 });
   try {
     if (card.categoryId) {
-      const category = await db.query("SELECT 1 FROM word_cards WHERE id = $1", [card.categoryId]);
+      const category = await db.query("SELECT 1 FROM music_categories WHERE id = $1", [card.categoryId]);
       if (!category.rowCount) return NextResponse.json({ error: "That category no longer exists. Choose another." }, { status: 400 });
     }
-    const values: unknown[] = [id, card.title, card.artist, card.categoryId, card.lyrics, card.note, card.active];
+    const artistPhoto = await storeArtistPhoto(card.artistPhoto);
+    if (artistPhoto === null) return NextResponse.json({ error: "This picture can't be used. Choose another one." }, { status: 400 });
+    const values: unknown[] = [id, card.title, card.artist, card.categoryId, card.lyrics, card.note, card.active, artistPhoto || null];
     let audioSql = "";
     let oldAudioKey: string | null = null;
     if (newAudio) {
@@ -84,12 +86,12 @@ export async function PATCH(request: Request, context: Context) {
       const before = await db.query<{ audio_storage_key: string | null }>("SELECT audio_storage_key FROM music_cards WHERE id = $1", [id]);
       oldAudioKey = before.rows[0]?.audio_storage_key ?? null;
       values.push(half.contentType, fileName, audioKey ? null : half.data, audioKey, half.data.length, half.seconds, half.originalSeconds, half.start);
-      audioSql = `, audio_content_type = $8, audio_file_name = $9, audio_data = $10, audio_storage_key = $11, audio_size_bytes = $12,
-              audio_seconds = $13, original_seconds = $14, clip_start_seconds = $15, audio_updated_at = now()`;
+      audioSql = `, audio_content_type = $9, audio_file_name = $10, audio_data = $11, audio_storage_key = $12, audio_size_bytes = $13,
+              audio_seconds = $14, original_seconds = $15, clip_start_seconds = $16, audio_updated_at = now()`;
     }
     const updated = await db.query(
       `UPDATE music_cards
-          SET title = $2, artist = $3, word_card_id = $4, lyrics = $5, note = $6, is_active = $7, updated_at = now()${audioSql}
+          SET title = $2, artist = $3, category_id = $4, lyrics = $5, note = $6, is_active = $7, artist_photo = $8, updated_at = now()${audioSql}
         WHERE id = $1`,
       values,
     );

@@ -7,7 +7,9 @@ export type NotificationPlace = "customer" | "admin" | "shop_owner" | "service_o
 const shopTabs: Record<string, string> = {
   shop_sale: "dashboard", shop_rated: "dashboard", owner_warned: "dashboard", account_status: "dashboard", owner_updated: "dashboard",
   product_reviewed: "products", product_hidden: "products", product_sold_out: "products", fees_changed: "products",
-  withdrawal_decided: "money",
+  package_reviewed: "packages",
+  shop_page_cleared: "page",
+  withdrawal_decided: "money", withdrawal_requested: "money",
   documents_reviewed: "papers",
 };
 
@@ -15,11 +17,13 @@ const serviceTabs: Record<string, string> = {
   service_booked: "bookings", service_gift_arrived: "bookings", service_done: "bookings", service_rated: "bookings",
   owner_warned: "bookings", account_status: "bookings", owner_updated: "bookings",
   service_reviewed: "services", service_hidden: "services", rating_hidden: "services", fees_changed: "services",
-  withdrawal_decided: "money",
+  service_page_cleared: "page",
+  withdrawal_decided: "money", withdrawal_requested: "money",
   documents_reviewed: "papers",
 };
 
 const adminTabs: Record<string, string> = {
+  package_submitted: "shop-owners", owner_sale_saved: "holiday-sale",
   product_submitted: "shop-owners", shop_documents_submitted: "shop-owners", shop_policy_agreed: "shop-owners",
   shop_id_flagged: "shop-owners", shop_sold_out: "shop-owners",
   service_submitted: "services", service_documents_submitted: "services", service_policy_agreed: "services", service_id_flagged: "services",

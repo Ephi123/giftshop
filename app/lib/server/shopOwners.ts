@@ -2,13 +2,16 @@ import type { Pool, PoolClient } from "pg";
 import { NextResponse } from "next/server";
 import {
   defaultShopFees, shopLimits, type OwnerProduct, type ShopBalance, type ShopDashboard, type ShopFees, type ShopProductForReview,
-  type ShopProductInput, type ShopWithdrawal,
+  type ShopWithdrawal,
 } from "../shopOwners";
-import { formatPrice } from "../shop";
+import { isUploadedFile } from "../productMedia";
+import { formatPrice, type Product } from "../shop";
+import { lineTotal, quantityStep, roundQuantity } from "../units";
 import { requireRoles } from "./access";
 import { ensureSchema, getDb } from "./db";
 import { loadBalance } from "./withdrawals";
-import { isPublicFileUrl, storePhotos } from "./storage";
+import { mapProductRecord, productFingerprint, productPictures, productSelectQuery, saveProductOptions, storeProductPictures } from "./products";
+import { isPublicFileUrl } from "./storage";
 
 type Db = Pool | PoolClient;
 
@@ -69,6 +72,16 @@ export async function syncShown(db: Db, ownerId: string, productId?: string) {
       WHERE owner_id = $1 AND ($2::uuid IS NULL OR id = $2::uuid)`,
     [ownerId, productId ?? null],
   );
+  // Their packages follow the same rule.
+  await db.query(
+    `UPDATE packages SET is_active = (
+        packages.owner_active AND packages.approved_at IS NOT NULL
+        AND EXISTS (SELECT 1 FROM shop_owner_profiles owners JOIN app_users users ON users.id = owners.user_id
+                     WHERE owners.user_id = packages.owner_id AND owners.active AND owners.documents_status = 'approved'
+                       AND users.account_status = 'active'))
+      WHERE owner_id = $1`,
+    [ownerId],
+  );
 }
 
 const reviewOf = (row: { approved_at: Date | null; review_note: string | null }) =>
@@ -79,6 +92,13 @@ const images = `COALESCE((SELECT json_agg(image_url ORDER BY position) FROM prod
 
 // What counts as sold: orders that were paid, or placed to pay on delivery.
 const counted = "orders.payment_status IN ('paid', 'unpaid')";
+
+/** Products with all their pictures, colours and sizes, by id. */
+async function loadDetails(ids: string[]): Promise<Map<string, Product>> {
+  if (!ids.length) return new Map();
+  const result = await getDb().query<Record<string, unknown>>(`${productSelectQuery} WHERE p.id = ANY($1::uuid[])`, [ids]);
+  return new Map(result.rows.map((row) => [String(row.id), mapProductRecord(row)]));
+}
 
 export async function listOwnerProducts(ownerId: string): Promise<OwnerProduct[]> {
   const result = await getDb().query<{
@@ -93,63 +113,62 @@ export async function listOwnerProducts(ownerId: string): Promise<OwnerProduct[]
        FROM products WHERE owner_id = $1 AND removed_at IS NULL ORDER BY created_at DESC`,
     [ownerId],
   );
+  const details = await loadDetails(result.rows.map((row) => row.id));
   return result.rows.map((row) => ({
     id: row.id, name: row.name, description: row.description, price: Number(row.owner_price), customerPrice: Number(row.price),
-    stock: Number(row.stock), images: row.images, isActive: row.owner_active, hiddenByAdmin: row.hidden_by_admin,
+    stock: Number(row.stock), images: row.images, details: { ...details.get(row.id)!, price: Number(row.owner_price) }, isActive: row.owner_active, hiddenByAdmin: row.hidden_by_admin,
     review: reviewOf(row), reviewNote: row.review_note, sold: Number(row.sold),
   }));
 }
 
 /** Adds a product, or changes the owner's own one. Says what is wrong, or "". */
-export async function saveOwnerProduct(ownerId: string, categoryId: string, input: ShopProductInput, id?: string): Promise<string> {
-  // Photos sent back are ours already; new ones go to cloud storage (when it is set up).
-  if (input.images.some((image) => !image.startsWith("data:") && !isPublicFileUrl(image))) return "Add your photos again.";
-  const product = { ...input, images: await storePhotos(input.images, "products") };
+export async function saveOwnerProduct(ownerId: string, categoryId: string, input: Product, isActive: boolean, id?: string): Promise<string> {
+  // Pictures sent back are ours already; new ones go to cloud storage (when it is set up). Links to
+  // other websites aren't taken: what they show could change after Mesob approved the product.
+  if (productPictures(input).some((image) => !image.startsWith("data:") && !isUploadedFile(image) && !isPublicFileUrl(image))) return "Add your photos again.";
+  const product = await storeProductPictures(input);
   const client = await getDb().connect();
   try {
     await client.query("BEGIN");
     // Customers see the owner's own price; Mesob's charge is added once on the whole bag.
-    const price = product.price;
+    const values = [
+      product.name.trim(), product.description.trim(), product.price, product.stockQuantity, isActive, product.color, product.tag?.trim() || null,
+      product.saleUnit === "kg" ? "kg" : "piece", product.saleUnit === "kg" ? quantityStep(product) : 1, product.animation || null, product.fit ?? null,
+    ];
     let productId = id;
     let submitted = true;
     if (!productId) {
       const created = await client.query<{ id: string }>(
-        `INSERT INTO products (category_id, name, description, price, owner_price, stock_quantity, owner_id, owner_active, approved_at, is_active)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL, false) RETURNING id::text`,
-        [categoryId, product.name, product.description, price, product.price, product.stock, ownerId, product.isActive],
+        `INSERT INTO products (name, description, price, owner_price, stock_quantity, owner_active, background_color, tag, sale_unit, unit_step,
+                               animation, gift_fit, category_id, owner_id, approved_at, is_active)
+         VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULL, false) RETURNING id::text`,
+        [...values, categoryId, ownerId],
       );
       productId = created.rows[0].id;
     } else {
-      const current = await client.query<{ name: string; description: string; owner_price: number; images: string[] }>(
-        `SELECT name, description, owner_price::float8 AS owner_price, ${images} AS images
-           FROM products WHERE id = $1 AND owner_id = $2 AND removed_at IS NULL FOR UPDATE`,
+      const locked = await client.query<{ owner_price: number }>(
+        "SELECT owner_price::float8 AS owner_price FROM products WHERE id = $1 AND owner_id = $2 AND removed_at IS NULL FOR UPDATE",
         [productId, ownerId],
       );
-      const row = current.rows[0];
-      if (!row) {
+      if (!locked.rows[0]) {
         await client.query("ROLLBACK");
         return "This product no longer exists.";
       }
-      // Stock and showing it are the owner's to change; anything customers read is checked again.
-      submitted = row.name !== product.name || row.description !== product.description || Number(row.owner_price) !== product.price
-        || JSON.stringify(row.images) !== JSON.stringify(product.images);
+      const current = await client.query<Record<string, unknown>>(`${productSelectQuery} WHERE p.id = $1`, [productId]);
+      // Stock and showing it are the owner's to change; anything customers read or see is checked again.
+      submitted = productFingerprint({ ...mapProductRecord(current.rows[0]), price: locked.rows[0].owner_price }) !== productFingerprint(product);
       await client.query(
-        `UPDATE products SET name = $3, description = $4, owner_price = $5, price = $6, stock_quantity = $7, owner_active = $8,
-                updated_at = CASE WHEN $9 THEN now() ELSE updated_at END,
-                approved_at = CASE WHEN $9 THEN NULL ELSE approved_at END,
-                review_note = CASE WHEN $9 THEN NULL ELSE review_note END
-          WHERE id = $1 AND owner_id = $2`,
-        [productId, ownerId, product.name, product.description, product.price, price, product.stock, product.isActive, submitted],
+        `UPDATE products SET name = $1, description = $2, price = $3, owner_price = $3, stock_quantity = $4, owner_active = $5,
+                background_color = $6, tag = $7, sale_unit = $8, unit_step = $9, animation = $10, gift_fit = COALESCE($11, gift_fit),
+                updated_at = CASE WHEN $14 THEN now() ELSE updated_at END,
+                approved_at = CASE WHEN $14 THEN NULL ELSE approved_at END,
+                review_note = CASE WHEN $14 THEN NULL ELSE review_note END
+          WHERE id = $12 AND owner_id = $13`,
+        [...values, productId, ownerId, submitted],
       );
     }
     if (submitted) {
-      await client.query("DELETE FROM product_images WHERE product_id = $1", [productId]);
-      for (const [position, image] of product.images.entries()) {
-        await client.query(
-          "INSERT INTO product_images (product_id, image_url, position, is_primary) VALUES ($1, $2, $3, $4)",
-          [productId, image, position, position === 0],
-        );
-      }
+      await saveProductOptions(client, productId, product);
       await client.query(
         `INSERT INTO user_notifications (recipient_role, event_type, message)
          SELECT 'admin', 'product_submitted', business_name || $2 FROM shop_owner_profiles WHERE user_id = $1`,
@@ -171,7 +190,8 @@ export async function saveOwnerProduct(ownerId: string, categoryId: string, inpu
 export async function updateOwnerProduct(ownerId: string, id: string, change: { stock?: number; isActive?: boolean }): Promise<boolean> {
   const result = await getDb().query(
     `UPDATE products SET stock_quantity = COALESCE($3, stock_quantity), owner_active = COALESCE($4, owner_active)
-      WHERE id = $1 AND owner_id = $2 AND removed_at IS NULL`,
+      WHERE id = $1 AND owner_id = $2 AND removed_at IS NULL
+        AND ($3::numeric IS NULL OR sale_unit = 'kg' OR $3::numeric = trunc($3::numeric))`,
     [id, ownerId, change.stock ?? null, change.isActive ?? null],
   );
   if (!result.rowCount) return false;
@@ -207,9 +227,10 @@ export async function listShopProductsForReview(): Promise<ShopProductForReview[
       WHERE products.removed_at IS NULL AND products.approved_at IS NULL AND products.review_note IS NULL AND owners.active
       ORDER BY products.updated_at`,
   );
+  const details = await loadDetails(result.rows.map((row) => row.id));
   return result.rows.map((row) => ({
     id: row.id, name: row.name, description: row.description, price: Number(row.owner_price), customerPrice: Number(row.price),
-    stock: Number(row.stock), images: row.images, businessName: row.business_name, ownerName: row.owner_name,
+    stock: Number(row.stock), images: row.images, details: { ...details.get(row.id)!, price: Number(row.owner_price) }, businessName: row.business_name, ownerName: row.owner_name,
     ownerPhone: row.owner_phone || "", category: row.category, changed: row.was_approved, updatedAt: row.updated_at.toISOString(),
     papersOk: row.documents_status === "approved",
   }));
@@ -253,25 +274,59 @@ export async function reviewShopProduct(id: string, version: Date, answer: { app
   }
 }
 
+type Priced = { price: number; regularPrice?: number };
+type SoldPackage = {
+  price: number;
+  quantity: number;
+  /** "custom": put together by the customer. */
+  from: "owner" | "mesob" | "custom";
+  contents: { productId: string; quantity: number }[];
+};
+type Sold = Map<string, { quantity: number; amount: number }>;
+
+/**
+ * What each product in an order sold for, as its seller counts it. On its own or in a customer's own
+ * package: the price paid. In a shop owner's package: its part of the package's price, shared by the
+ * products' usual prices. In one of Mesob's packages: the usual price, because that discount is Mesob's.
+ */
+export function soldProducts(items: { productId: string; quantity: number }[], packages: SoldPackage[], products: Map<string, Priced>): Sold {
+  const sold: Sold = new Map();
+  const add = (productId: string, quantity: number, amount: number) => {
+    const before = sold.get(productId) ?? { quantity: 0, amount: 0 };
+    sold.set(productId, { quantity: roundQuantity(before.quantity + quantity), amount: before.amount + amount });
+  };
+  const paid = (id: string, quantity: number) => lineTotal(products.get(id)?.price ?? 0, quantity);
+  const usual = (id: string, quantity: number) => lineTotal(products.get(id)?.regularPrice ?? products.get(id)?.price ?? 0, quantity);
+  for (const item of items) add(item.productId, item.quantity, paid(item.productId, item.quantity));
+  for (const pkg of packages) {
+    const worth = pkg.contents.reduce((sum, line) => sum + usual(line.productId, line.quantity), 0);
+    for (const { productId, quantity } of pkg.contents) {
+      const each = pkg.from === "custom" ? paid(productId, quantity)
+        : pkg.from === "mesob" ? usual(productId, quantity)
+        : pkg.price * usual(productId, quantity) / worth;
+      add(productId, quantity * pkg.quantity, each * pkg.quantity);
+    }
+  }
+  return sold;
+}
+
 /**
  * Keeps what each shop owner earns from an order: every product of theirs in it, on its own or in a package.
  * chargeShare: Mesob's service charge on the bag as a share of its products' total (0.06 = 6%); each
  * sale's customer price carries its part, so Mesob's part of every sale still shows in Admin.
  */
-export async function recordShopSales(client: PoolClient, orderId: string, quantities: Map<string, number>, chargeShare = 0) {
-  if (!quantities.size) return;
-  const ids = [...quantities.keys()];
-  const owned = await client.query<{ id: string; owner_id: string; name: string; owner_price: number; price: number }>(
-    `SELECT id::text, owner_id::text, name, owner_price::float8 AS owner_price, price::float8 AS price
-       FROM products WHERE id = ANY($1::uuid[]) AND owner_id IS NOT NULL`,
-    [ids],
+export async function recordShopSales(client: PoolClient, orderId: string, sold: Sold, chargeShare = 0) {
+  if (!sold.size) return;
+  const owned = await client.query<{ id: string; owner_id: string; name: string }>(
+    "SELECT id::text, owner_id::text, name FROM products WHERE id = ANY($1::uuid[]) AND owner_id IS NOT NULL",
+    [[...sold.keys()]],
   );
   for (const product of owned.rows) {
+    const { quantity, amount } = sold.get(product.id)!;
     await client.query(
       `INSERT INTO shop_sales (order_id, product_id, owner_id, product_name, quantity, owner_price, customer_price)
        VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [orderId, product.id, product.owner_id, product.name, quantities.get(product.id), product.owner_price,
-        Math.round(product.owner_price * (1 + chargeShare) * 100) / 100],
+      [orderId, product.id, product.owner_id, product.name, quantity, amount / quantity, amount * (1 + chargeShare) / quantity],
     );
   }
 }

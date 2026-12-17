@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from "pg";
 import { formatGiftCode } from "../giftCode";
 import { publicSiteUrl } from "../giftLink";
 import { salePrice } from "../holidaySale";
-import { bookingTime, type OwnerService, type Service, type ServiceForReview, type ServiceInput, type ServiceRating, type ServiceSale } from "../services";
+import { bookingTime, type OwnerService, type Service, type ServiceForReview, type ServiceInput, type ServiceRating } from "../services";
 import { bagServiceCharge, defaultShopFees, type ShopFees } from "../shopOwners";
 import { getDb } from "./db";
 import { newGiftCode } from "./giftCode";
@@ -17,7 +17,7 @@ type ServiceRow = {
   id: string; name: string; description: string; price: number; images: string[];
   address_line_1: string; city: string; region: string; latitude: number; longitude: number;
   open_days: number[]; open_from: string; open_to: string; duration_minutes: number | null;
-  includes: { id: string; name: string }[] | null; product_ids: string[]; business_name: string; service_type: string;
+  includes: { id: string; name: string }[] | null; product_ids: string[]; business_name: string; page_id: string; service_type: string;
   is_active: boolean; hidden_by_admin: boolean; approved: boolean; review_note: string | null; updated_at: Date;
   sale: { name: string; nameAm: string; percent: number; endsOn: string } | null;
   rating: { average: number; count: number } | null;
@@ -42,7 +42,7 @@ const toService = (row: ServiceRow): Service => ({
   images: row.images,
   addressLine1: row.address_line_1, city: row.city, region: row.region, latitude: row.latitude, longitude: row.longitude,
   openDays: row.open_days, openFrom: row.open_from, openTo: row.open_to, durationMinutes: row.duration_minutes,
-  includes: row.includes || [], productIds: row.product_ids || [], businessName: row.business_name, serviceType: row.service_type,
+  includes: row.includes || [], productIds: row.product_ids || [], businessName: row.business_name, sellerId: row.page_id, serviceType: row.service_type,
 });
 
 // Photos are kept in the database, so lists carry only the main one.
@@ -60,7 +60,7 @@ const columns = (images: string) => `services.id::text, services.name, services.
       AND (sales.service_ids = '{}' OR services.id = ANY(sales.service_ids))) AS sale,
   (SELECT json_build_object('average', round(avg(rated.stars), 1), 'count', count(*)) FROM service_bookings rated
     WHERE rated.service_id = services.id AND rated.stars IS NOT NULL AND NOT rated.review_hidden HAVING count(*) > 0) AS rating,
-  owners.business_name, owners.service_type`;
+  owners.business_name, owners.page_id::text, owners.service_type`;
 
 const bookable = `services.removed_at IS NULL AND services.is_active AND NOT services.hidden_by_admin AND services.approved_at IS NOT NULL
   AND owners.active AND owners.documents_status = 'approved' AND users.account_status = 'active'
@@ -70,10 +70,11 @@ const tables = `services
   JOIN service_owner_profiles owners ON owners.user_id = services.owner_id
   JOIN app_users users ON users.id = services.owner_id`;
 
-/** What customers can book, newest first, with the main photo unless it isn't needed. */
-export async function listServices({ photos = true } = {}): Promise<Service[]> {
+/** What customers can book (from one owner, or from all), newest first, with the main photo unless it isn't needed. */
+export async function listServices({ photos = true, ownerId = null }: { photos?: boolean; ownerId?: string | null } = {}): Promise<Service[]> {
   const result = await getDb().query<ServiceRow>(
-    `SELECT ${columns(photos ? "services.images[1:1]" : "'{}'::text[]")} FROM ${tables} WHERE ${bookable} ORDER BY services.created_at DESC`,
+    `SELECT ${columns(photos ? "services.images[1:1]" : "'{}'::text[]")} FROM ${tables} WHERE ${bookable} AND ($1::uuid IS NULL OR services.owner_id = $1::uuid) ORDER BY services.created_at DESC`,
+    [ownerId],
   );
   return result.rows.map(toService);
 }
@@ -164,36 +165,6 @@ export async function listReviews(serviceId: string): Promise<ServiceRating[]> {
   return result.rows.map((row) => ({
     name: firstName(row.recipient_name), stars: row.stars, text: row.review || "", ratedAt: row.rated_at.toISOString(),
   }));
-}
-
-/** The owner's sale as they saved it, running or not; null before the first one. */
-export async function loadServiceSale(ownerId: string): Promise<ServiceSale | null> {
-  const result = await getDb().query<ServiceSale>(
-    `SELECT name, name_am AS "nameAm", percent, to_char(starts_on, 'YYYY-MM-DD') AS "startsOn", to_char(ends_on, 'YYYY-MM-DD') AS "endsOn",
-            enabled, service_ids::text[] AS "serviceIds" FROM service_sales WHERE owner_id = $1`,
-    [ownerId],
-  );
-  return result.rows[0] ?? null;
-}
-
-/** Saves the owner's sale. Says what is wrong, or "". */
-export async function saveServiceSale(ownerId: string, sale: ServiceSale): Promise<string> {
-  if (sale.serviceIds.length) {
-    const own = await getDb().query("SELECT 1 FROM services WHERE owner_id = $1 AND removed_at IS NULL AND id = ANY($2::uuid[])", [ownerId, sale.serviceIds]);
-    if (own.rowCount !== sale.serviceIds.length) return "Choose the services on sale again.";
-  }
-  await getDb().query(
-    `INSERT INTO service_sales (owner_id, name, name_am, percent, starts_on, ends_on, enabled, service_ids)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid[])
-     ON CONFLICT (owner_id) DO UPDATE SET name = $2, name_am = $3, percent = $4, starts_on = $5, ends_on = $6, enabled = $7,
-       service_ids = $8::uuid[], updated_at = now()`,
-    [ownerId, sale.name, sale.nameAm, sale.percent, sale.startsOn, sale.endsOn, sale.enabled, sale.serviceIds],
-  );
-  return "";
-}
-
-export async function removeServiceSale(ownerId: string): Promise<void> {
-  await getDb().query("DELETE FROM service_sales WHERE owner_id = $1", [ownerId]);
 }
 
 /** Adds a service, or changes the owner's own one. Says what is wrong, or "". */

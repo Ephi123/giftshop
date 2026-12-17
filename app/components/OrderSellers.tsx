@@ -4,6 +4,7 @@ import { type FormEvent, useState } from "react";
 import { usePreferences } from "./Preferences";
 import { readApiError } from "./form";
 import { Stars } from "./ServiceRating";
+import { sellerLink } from "../lib/sellers";
 import { reportReasons, trustLimits, type OrderSeller, type ReportReason } from "../lib/trust";
 
 // On the customer's order: rate each shop owner's product once it is delivered, and report a
@@ -146,6 +147,7 @@ export default function OrderSellers({ orderId, sellers, delivered, placed }: { 
       {sellers.map((seller) => (
         <div className="order-seller" key={`${seller.kind}-${seller.ownerId}`}>
           <p className="eyebrow">{seller.kind === "shop" ? t("Sold by {name}", { name: seller.businessName }) : t("Service by {name}", { name: seller.businessName })}</p>
+          {seller.pageId && <a className="order-seller-link" href={sellerLink(seller.pageId)}>{t("See everything from {name}", { name: seller.businessName })} →</a>}
           {seller.kind === "shop" && delivered && seller.products.length > 0 && (
             <ul className="seller-rates">{seller.products.map((product) => <RateProduct key={product.productId} orderId={orderId} product={product} />)}</ul>
           )}

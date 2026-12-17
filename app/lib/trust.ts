@@ -39,6 +39,8 @@ export type OrderSeller = {
   ownerId: string;
   kind: "shop" | "service";
   businessName: string;
+  /** Their public page, while the account exists. */
+  pageId?: string;
   report?: { status: "open" | "closed"; action?: ReportAction; note?: string };
   /** Shop owners' products in the order, with the customer's rating of each. */
   products: { productId: string; name: string; stars?: number; text?: string }[];

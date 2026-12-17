@@ -3,14 +3,8 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "../../lib/server/access";
 import { ensureSchema, getDb } from "../../lib/server/db";
 import { loadActiveSale } from "../../lib/server/holidaySale";
-import { mapProductForShop, productSelectQuery } from "../../lib/server/products";
-import { isProduct } from "../../lib/shop";
-import { checkGiftFit } from "../../lib/giftFinder";
-import { isGifSource, isUploadedFile, isUploadedMedia } from "../../lib/productMedia";
-import { firstError, hasErrors, validateProduct } from "../../lib/validation";
-import type { Product } from "../../lib/shop";
+import { checkProductInput, mapProductForShop, productSelectQuery, saveProductOptions, storeProductPictures } from "../../lib/server/products";
 import { quantityStep } from "../../lib/units";
-import { storePhotos } from "../../lib/server/storage";
 
 export async function GET(request: Request) {
   const adminView = new URL(request.url).searchParams.get("admin") === "1";
@@ -38,8 +32,8 @@ export async function POST(request: Request) {
   const access = await requireAdmin("catalog");
   if (!access.ok) return access.response;
   const length = Number(request.headers.get("content-length") || 0);
-  if (length > 5_000_000) {
-    return NextResponse.json({ error: "Product image data is too large." }, { status: 413 });
+  if (length > 10_000_000) {
+    return NextResponse.json({ error: "These photos are too large together. Remove some, or save now and add the rest with Edit." }, { status: 413 });
   }
 
   let input: unknown;
@@ -48,48 +42,13 @@ export async function POST(request: Request) {
   } catch {
     return NextResponse.json({ error: "Product data must be valid JSON." }, { status: 400 });
   }
-  // Says what is wrong with the ages, instead of "details are invalid".
-  const checkedFit = typeof input === "object" && input !== null && "fit" in input ? checkGiftFit(input.fit) : null;
-  if (checkedFit && "error" in checkedFit) return NextResponse.json({ error: checkedFit.error }, { status: 400 });
-  if (!isProduct(input)) {
-    return NextResponse.json({ error: "Product details or stock quantity are invalid." }, { status: 400 });
-  }
-  const product = input as Product;
-  const productErrors = validateProduct({
-    name: product.name,
-    category: product.category,
-    price: product.price,
-    stockQuantity: product.stockQuantity ?? "",
-    saleUnit: product.saleUnit === "kg" ? "kg" : "piece",
-    description: product.description,
-    image: product.image,
-    galleryUrls: (product.gallery || []).filter((image) => !isUploadedMedia(image)),
-    colors: product.colors || [],
-    sizes: product.sizes || [],
-    tag: product.tag || "",
-  });
-  if (!/^#[0-9a-f]{6}$/i.test(product.color)) productErrors.tag ||= "Choose a valid image background colour.";
-  if ((product.gallery || []).some((image) => !isUploadedMedia(image) && !/^https?:\/\//i.test(image))) {
-    productErrors.gallery ||= "Each gallery image must be a full https:// link or an uploaded photo, GIF or video.";
-  }
-  if (product.animation && !(isUploadedFile(product.animation) && isGifSource(product.animation))) {
-    productErrors.gallery ||= "The product's GIF isn't valid. Please save the product again.";
-  }
-  if (hasErrors(productErrors)) {
-    return NextResponse.json({ error: firstError(productErrors) }, { status: 400 });
-  }
-  if (
-    typeof product.stockQuantity !== "number" ||
-    (product.saleUnit !== "kg" && !Number.isInteger(product.stockQuantity)) ||
-    product.stockQuantity < 0 ||
-    !product.image.trim()
-  ) {
-    return NextResponse.json({ error: "A primary image and nonnegative stock quantity are required." }, { status: 400 });
-  }
+  const checked = checkProductInput(input);
+  if ("error" in checked) return NextResponse.json({ error: checked.error }, { status: 400 });
 
   await ensureSchema();
   const client = await getDb().connect();
   try {
+    const product = await storeProductPictures(checked.product);
     await client.query("BEGIN");
     const category = await client.query<{ id: string }>(
       `INSERT INTO categories (name, slug)
@@ -139,47 +98,11 @@ export async function POST(request: Request) {
         product.saleUnit === "kg" ? "kg" : "piece",
         product.saleUnit === "kg" ? quantityStep(product) : 1,
         product.animation || null,
-        checkedFit?.fit ?? null,
+        checked.fit,
       ],
     );
 
-    await client.query("DELETE FROM product_images WHERE product_id = $1", [productId]);
-    await client.query("DELETE FROM product_color_options WHERE product_id = $1", [productId]);
-    await client.query("DELETE FROM product_size_options WHERE product_id = $1", [productId]);
-
-    // New photos go to cloud storage (when it is set up); web links and saved ones stay as they are.
-    const baseImages = await storePhotos(Array.from(new Set([product.image, ...(product.gallery || [])])).filter(Boolean), "products");
-    for (const [position, image] of baseImages.entries()) {
-      await client.query(
-        `INSERT INTO product_images (product_id, image_url, position, is_primary)
-         VALUES ($1, $2, $3, $4)`,
-        [productId, image, position, position === 0],
-      );
-    }
-
-    for (const [position, option] of (product.colors || []).entries()) {
-      const color = await client.query<{ id: string }>(
-        `INSERT INTO product_color_options (product_id, name, swatch_hex, position)
-         VALUES ($1, $2, $3, $4) RETURNING id`,
-        [productId, option.name, option.hex, position],
-      );
-      const colorId = color.rows[0]?.id;
-      if (!colorId) throw new Error("Product color could not be saved.");
-      for (const [imagePosition, image] of (await storePhotos(option.images || [], "products")).entries()) {
-        await client.query(
-          `INSERT INTO product_images
-             (product_id, color_option_id, image_url, position, is_primary)
-           VALUES ($1, $2, $3, $4, $5)`,
-          [productId, colorId, image, imagePosition, imagePosition === 0],
-        );
-      }
-    }
-    for (const [position, size] of (product.sizes || []).entries()) {
-      await client.query(
-        "INSERT INTO product_size_options (product_id, name, position) VALUES ($1, $2, $3)",
-        [productId, size, position],
-      );
-    }
+    await saveProductOptions(client, productId, product);
     await client.query("COMMIT");
     return NextResponse.json({ id: productId }, { status: 201 });
   } catch {

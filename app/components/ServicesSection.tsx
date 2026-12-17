@@ -4,24 +4,27 @@ import { useEffect, useState } from "react";
 import { usePreferences } from "./Preferences";
 import { RegularPrice, SaleBadge } from "./SalePrice";
 import { RatingMark } from "./ServiceRating";
+import ShareButton from "./ShareButton";
 import { usePricing } from "../lib/usePricing";
+import { sellerLink } from "../lib/sellers";
 import { compareServiceTypes, serviceTypeIcon, servicesLink, type Service } from "../lib/services";
 
-/** A service or service package, as a link to its page. */
-export function ServiceCard({ service }: { service: Service }) {
+/** A service or service package, as a link to its page; its owner's name leads to theirs. */
+export function ServiceCard({ service, showSeller = true }: { service: Service; showSeller?: boolean }) {
   const { t } = usePreferences();
   const { price } = usePricing();
   return (
-    <a className="package-card service-card" href={`/services/${service.id}`}>
+    <article className="package-card service-card">
       <div className="package-card-image">
         <img src={service.images[0]} alt="" loading="lazy" />
         <span className="product-tag">{service.includes.length > 0 ? `🎁 ${t("Package")}` : t(service.serviceType)}</span>
         <SaleBadge item={service} />
+        <ShareButton compact kind="service" id={service.id} name={service.name} price={price(service.price)} />
       </div>
       <div className="package-card-body">
-        <h3>{service.name}</h3>
+        <h3><a className="service-card-link" href={`/services/${service.id}`}>{service.name}</a></h3>
         <RatingMark rating={service.rating} />
-        <p className="service-card-place">{service.businessName} · 📍 {service.region}, {service.city}</p>
+        <p className="service-card-place">{showSeller && <>{service.sellerId ? <a className="service-card-seller" href={sellerLink(service.sellerId)}>{service.businessName}</a> : service.businessName} · </>}📍 {service.region}, {service.city}</p>
         {service.includes.length > 0
           ? <ul className="package-contents">{service.includes.map((part) => <li key={part.id}>{part.name}</li>)}</ul>
           : <p className="package-card-description service-card-text">{service.description}</p>}
@@ -30,7 +33,7 @@ export function ServiceCard({ service }: { service: Service }) {
           <span className="service-card-go">{t("Book it")} →</span>
         </div>
       </div>
-    </a>
+    </article>
   );
 }
 

@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import SongPlayer from "./SongPlayer";
+import SongPlayer, { SongPhoto } from "./SongPlayer";
 import { readApiError } from "./form";
-import { musicAudioUrl, type MusicCard } from "../lib/musicCards";
+import { categoryName, musicAudioUrl, type MusicCard } from "../lib/musicCards";
 
 // Song suggestions for a gift note. The pop-up (SongSuggestPopup) asks as soon as the
 // customer finishes the note; this panel under the note lets them ask again after
@@ -65,11 +65,12 @@ export function SuggestionCards({ items, selectedId, lang, t, onChoose }: CardsP
       {items.map(({ suggestion, song }) => {
         const reason = lang === "am" ? suggestion.reasonAm || suggestion.reasonEn : suggestion.reasonEn || suggestion.reasonAm;
         return (
-          <div key={song.id} className={`song-suggestion feeling-${song.category?.colour || "green"}${song.id === selectedId ? " chosen" : ""}`}>
+          <div key={song.id} className={`song-suggestion${song.id === selectedId ? " chosen" : ""}`}>
             <div className="song-option-head">
+              <SongPhoto song={song} />
               <div>
                 <b>{song.title}</b>
-                <small>{[song.artist, song.category ? `${song.category.symbol} የ${song.category.word}` : ""].filter(Boolean).join(" · ")}</small>
+                <small>{[song.artist, song.category ? categoryName(song.category, lang) : ""].filter(Boolean).join(" · ")}</small>
               </div>
               <button type="button" className="button button-dark song-option-choose" onClick={() => onChoose(song)}>
                 {song.id === selectedId ? t("Chosen ✓") : t("Choose")}

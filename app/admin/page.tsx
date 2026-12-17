@@ -8,8 +8,8 @@ import SiteHeader from "../components/SiteHeader";
 import GiftQrCard from "../components/GiftQrCard";
 import WordCardsAdmin from "./WordCardsAdmin";
 import MusicCardsAdmin from "./MusicCardsAdmin";
-import GiftFitFields from "./GiftFitFields";
-import { checkGiftFit, describeGiftFit, everyone, type GiftFit } from "../lib/giftFinder";
+import ProductForm from "../components/ProductForm";
+import { describeGiftFit } from "../lib/giftFinder";
 import PackagesAdmin from "./PackagesAdmin";
 import AdminSales from "./AdminSales";
 import OwnerSales from "./OwnerSales";
@@ -22,12 +22,8 @@ import ShopOwnersAdmin from "./ShopOwnersAdmin";
 import ReportsAdmin from "./ReportsAdmin";
 import { bookingTime } from "../lib/services";
 import ProductMedia from "../components/ProductMedia";
-import ProductPictures, { MAX_VIEWS, pictureFileTypes } from "./ProductPictures";
-import { uploadPicture } from "./uploadPicture";
-import { useTurnGif } from "./useTurnGif";
-import { isUploadedFile, isUploadedMedia, isVideoSource } from "../lib/productMedia";
 import OrderTracking from "../components/OrderTracking";
-import { CharacterCount, FieldError, FieldHint, PasswordInput, PasswordStrengthMeter, SubmitButton, useFormValidation } from "../components/form";
+import { FieldError, PasswordInput, PasswordStrengthMeter, SubmitButton, readApiError, useFormValidation } from "../components/form";
 import {
   firstError,
   hasErrors,
@@ -48,27 +44,6 @@ import type { OrderStatus, Product, ProductColor, ShopOrder } from "../lib/shop"
 import { adminAreas, canAdmin, isFullAdmin, type AdminArea } from "../lib/adminAccess";
 import { formatQuantity, lineTotal, quantityStep, roundQuantity, soldByKg } from "../lib/units";
 import { notificationLink, notificationPlace } from "../lib/notificationLinks";
-
-type ProductDraft = {
-  name: string;
-  category: string;
-  price: string;
-  stockQuantity: string;
-  /** "kg": price is per kg and stock is in kg. */
-  saleUnit: "piece" | "kg";
-  /** Step customers buy in, for kg products: "0.25", "0.5" or "1". */
-  unitStep: string;
-  description: string;
-  image: string;
-  color: string;
-  tag: string;
-  /** Who it is a good gift for. */
-  fit: GiftFit;
-  /** Pictures from other sides. */
-  views: string[];
-  colors: ProductColor[];
-  sizes: string;
-};
 
 type OrderDraft = {
   status: Exclude<OrderStatus, "Delivered">;
@@ -99,32 +74,15 @@ type UserAction = "reset-password" | "suspend" | "restore" | "delete";
 // The admin bell's icons: what kind of news it is.
 const adminIcons: Record<string, string> = {
   order_placed: "✳", order_status_updated: "→", delivery_completed: "✓", gift_opened: "♥", gift_replied: "✉", service_done: "🎀",
-  product_submitted: "🛍", service_submitted: "🎀", shop_documents_submitted: "📄", service_documents_submitted: "📄", documents_submitted: "📄",
+  product_submitted: "🛍", package_submitted: "🧺", owner_sale_saved: "🏷", service_submitted: "🎀", shop_documents_submitted: "📄", service_documents_submitted: "📄", documents_submitted: "📄",
   shop_withdrawal_requested: "💸", service_withdrawal_requested: "💸", withdrawal_requested: "💸",
   shop_policy_agreed: "✍", service_policy_agreed: "✍", shop_id_flagged: "⚠", service_id_flagged: "⚠",
   shop_rating_low: "☆", service_rating_low: "☆", shop_sold_out: "📦", owner_reported: "⚑",
 };
 
 type AdminNotification = { id: string; orderId: string | null; eventType?: string; forRole?: string | null; message: string; createdAt: string; readAt: string | null };
-const emptyDraft: ProductDraft = {
-  name: "",
-  category: "",
-  price: "",
-  stockQuantity: "",
-  saleUnit: "piece",
-  unitStep: "1",
-  description: "",
-  image: "",
-  color: "#e8e9df",
-  tag: "",
-  fit: everyone,
-  views: [],
-  colors: [],
-  sizes: "",
-};
 const emptyDeliveryAccount: DeliveryAccountDraft = { name: "", email: "", phone: "", password: "" };
 
-const maxProductImageCharacters = 2_000_000;
 const productsPerPage = 8;
 const usersPerPage = 10;
 type AdminTab = "orders" | "products" | "packages" | "services" | "shop-owners" | "withdrawals" | "reports" | "delivery" | "users" | "sales" | "shipping" | "holiday-sale" | "cards" | "music";
@@ -132,41 +90,6 @@ type AdminTab = "orders" | "products" | "packages" | "services" | "shop-owners" 
 const tabArea: Record<AdminTab, AdminArea> = {orders:"orders", products:"catalog", packages:"catalog", services:"services", "shop-owners":"shops", withdrawals:"shops", reports:"reports", delivery:"orders", users:"users", sales:"sales", shipping:"settings", "holiday-sale":"settings", cards:"catalog", music:"catalog"};
 
 const statuses: Exclude<OrderStatus, "Delivered">[] = ["Placed", "Processing", "Shipped"];
-
-function draftFromProduct(product: Product): ProductDraft {
-  return {
-    name: product.name,
-    category: product.category,
-    price: String(product.price),
-    stockQuantity: String(getProductStock(product)),
-    saleUnit: soldByKg(product) ? "kg" : "piece",
-    unitStep: String(quantityStep(product)),
-    description: product.description,
-    image: product.image,
-    color: product.color,
-    tag: product.tag || "",
-    fit: product.fit ?? everyone,
-    views: product.gallery || [],
-    colors: product.colors?.map((option) => ({
-      ...option,
-      ...(option.images ? { images: [...option.images] } : {}),
-    })) || [],
-    sizes: product.sizes?.join(", ") || "",
-  };
-}
-
-function isHttpUrl(value: string) {
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" || url.protocol === "http:";
-  } catch {
-    return false;
-  }
-}
-
-function isImageSource(value: string) {
-  return isHttpUrl(value) || isUploadedFile(value) || /^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(value);
-}
 
 export default function AdminPage() {
   const { data: session, status: authStatus } = useSession();
@@ -229,40 +152,18 @@ export default function AdminPage() {
   // Orders whose live tracking panel is open.
   const [trackingOpen, setTrackingOpen] = useState<Record<string, boolean>>({});
   const [editingId, setEditingId] = useState("");
-  const [draft, setDraft] = useState<ProductDraft>(emptyDraft);
+  // A new key empties the form after a product is saved.
+  const [formRound, setFormRound] = useState(0);
   const editedProduct = products.find((product) => product.id === editingId);
-  const turnGif = useTurnGif(
-    [draft.image, ...draft.views],
-    editedProduct ? { pictures: [editedProduct.image, ...(editedProduct.gallery || [])], animation: editedProduct.animation } : null,
-  );
-  const [uploadingImages, setUploadingImages] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [notifications, setNotifications] = useState<AdminNotification[]>([]);
   const [deliveryAccount, setDeliveryAccount] = useState<DeliveryAccountDraft>(emptyDeliveryAccount);
   const [creatingDeliveryAccount, setCreatingDeliveryAccount] = useState(false);
-  const [savingProduct, setSavingProduct] = useState(false);
   const [savingOrderId, setSavingOrderId] = useState("");
   const [orderErrors, setOrderErrors] = useState<Record<string, FieldErrors<OrderUpdateFields>>>({});
   const [userErrors, setUserErrors] = useState<Record<string, string>>({});
   const [orderFilter, setOrderFilter] = useState<"open" | "all" | "delivered">("open");
-  const productSizes = Array.from(new Set(draft.sizes.split(",").map((size) => size.trim()).filter(Boolean)));
-  const productForm = useFormValidation(
-    {
-      name: draft.name,
-      category: draft.category,
-      price: draft.price,
-      stockQuantity: draft.stockQuantity,
-      saleUnit: draft.saleUnit,
-      description: draft.description,
-      image: draft.image,
-      galleryUrls: draft.views.filter((image) => !isUploadedMedia(image)),
-      colors: draft.colors.map((option) => ({ name: option.name, hex: option.hex, images: (option.images || []).map((image) => image.startsWith("data:") ? "data:image/jpeg;base64,x" : image) })),
-      sizes: productSizes,
-      tag: draft.tag,
-    },
-    validateProduct,
-  );
   const deliveryAccountForm = useFormValidation(deliveryAccount, validateDeliveryAccount);
   // Search and filters for each admin list.
   const [productSearch, setProductSearch] = useState("");
@@ -482,8 +383,7 @@ export default function AdminPage() {
 
   function startNewProduct() {
     setEditingId("");
-    setDraft(emptyDraft);
-    productForm.reset();
+    setFormRound((round) => round + 1);
     setError("");
     setProductPage(1);
     setActiveTab("products");
@@ -492,183 +392,28 @@ export default function AdminPage() {
 
   function editProduct(product: Product) {
     setEditingId(product.id);
-    setDraft(draftFromProduct(product));
-    productForm.reset();
     setError("");
     document.querySelector("#product-editor")?.scrollIntoView({ behavior: "smooth" });
   }
 
-  function handleImageUpload(
-    event: ChangeEvent<HTMLInputElement>,
-    index: number,
-  ) {
-    const files = Array.from(event.currentTarget.files || []);
-    event.currentTarget.value = "";
-    if (files.length === 0) return;
-    if (files.length > 8) {
-      setError("Upload up to 8 files at a time.");
-      return;
-    }
-    void addImageFiles(files, { type: "color", index });
-  }
-
-  async function addImageFiles(
-    files: File[],
-    target: { type: "main" } | { type: "view" } | { type: "color"; index: number },
-  ) {
-    if (target.type === "view" && draft.views.length + files.length > MAX_VIEWS) {
-      const left = MAX_VIEWS - draft.views.length;
-      setError(`You can add ${left} more picture${left === 1 ? "" : "s"} from other sides.`);
-      return;
-    }
-    setUploadingImages(true);
+  /** Saves the form's product; the form shows what is wrong. */
+  async function saveProduct(product: Product) {
+    const response = await fetch("/api/products", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(product),
+    });
+    if (!response.ok) throw new Error(await readApiError(response, "The product could not be saved."));
+    const catalogResponse = await fetch("/api/products?admin=1");
+    const catalog: unknown = catalogResponse.ok ? await catalogResponse.json() : null;
+    if (!Array.isArray(catalog)) throw new Error("Product saved, but the catalog could not be refreshed.");
+    setProducts(catalog as Product[]);
+    if (!editingId) setProductPage(1);
+    setNotice(editingId ? "Product updated." : "Product added to the catalog.");
+    window.setTimeout(() => setNotice(""), 2600);
+    setEditingId("");
+    setFormRound((round) => round + 1);
     setError("");
-    try {
-      const images: string[] = [];
-      for (const file of files) images.push(await uploadPicture(file));
-      setDraft((current) => {
-        if (target.type === "main") return { ...current, image: images[0] };
-        if (target.type === "view") return { ...current, views: Array.from(new Set([...current.views, ...images])) };
-        return {
-          ...current,
-          colors: current.colors.map((option, index) =>
-            index === target.index
-              ? { ...option, images: [...(option.images || []), ...images] }
-              : option,
-          ),
-        };
-      });
-    } catch (uploadError) {
-      setError(
-        uploadError instanceof Error
-          ? uploadError.message
-          : "The selected files couldn't be prepared.",
-      );
-    } finally {
-      setUploadingImages(false);
-    }
-  }
-
-  function updateColor(index: number, changes: Partial<ProductColor>) {
-    setDraft((current) => ({
-      ...current,
-      colors: current.colors.map((option, optionIndex) =>
-        optionIndex === index ? { ...option, ...changes } : option,
-      ),
-    }));
-  }
-
-  function removeColorImage(colorIndex: number, imageIndex: number) {
-    setDraft((current) => ({
-      ...current,
-      colors: current.colors.map((option, optionIndex) =>
-        optionIndex === colorIndex
-          ? { ...option, images: (option.images || []).filter((_, index) => index !== imageIndex) }
-          : option,
-      ),
-    }));
-  }
-
-  async function saveProduct(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError("");
-    if (!productForm.check(event)) {
-      setError("Please fix the highlighted product details.");
-      return;
-    }
-    const price = Number(draft.price);
-    const stockQuantity = draft.saleUnit === "kg" ? roundQuantity(Number(draft.stockQuantity)) : Number(draft.stockQuantity);
-    const colorsWithImages: ProductColor[] = [];
-    const colorNames = new Set<string>();
-    for (const option of draft.colors) {
-      const name = option.name.trim();
-      const normalizedName = name.toLowerCase();
-      if (!name || !/^#[0-9a-f]{6}$/i.test(option.hex) || colorNames.has(normalizedName)) {
-        setError("Give each color a unique name and choose its color swatch.");
-        return;
-      }
-      colorNames.add(normalizedName);
-      const images = (option.images || []).map((image) => image.trim()).filter(Boolean);
-      if (images.some((image) => !isImageSource(image))) {
-        setError(`Each ${name} image must be an http or https URL or an uploaded photo, GIF or video.`);
-        return;
-      }
-      colorsWithImages.push(images.length ? { name, hex: option.hex, images } : { name, hex: option.hex });
-    }
-    if (!draft.image) {
-      setError("Add a main picture for the product.");
-      return;
-    }
-    const gallery = draft.views.filter((image) => image !== draft.image);
-    const inlineImages = [
-      draft.image,
-      ...gallery,
-      ...colorsWithImages.flatMap((option) => option.images || []),
-    ].filter((image) => image.startsWith("data:image/"));
-    if (inlineImages.reduce((total, image) => total + image.length, 0) > maxProductImageCharacters) {
-      setError("These uploaded photos exceed this browser's per-product storage limit. Remove some or use smaller images.");
-      return;
-    }
-    const sizes = Array.from(new Set(draft.sizes.split(",").map((size) => size.trim()).filter(Boolean)));
-    const product: Product = {
-      id: editingId || crypto.randomUUID(),
-      createdAt:
-        products.find((current) => current.id === editingId)?.createdAt ||
-        new Date(0).toISOString(),
-      name: draft.name.trim(),
-      category: draft.category.trim(),
-      price,
-      stockQuantity,
-      ...(draft.saleUnit === "kg" ? { saleUnit: "kg" as const, unitStep: Number(draft.unitStep) } : {}),
-      description: draft.description.trim(),
-      image: draft.image,
-      color: draft.color,
-      ...(draft.tag.trim() ? { tag: draft.tag.trim() } : {}),
-      fit: draft.fit,
-      ...(gallery.length ? { gallery } : {}),
-      ...(colorsWithImages.length ? { colors: colorsWithImages } : {}),
-      ...(sizes.length ? { sizes } : {}),
-    };
-    const checkedFit = checkGiftFit(draft.fit);
-    if ("error" in checkedFit) {
-      setError(checkedFit.error);
-      return;
-    }
-    setSavingProduct(true);
-    try {
-      const animation = await turnGif.save();
-      if (animation) product.animation = animation;
-      const response = await fetch("/api/products", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(product),
-      });
-      const result: unknown = await response.json();
-      if (!response.ok) {
-        const message =
-          typeof result === "object" && result !== null && "error" in result &&
-          typeof result.error === "string"
-            ? result.error
-            : "The product could not be saved.";
-        throw new Error(message);
-      }
-      const catalogResponse = await fetch("/api/products?admin=1");
-      if (!catalogResponse.ok) throw new Error("Product saved, but the catalog could not be refreshed.");
-      const catalog: unknown = await catalogResponse.json();
-      if (!Array.isArray(catalog)) throw new Error("The refreshed product catalog response was invalid.");
-      setProducts(catalog as Product[]);
-      if (!editingId) setProductPage(1);
-      setEditingId("");
-      setDraft(emptyDraft);
-      productForm.reset();
-      setError("");
-      setNotice(editingId ? "Product updated." : "Product added to the catalog.");
-      window.setTimeout(() => setNotice(""), 2600);
-    } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "The product couldn't be saved.");
-    } finally {
-      setSavingProduct(false);
-    }
   }
 
   function deleteProduct(product: Product) {
@@ -685,10 +430,7 @@ export default function AdminPage() {
           throw new Error(message);
         }
         setProducts((current) => current.filter((item) => item.id !== product.id));
-      if (editingId === product.id) {
-        setEditingId("");
-        setDraft(emptyDraft);
-      }
+      if (editingId === product.id) setEditingId("");
       setNotice("Product removed from the catalog.");
       window.setTimeout(() => setNotice(""), 2600);
       })
@@ -1116,136 +858,15 @@ export default function AdminPage() {
                 </nav>
               )}
             </div>
-            <form className="product-editor" id="product-editor" onSubmit={saveProduct} noValidate>
-              <p className="eyebrow">{editingId ? "Edit the details" : "Add something lovely"}</p>
-              <h2>{editingId ? "Update product" : "New product"}</h2>
-              <label className="field-label">Product name
-                <input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} maxLength={limits.productName.max} {...productForm.field("name", "product")} />
-                <FieldError idPrefix="product" name="name" message={productForm.errors.name} />
-              </label>
-              <div className="form-pair">
-                <label className="field-label">Category
-                  <input value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })} list="product-categories" maxLength={limits.productCategory.max} {...productForm.field("category", "product")} />
-                  <FieldError idPrefix="product" name="category" message={productForm.errors.category} />
-                  <datalist id="product-categories">{Array.from(new Set(products.map((product) => product.category))).map((category) => <option value={category} key={category} />)}</datalist>
-                </label>
-                <label className="field-label">{draft.saleUnit === "kg" ? "Price per kg (ETB, birr)" : "Price (ETB, birr)"}
-                  <input type="number" inputMode="decimal" min="0.01" step="0.01" value={draft.price} onChange={(event) => setDraft({ ...draft, price: event.target.value })} {...productForm.field("price", "product")} />
-                  <FieldError idPrefix="product" name="price" message={productForm.errors.price} />
-                </label>
-              </div>
-              <fieldset className="sold-by-field">
-                <legend>Sold by</legend>
-                <div className="sold-by-options">
-                  <label><input type="radio" name="sale-unit" checked={draft.saleUnit === "piece"} onChange={() => setDraft({ ...draft, saleUnit: "piece", unitStep: "1" })} /> The piece</label>
-                  <label><input type="radio" name="sale-unit" checked={draft.saleUnit === "kg"} onChange={() => setDraft({ ...draft, saleUnit: "kg" })} /> The kilogram <small>(tef, shiro, berbere…)</small></label>
-                </div>
-                {draft.saleUnit === "kg" && (
-                  <label className="field-label">Customers buy in steps of
-                    <select value={draft.unitStep} onChange={(event) => setDraft({ ...draft, unitStep: event.target.value })}>
-                      <option value="0.25">250 g (0.25 kg)</option>
-                      <option value="0.5">500 g (0.5 kg)</option>
-                      <option value="1">1 kg</option>
-                    </select>
-                    <FieldHint>The price above is per kg. A customer buying 2.5 kg pays 2.5 × that price.</FieldHint>
-                  </label>
-                )}
-              </fieldset>
-              <label className="field-label">{draft.saleUnit === "kg" ? "Kilograms in stock" : "Quantity in stock"}
-                <input type="number" inputMode={draft.saleUnit === "kg" ? "decimal" : "numeric"} min="0" step={draft.saleUnit === "kg" ? "0.001" : "1"} value={draft.stockQuantity} onChange={(event) => setDraft({ ...draft, stockQuantity: event.target.value })} {...productForm.field("stockQuantity", "product")} />
-                <FieldError idPrefix="product" name="stockQuantity" message={productForm.errors.stockQuantity} />
-              </label>
-              <label className="field-label">Description
-                <textarea value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} rows={3} maxLength={limits.productDescription.max} {...productForm.field("description", "product")} />
-                <CharacterCount value={draft.description} max={limits.productDescription.max} />
-                <FieldError idPrefix="product" name="description" message={productForm.errors.description} />
-              </label>
-              <ProductPictures
-                main={draft.image}
-                views={draft.views}
-                busy={uploadingImages || savingProduct}
-                turnGif={turnGif}
-                onChange={({ main, views }) => setDraft((current) => ({ ...current, image: main, views }))}
-                onFiles={(files, slot) => void addImageFiles(files, slot === "main" ? { type: "main" } : { type: "view" })}
-              />
-              <FieldError idPrefix="product" name="image" message={productForm.errors.image || productForm.errors.gallery} />
-              <div className="admin-color-options">
-                <div className="admin-color-options-heading">
-                  <div><b>Color options</b><span>Choose a swatch and add photos for each color.</span></div>
-                  <button type="button" className="text-button" disabled={uploadingImages} onClick={() => setDraft({
-                    ...draft,
-                    colors: [...draft.colors, { name: "", hex: "#59724f" }],
-                  })}>+ Add color</button>
-                </div>
-                {draft.colors.map((option, index) => (
-                  <section className="admin-color-option" key={index}>
-                    <div className="admin-color-option-fields">
-                      <label className="field-label">Color name
-                        <input value={option.name} maxLength={35} disabled={uploadingImages} onChange={(event) => updateColor(index, { name: event.target.value })} placeholder="Forest green" />
-                      </label>
-                      <label className="field-label">Color swatch
-                        <input type="color" value={option.hex} disabled={uploadingImages} onChange={(event) => updateColor(index, { hex: event.target.value })} />
-                      </label>
-                      <button type="button" className="text-button remove-color-option" disabled={uploadingImages} onClick={() => setDraft({
-                        ...draft,
-                        colors: draft.colors.filter((_, colorIndex) => colorIndex !== index),
-                      })}>Remove</button>
-                    </div>
-                    <label className="field-label">{option.name || `Color ${index + 1}`} gallery URLs <span>ONE PER LINE</span>
-                      <textarea
-                        value={(option.images || []).filter((image) => !isUploadedMedia(image)).join("\n")}
-                        onChange={(event) => {
-                          const urls = event.target.value.split(/\r?\n/).map((image) => image.trim()).filter(Boolean);
-                          const uploads = (option.images || []).filter(isUploadedMedia);
-                          updateColor(index, { images: [...urls, ...uploads] });
-                        }}
-                        rows={2}
-                        placeholder="https://example.com/forest-color.jpg"
-                      />
-                    </label>
-                    <label className="field-label">Upload {option.name || "color"} photos, GIFs or short videos
-                      <input
-                        type="file"
-                        accept={pictureFileTypes}
-                        multiple
-                        disabled={uploadingImages || !option.name.trim()}
-                        onChange={(event) => handleImageUpload(event, index)}
-                      />
-                    </label>
-                    {(option.images || []).some(isUploadedMedia) && (
-                      <div className="admin-image-previews">
-                        {(option.images || []).map((image, imageIndex) =>
-                          isUploadedMedia(image) ? (
-                            <div className="admin-image-preview" key={`${imageIndex}-${image.length}`}>
-                              <ProductMedia src={image} alt={`${option.name} variant ${isVideoSource(image) ? "video" : "photo"}`} video="loop" />
-                              <button type="button" disabled={uploadingImages} onClick={() => removeColorImage(index, imageIndex)}>Remove</button>
-                            </div>
-                          ) : null,
-                        )}
-                      </div>
-                    )}
-                  </section>
-                ))}
-                <FieldError idPrefix="product" name="colors" message={productForm.errors.colors} />
-              </div>
-              <label className="field-label">Size choices <span>COMMA-SEPARATED</span>
-                <input value={draft.sizes} onChange={(event) => setDraft({ ...draft, sizes: event.target.value })} placeholder="Small, Medium, Large" {...productForm.field("sizes", "product")} />
-                <FieldError idPrefix="product" name="sizes" message={productForm.errors.sizes} />
-              </label>
-              <div className="form-pair">
-                <label className="field-label">Image background
-                  <input type="color" value={draft.color} onChange={(event) => setDraft({ ...draft, color: event.target.value })} />
-                </label>
-                <label className="field-label">Product label <span>OPTIONAL</span>
-                  <input value={draft.tag} onChange={(event) => setDraft({ ...draft, tag: event.target.value })} placeholder="Bestseller" maxLength={limits.productTag.max} {...productForm.field("tag", "product")} />
-                  <FieldError idPrefix="product" name="tag" message={productForm.errors.tag} />
-                </label>
-              </div>
-              <GiftFitFields fit={draft.fit} onChange={(fit) => setDraft((current) => ({ ...current, fit }))} />
-              {error && <p className="form-error" role="alert">{error}</p>}
-              <SubmitButton busy={uploadingImages || savingProduct} busyLabel={uploadingImages ? "Uploading…" : "Saving…"} arrow="↗">{editingId ? "Save changes" : "Add to catalog"}</SubmitButton>
-              {editingId && <button type="button" className="text-button cancel-edit" disabled={uploadingImages} onClick={() => { setEditingId(""); setDraft(emptyDraft); productForm.reset(); setError(""); }}>Cancel editing</button>}
-            </form>
+            <ProductForm
+              key={editingId || `new-${formRound}`}
+              editing={editedProduct || null}
+              categories={productCategories}
+              links
+              saveLabel={editingId ? "Save changes" : "Add to catalog"}
+              onSave={saveProduct}
+              onCancel={editingId ? () => { setEditingId(""); setError(""); } : undefined}
+            />
           </div>
         ) : activeTab === "cards" ? (
           <WordCardsAdmin />

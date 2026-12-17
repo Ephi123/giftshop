@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import LocationPicker, { type FoundAddress, type MapPoint } from "./LocationPicker";
 import { FieldError, FieldHint, SubmitButton, readApiError, useFormValidation } from "./form";
 import { usePreferences } from "./Preferences";
+import { checkDeliveryPlace, cityAt, findCity, type DeliveryCity } from "../lib/deliveryCities";
 import { limits, validateDelivery } from "../lib/validation";
 
 type Location = {
@@ -38,6 +39,15 @@ export default function DeliveryLocationCard({ giftId }: { giftId: string }) {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [cities, setCities] = useState<DeliveryCity[]>([]);
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/delivery-cities", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : []))
+      .then((value: unknown) => { if (active && Array.isArray(value)) setCities(value as DeliveryCity[]); })
+      .catch(() => undefined); // The server checks the place anyway.
+    return () => { active = false; };
+  }, []);
 
   // Only the address boxes are checked here; the name and phone stay as the sender entered them.
   const form = useFormValidation(fields, (values) => {
@@ -75,15 +85,22 @@ export default function DeliveryLocationCard({ giftId }: { giftId: string }) {
       ...current,
       addressLine1: current.addressLine1.trim() || found.addressLine1.slice(0, limits.addressLine1.max),
       region: current.region.trim() || found.region.slice(0, limits.region.max),
-      city: current.city.trim() || found.city.slice(0, limits.city.max),
     }));
   }
+
+  const unchanged = saved !== null && sameFields(fields, saved) &&
+    (pin?.latitude ?? null) === saved.latitude && (pin?.longitude ?? null) === saved.longitude;
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     setNotice("");
     if (!form.check(event)) return;
+    // An order from before a city was turned off can stay there.
+    if (cities.length && !unchanged && (findCity(cities, fields.city) || fields.city !== saved?.city)) {
+      const place = checkDeliveryPlace(cities, fields.city, pin);
+      if ("error" in place) return setError(place.error);
+    }
     setBusy(true);
     try {
       const response = await fetch(`/api/gifts/${encodeURIComponent(giftId)}/location`, {
@@ -110,8 +127,6 @@ export default function DeliveryLocationCard({ giftId }: { giftId: string }) {
     return <section className="recipient-card location-card"><div className="recipient-loading"><span className="spinner spinner-dark" aria-hidden="true" /></div></section>;
   }
 
-  const unchanged = sameFields(fields, saved) &&
-    (pin?.latitude ?? null) === saved.latitude && (pin?.longitude ?? null) === saved.longitude;
   const confirmedOn = saved.confirmedAt
     ? new Date(saved.confirmedAt).toLocaleString(lang === "am" ? "am-ET" : [], { dateStyle: "medium", timeStyle: "short" })
     : "";
@@ -142,7 +157,11 @@ export default function DeliveryLocationCard({ giftId }: { giftId: string }) {
           <p>{saved.latitude !== null
             ? t("The sender pinned this spot. Move the pin or fix the address if it isn't right, then confirm.")
             : t("The sender didn't pin a spot. Find yourself on the map and tap where we should bring it, then confirm.")}</p>
-          <LocationPicker value={pin} onChange={setPin} onAddressFound={fillFromMap} />
+          <LocationPicker value={pin} onChange={(point) => {
+            setPin(point);
+            const city = point && cityAt(cities, point);
+            if (city) setFields((current) => ({ ...current, city: city.name }));
+          }} onAddressFound={fillFromMap} />
           <label className="field-label">{t("Street address or landmark")}
             <input value={fields.addressLine1} onChange={(event) => setFields({ ...fields, addressLine1: event.target.value })} maxLength={limits.addressLine1.max} placeholder={t("e.g. Bole, near Edna Mall")} {...form.field("addressLine1", "location")} />
             <FieldError idPrefix="location" name="addressLine1" message={form.errors.addressLine1} />
@@ -157,7 +176,10 @@ export default function DeliveryLocationCard({ giftId }: { giftId: string }) {
               <FieldError idPrefix="location" name="region" message={form.errors.region} />
             </label>
             <label className="field-label">{t("City")}
-              <input value={fields.city} onChange={(event) => setFields({ ...fields, city: event.target.value })} maxLength={limits.city.max} {...form.field("city", "location")} />
+              <select value={findCity(cities, fields.city)?.name ?? fields.city} onChange={(event) => setFields({ ...fields, city: event.target.value })} {...form.field("city", "location")}>
+                {!findCity(cities, fields.city) && <option value={fields.city}>{fields.city}</option>}
+                {cities.map((city) => <option key={city.id} value={city.name}>{lang === "am" && city.nameAm ? city.nameAm : city.name}</option>)}
+              </select>
               <FieldError idPrefix="location" name="city" message={form.errors.city} />
             </label>
           </div>

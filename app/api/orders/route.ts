@@ -29,9 +29,11 @@ import { loadActiveSale } from "../../lib/server/holidaySale";
 import { quoteShipping } from "../../lib/shipping";
 import { checkBookingTime, ethiopiaTime, isUuid } from "../../lib/services";
 import { addBooking, loadBookableService, ratingPath, textAboutBooking } from "../../lib/server/services";
-import { loadShopFees, recordShopSales } from "../../lib/server/shopOwners";
+import { loadShopFees, recordShopSales, soldProducts } from "../../lib/server/shopOwners";
 import { bagServiceCharge } from "../../lib/shopOwners";
 import { sellersForOrders } from "../../lib/server/trust";
+import { checkDeliveryPlace } from "../../lib/deliveryCities";
+import { loadDeliveryCities } from "../../lib/server/deliveryCities";
 import { loadShippingRates } from "../../lib/server/shipping";
 import { newKey, putFile, storageEnabled } from "../../lib/server/storage";
 
@@ -58,7 +60,7 @@ type RequestedPackage =
   | { kind: "package"; packageId: string; budget?: number; quantity: number }
   | { kind: "custom"; name: string; items: { productId: string; quantity: number }[]; quantity: number };
 
-type ResolvedPackage = { packageId: string | null; name: string; image: string; price: number; contents: PackageContent[]; quantity: number };
+type ResolvedPackage = { packageId: string | null; from: "owner" | "mesob" | "custom"; name: string; image: string; price: number; contents: PackageContent[]; quantity: number };
 
 type LockedProduct = { id: string; category_id: string; name: string; price: number; stock_quantity: number; is_active: boolean; regularPrice?: number; sale_unit: "piece" | "kg"; unit_step: number; image: string | null };
 
@@ -125,7 +127,7 @@ function resolvePackage(request: RequestedPackage, packageById: Map<string, Shop
       price = scaled.price;
     }
     return {
-      packageId: pkg.id, name: pkg.name, image: pkg.image || lines[0].product.image || "", price,
+      packageId: pkg.id, from: pkg.seller ? "owner" : "mesob", name: pkg.name, image: pkg.image || lines[0].product.image || "", price,
       contents: lines.map(({ product }, index) => contentOf(product, quantities[index])), quantity: request.quantity,
     };
   }
@@ -140,7 +142,7 @@ function resolvePackage(request: RequestedPackage, packageById: Map<string, Shop
     lines.push({ product, quantity: item.quantity });
   }
   return {
-    packageId: null, name: request.name, image: lines[0].product.image || "",
+    packageId: null, from: "custom", name: request.name, image: lines[0].product.image || "",
     price: itemsTotal(lines.map(({ product, quantity }) => ({ price: product.price, quantity }))),
     contents: lines.map(({ product, quantity }) => contentOf(product, quantity)), quantity: request.quantity,
   };
@@ -234,6 +236,8 @@ function parseDelivery(value: unknown): { delivery: DeliveryInput } | { error: s
   }
   return { delivery };
 }
+
+const pinOf = ({ latitude, longitude }: DeliveryInput) => (latitude !== null && longitude !== null ? { latitude, longitude } : null);
 
 async function hashGiftPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
@@ -527,6 +531,17 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: parsedDelivery.error }, { status: 400 });
   }
   const { delivery } = parsedDelivery;
+  if (!serviceRequest) {
+    try {
+      await ensureSchema();
+      const place = checkDeliveryPlace(await loadDeliveryCities(), delivery.city, pinOf(delivery));
+      if ("error" in place) return NextResponse.json({ error: place.error }, { status: 400 });
+      delivery.city = place.city.name;
+      delivery.country = "Ethiopia";
+    } catch {
+      return NextResponse.json({ error: "Your order couldn't be saved. Please try again in a moment." }, { status: 500 });
+    }
+  }
   const gift = body.gift === undefined || body.gift === null ? null : body.gift;
   if (gift !== null && !isGiftRecord(gift)) {
     return NextResponse.json({ error: "The attached gift message is incomplete." }, { status: 400 });
@@ -575,7 +590,7 @@ export async function POST(request: Request) {
   try {
     shipping = serviceOnly ? { fee: 0, km: null } : quoteShipping(
       await loadShippingRates(),
-      delivery.latitude !== null && delivery.longitude !== null ? { latitude: delivery.latitude, longitude: delivery.longitude } : null,
+      pinOf(delivery),
     );
   } catch {
     return NextResponse.json({ error: "Your order couldn't be saved. Please try again in a moment." }, { status: 500 });
@@ -598,7 +613,7 @@ export async function POST(request: Request) {
   let totalEtb = 0;
   try {
     await client.query("BEGIN");
-    // A holiday sale takes its percent off the products and packages it covers.
+    // Mesob's holiday sale and the shop owners' own take their percent off what they cover.
     const sale = await loadActiveSale(client);
     // Admin packages in the bag, and every product they or the customer's own packages hold.
     const wantedPackages = [...new Set(packageRequests.flatMap((request) => (request.kind === "package" ? [request.packageId] : [])))];
@@ -718,11 +733,12 @@ export async function POST(request: Request) {
       await client.query("ROLLBACK");
       return NextResponse.json({ error: `Mesob's service charge is now ${formatMoney(serviceCharge, "ETB")}. Check the new total and try again.` }, { status: 409 });
     }
-    const bought: ({ regularPrice?: number } | undefined)[] = [
+    // The order names Mesob's sale when something in it was on that sale.
+    const bought: ({ id: string; regularPrice?: number } | undefined)[] = [
       ...[...items, ...packageRequests.flatMap((request) => (request.kind === "custom" ? request.items : []))].map((item) => products.get(item.productId)),
       ...wantedPackages.map((id) => packageById.get(id)),
     ];
-    const orderSale = sale && bought.some((item) => item?.regularPrice) ? sale : null;
+    const orderSale = bought.some((item) => item?.regularPrice && !sale.owned.has(item.id)) ? sale.mesob : null;
     totalEtb = Math.round((subtotal + serviceCharge + shipping.fee) * 100) / 100;
     if (payOnline && convertFromEtb(totalEtb, pricing) < chapaMinimum) {
       await client.query("ROLLBACK");
@@ -759,6 +775,13 @@ export async function POST(request: Request) {
         delivery.country, delivery.latitude, delivery.longitude,
       ],
     );
+    const pictures = await client.query<{ product_id: string; name: string; image_url: string }>(
+      `SELECT colors.product_id::text, colors.name, images.image_url
+         FROM product_color_options colors JOIN product_images images ON images.color_option_id = colors.id AND images.is_primary
+        WHERE colors.product_id = ANY($1::uuid[]) AND images.image_url IS NOT NULL`,
+      [items.map((item) => item.productId)],
+    );
+    const colorPictures = new Map(pictures.rows.map((row) => [`${row.product_id} ${row.name}`, row.image_url]));
     for (const item of items) {
       const product = products.get(item.productId);
       if (!product) continue;
@@ -768,7 +791,8 @@ export async function POST(request: Request) {
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
         [
           orderId, item.productId, product.name, product.price, item.quantity,
-          product.image || "", JSON.stringify(item.options), product.sale_unit === "kg" ? "kg" : "piece",
+          // The picture of the colour they chose, so whoever packs it takes the right one.
+          colorPictures.get(`${item.productId} ${item.options.Color}`) || product.image || "", JSON.stringify(item.options), product.sale_unit === "kg" ? "kg" : "piece",
         ],
       );
     }
@@ -799,7 +823,7 @@ export async function POST(request: Request) {
       );
     }
     // What each shop owner earns from it (their products, on their own or in packages).
-    await recordShopSales(client, orderId, quantities, chargeBase > 0 ? productCharge / chargeBase : 0);
+    await recordShopSales(client, orderId, soldProducts(items, packages, products), chargeBase > 0 ? productCharge / chargeBase : 0);
     if (gift && giftId) {
       // The gift opens with its gift code now; the old password column gets an unguessable value.
       const passwordHash = await hashGiftPassword(randomBytes(24).toString("base64url"));

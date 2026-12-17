@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import LocationPicker from "../components/LocationPicker";
+import DeliveryCitiesAdmin from "./DeliveryCitiesAdmin";
 import { SubmitButton, readApiError } from "../components/form";
 import { formatPrice } from "../lib/shop";
 import { feeForKm, isShippingRates, validateShippingRates, type ShippingPoint } from "../lib/shipping";
@@ -66,6 +67,8 @@ export default function ShippingAdmin() {
   }
 
   return (
+    <>
+    <DeliveryCitiesAdmin />
     <section className="word-cards-admin" aria-label="Shipping">
       <div className="admin-users-heading">
         <div>
@@ -105,5 +108,6 @@ export default function ShippingAdmin() {
         </form>
       )}
     </section>
+    </>
   );
 }

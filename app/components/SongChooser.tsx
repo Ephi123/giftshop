@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import SongPlayer from "./SongPlayer";
-import { musicAudioUrl, plainLyrics, type MusicCard, type MusicCategory } from "../lib/musicCards";
+import SongPlayer, { SongPhoto } from "./SongPlayer";
+import { categoryName, musicAudioUrl, plainLyrics, type MusicCard, type MusicCategory } from "../lib/musicCards";
 
 // The pop-up at checkout: first "Do you want to send a song to {name}?", then the
 // songs by category, each with a player and its lyrics, to pick one.
@@ -65,8 +65,7 @@ export default function SongChooser({ songs, categories, recipientName, stage: s
                 <button type="button" className={`category-chip${category === "all" ? " active" : ""}`} aria-pressed={category === "all"} onClick={() => setCategory("all")}>{t("All songs")}</button>
                 {categories.map((item) => (
                   <button type="button" key={item.id} className={`category-chip${category === item.id ? " active" : ""}`} aria-pressed={category === item.id} onClick={() => setCategory(item.id)}>
-                    {item.symbol && <span aria-hidden="true">{item.symbol} </span>}<span lang="am">የ{item.word}</span>
-                    {lang !== "am" && item.meaningEn && <small> · {item.meaningEn}</small>}
+                    {categoryName(item, lang)} <small>{songs.filter((song) => song.category?.id === item.id).length}</small>
                   </button>
                 ))}
                 {songs.some((song) => !song.category) && (
@@ -78,11 +77,12 @@ export default function SongChooser({ songs, categories, recipientName, stage: s
               {shown.map((song) => {
                 const lyrics = plainLyrics(song.lyrics);
                 return (
-                  <li key={song.id} className={`song-option feeling-${song.category?.colour || "green"}${song.id === selectedId ? " chosen" : ""}`}>
+                  <li key={song.id} className={`song-option${song.id === selectedId ? " chosen" : ""}`}>
                     <div className="song-option-head">
+                      <SongPhoto song={song} />
                       <div>
                         <b>{song.title}</b>
-                        <small>{[song.artist, song.category ? `${song.category.symbol} የ${song.category.word}` : ""].filter(Boolean).join(" · ")}</small>
+                        <small>{[song.artist, song.category ? categoryName(song.category, lang) : ""].filter(Boolean).join(" · ")}</small>
                       </div>
                       <button type="button" className="button button-dark song-option-choose" onClick={() => onChoose(song)}>
                         {song.id === selectedId ? t("Chosen ✓") : t("Choose")}

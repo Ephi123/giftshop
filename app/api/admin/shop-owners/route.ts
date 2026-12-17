@@ -49,7 +49,7 @@ export async function GET() {
     const db = getDb();
     const [owners, categories] = await Promise.all([
       db.query(
-        `SELECT owners.user_id::text AS id, owners.business_name AS "businessName", categories.name AS category, owners.active,
+        `SELECT owners.user_id::text AS id, owners.business_name AS "businessName", owners.page_id::text AS "pageId", (owners.page_about <> '' OR owners.page_photo IS NOT NULL OR owners.page_cover IS NOT NULL) AS "pageFilled", categories.name AS category, owners.active,
                 owners.off_reason AS "offReason", owners.documents_status AS "documentsStatus", owners.policy_version AS "policyVersion", owners.policy_agreed_at AS "policyAgreedAt", owners.documents_note AS "documentsNote",
                 COALESCE((SELECT json_agg(json_build_object('kind', kind, 'contentType', content_type, 'fileName', file_name,
                     'sizeBytes', size_bytes, 'uploadedAt', uploaded_at, 'ai', ai_check, 'aiCheckedAt', ai_checked_at) ORDER BY kind)

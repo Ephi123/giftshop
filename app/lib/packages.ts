@@ -1,7 +1,7 @@
 import type { GiftFit } from "./giftFinder";
 import { lineTotal, quantityStep, roundQuantity, type SaleUnit } from "./units";
 
-// Packages: admin-made (e.g. Asbeza: tef, shiro, berbere; Valentine: roses, candle,
+// Packages: made by Mesob, or by a shop owner from their own products (e.g. Asbeza: tef, shiro, berbere; Valentine: roses, candle,
 // chocolate) with a package price, and customers' own named packages. Shared by the
 // shop and the server, so a budget always scales to the same amounts on both.
 
@@ -38,7 +38,21 @@ export type ShopPackage = {
   fit?: GiftFit;
   /** Admin view: how many times it has been ordered. */
   orderCount?: number;
+  /** The shop owner who made it, and their public page; absent: Mesob. */
+  seller?: string;
+  sellerId?: string;
 };
+
+/** A shop owner's package with its approval, for the owner and the admin. */
+export type OwnerPackage = ShopPackage & {
+  /** The owner shows it; customers see it once it is approved too. */
+  ownerActive: boolean;
+  review: "waiting" | "approved" | "not-approved";
+  reviewNote: string | null;
+  updatedAt: string;
+};
+
+export type PackageForReview = OwnerPackage & { ownerName: string; ownerPhone: string };
 
 /** What an order line of a package lists (per package). */
 export type PackageContent = { productId: string; name: string; quantity: number; unit?: SaleUnit };
@@ -190,6 +204,12 @@ export function readPackageCart(): PackageCartEntry[] {
 export function savePackageCart(entries: PackageCartEntry[]): void {
   window.localStorage.setItem(packageCartStorageKey, JSON.stringify(entries));
 }
+
+/** The bag with one more of a package. */
+export const addToPackageCart = (entries: PackageCartEntry[], entry: PackageCartEntry): PackageCartEntry[] =>
+  entries.some((existing) => existing.key === entry.key)
+    ? entries.map((existing) => (existing.key === entry.key ? { ...existing, quantity: Math.min(packageLimits.perOrder, existing.quantity + 1) } : existing))
+    : [...entries, entry];
 
 /** What the order request sends for each package; the server prices it again. */
 export function packageOrderRequest(entry: PackageCartEntry) {

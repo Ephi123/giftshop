@@ -7,8 +7,11 @@ import {
   saleIsOn, saleLimits, salePrice, todayInEthiopia, validateHolidaySale,
   type HolidaySale, type HolidaySaleAdminData, type SaleAnnouncement, type SaleCatalogCategory,
 } from "../lib/holidaySale";
-import { defaultCustomLook, holidayTemplates, saleBorders, saleLook, saleTemplateKeys, saleTemplates, type CustomLook } from "../lib/saleTemplates";
+import { defaultCustomLook, holidayTemplates, saleLook } from "../lib/saleTemplates";
 import { formatPrice } from "../lib/shop";
+import DateField from "../components/DateField";
+import HomeSalesAdmin from "./HomeSalesAdmin";
+import SaleTemplatePicker from "./SaleTemplatePicker";
 import SearchList from "./SearchList";
 
 // Admin → Holiday sale: a percent off chosen categories between two dates, with some
@@ -175,23 +178,7 @@ export default function HolidaySaleAdmin() {
           <label className="field-label">Your wish in Amharic <span>OPTIONAL</span>
             <input lang="am" value={draft.greetingAm} maxLength={saleLimits.greeting} onChange={(event) => setDraft({ ...draft, greetingAm: event.target.value })} placeholder="መልካም የገና በዓል!" />
           </label>
-          <div className="field-label" id="sale-template-label">Template</div>
-          <div className="sale-templates" role="group" aria-labelledby="sale-template-label">
-            {saleTemplateKeys.map((key) => {
-              const look = saleLook({ template: key, custom: draft.custom });
-              const { name, about } = key === "custom" ? { name: "My own", about: "Choose the border and colours" } : saleTemplates[key];
-              return (
-              <button type="button" key={key} aria-pressed={draft.template === key} onClick={() => setDraft({ ...draft, template: key })}>
-                <span className={`tilet-cloth ${look.className}`} style={look.style} aria-hidden="true">
-                  <span className="holiday-wish">{draft.greeting.trim() || draft.greetingAm.trim() || "Happy holiday!"}</span>
-                  <span className="sale-card-percent">−{percent || 20}%</span>
-                </span>
-                <span className="sale-template-name"><b>{name}</b> <small>{about}</small></span>
-              </button>
-              );
-            })}
-          </div>
-          {draft.template === "custom" && <OwnTemplate look={draft.custom} onChange={(change) => setDraft({ ...draft, custom: { ...draft.custom, ...change } })} />}
+          <SaleTemplatePicker look={draft} wish={draft.greeting.trim() || draft.greetingAm.trim() || "Happy holiday!"} percent={percent || 20} onChange={(change) => setDraft({ ...draft, ...change })} />
           {(draft.greeting.trim() || draft.greetingAm.trim()) && (
             <div className={`wish-preview tilet-cloth ${saleLook(draft).className}`} style={saleLook(draft).style} aria-label="How the wish looks">
               {draft.greetingAm.trim() && <p className="holiday-wish" lang="am">{draft.greetingAm}</p>}
@@ -202,12 +189,8 @@ export default function HolidaySaleAdmin() {
             <input type="number" inputMode="numeric" min="1" max={saleLimits.percent} step="1" value={draft.percent} onChange={(event) => setDraft({ ...draft, percent: event.target.value })} placeholder="20" />
           </label>
           <div className="form-pair">
-            <label className="field-label">First day
-              <input type="date" value={draft.startsOn} onChange={(event) => setDraft({ ...draft, startsOn: event.target.value })} />
-            </label>
-            <label className="field-label">Last day
-              <input type="date" value={draft.endsOn} onChange={(event) => setDraft({ ...draft, endsOn: event.target.value })} />
-            </label>
+            <DateField label="First day" value={draft.startsOn} onChange={(startsOn) => setDraft({ ...draft, startsOn })} />
+            <DateField label="Last day" value={draft.endsOn} onChange={(endsOn) => setDraft({ ...draft, endsOn })} />
           </div>
 
           <SaleChoice catalog={catalog} draft={draft} percent={percent} onChange={(change) => setDraft((current) => ({ ...current, ...change }))} />
@@ -227,6 +210,8 @@ export default function HolidaySaleAdmin() {
       {data && sale && !editing && sale.enabled && sale.endsOn >= today && (
         <TellCustomers announcement={data.announcement} reload={async () => setData(await load())} />
       )}
+
+      <HomeSalesAdmin />
     </section>
   );
 }
@@ -281,31 +266,6 @@ function SavedSale({ sale, catalog, status, onEdit, onDelete }: {
           <button type="button" className="button button-outline" onClick={() => setAsking(true)}>Delete sale</button>
         </div>
       )}
-    </div>
-  );
-}
-
-/** The border and the colours of the admin's own template. */
-function OwnTemplate({ look, onChange }: { look: CustomLook; onChange: (change: Partial<CustomLook>) => void }) {
-  return (
-    <div className="own-template">
-      <div className="field-label" id="own-border-label">Border</div>
-      <div className="own-borders" role="group" aria-labelledby="own-border-label">
-        {saleBorders.map(({ key, name }) => (
-          <button type="button" key={key} aria-pressed={look.border === key} onClick={() => onChange({ border: key })}>
-            <span style={saleLook({ template: "custom", custom: { ...look, border: key } }).style} aria-hidden="true" />
-            {name}
-          </button>
-        ))}
-      </div>
-      <div className="own-colors">
-        {([["main", "Main colour"], ["second", "Second colour"], ["cloth", "Background"]] as const).map(([field, name]) => (
-          <label className="field-label" key={field}>{name}
-            <input type="color" value={look[field]} onChange={(event) => onChange({ [field]: event.target.value })} />
-          </label>
-        ))}
-      </div>
-      <p className="shipping-note">If a colour would be hard to read, the words are made a little lighter or darker.</p>
     </div>
   );
 }

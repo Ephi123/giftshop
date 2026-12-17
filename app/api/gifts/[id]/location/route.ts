@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { auth } from "../../../../../auth";
 import { normalizePhone } from "../../../../lib/server/accounts";
 import { ensureSchema, getDb } from "../../../../lib/server/db";
+import { checkDeliveryPlace, findCity } from "../../../../lib/deliveryCities";
+import { loadDeliveryCities } from "../../../../lib/server/deliveryCities";
 import { hasGiftAccess } from "../../../../lib/server/giftAccess";
 import { firstError, hasErrors, validateDelivery } from "../../../../lib/validation";
 
@@ -145,6 +147,16 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
       address.region !== delivery.region ||
       latitude !== delivery.latitude ||
       longitude !== delivery.longitude;
+
+    if (changed) {
+      const cities = await loadDeliveryCities();
+      // An order from before a city was turned off can stay there.
+      if (findCity(cities, address.city) || address.city !== delivery.city) {
+        const place = checkDeliveryPlace(cities, address.city, latitude !== null && longitude !== null ? { latitude, longitude } : null);
+        if ("error" in place) return NextResponse.json({ error: place.error }, { status: 400 });
+        address.city = place.city.name;
+      }
+    }
 
     const client = await getDb().connect();
     try {

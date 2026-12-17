@@ -177,15 +177,15 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         note: string; media_type: "video" | "audio" | null; media_content_type: string | null;
         media_file_name: string | null; media_data_base64: string | null; media_storage_key: string | null;
         song_id: string | null; song_title: string | null; song_artist: string | null; song_lyrics: string | null;
-        song_version: Date | null; song_category: string | null; song_category_symbol: string | null;
+        song_version: Date | null; song_category: string | null; song_category_am: string | null; song_artist_photo: string | null;
       }>(
         `SELECT gifts.note, gifts.media_type, gifts.media_content_type, gifts.media_file_name, gifts.media_data_base64, gifts.media_storage_key,
                 songs.id::text AS song_id, songs.title AS song_title, songs.artist AS song_artist,
                 songs.lyrics AS song_lyrics, songs.audio_updated_at AS song_version,
-                word_cards.word AS song_category, word_cards.symbol AS song_category_symbol
+                songs.artist_photo AS song_artist_photo, music_categories.name AS song_category, music_categories.name_am AS song_category_am
            FROM gifts
            LEFT JOIN music_cards songs ON songs.id = gifts.music_card_id
-           LEFT JOIN word_cards ON word_cards.id = songs.word_card_id
+           LEFT JOIN music_categories ON music_categories.id = songs.category_id
           WHERE gifts.id = $1`,
         [id],
       );
@@ -213,7 +213,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
           artist: content.song_artist || "",
           lyrics: content.song_lyrics || "",
           category: content.song_category || "",
-          categorySymbol: content.song_category_symbol || "",
+          categoryAm: content.song_category_am || "",
+          artistPhoto: content.song_artist_photo || "",
           audioVersion: content.song_version ? new Date(content.song_version).getTime() : 0,
         } : null,
         items,

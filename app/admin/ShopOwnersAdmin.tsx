@@ -3,19 +3,24 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { FieldError, PasswordInput, PasswordStrengthMeter, SubmitButton, readApiError, useFormValidation } from "../components/form";
 import { shopLimits, type ShopProductForReview } from "../lib/shopOwners";
+import ProductMedia from "../components/ProductMedia";
+import { describeGiftFit } from "../lib/giftFinder";
 import { formatPrice } from "../lib/shop";
+import { formatQuantity, quantityStep, soldByKg } from "../lib/units";
 import { limits, validateDeliveryAccount } from "../lib/validation";
 import { OwnerPassword } from "./ServicesAdmin";
 import { Stars } from "../components/ServiceRating";
 import { type DocumentsStatus, type OwnerDocument } from "../lib/trust";
 import { PapersCheck, paperState } from "./PapersCheck";
+import ShopPackagesReview from "./ShopPackagesReview";
+import { sellerLink } from "../lib/sellers";
 import { sellerPolicyVersion } from "../lib/sellerPolicy";
 
 // Admin → Shop owners: Mesob's service charge, products waiting for approval, money to send,
 // new shop owner accounts, and each owner's products and money.
 
 type Owner = {
-  id: string; businessName: string; category: string; active: boolean; name: string; phone: string | null; email: string | null;
+  id: string; businessName: string; pageId: string; pageFilled: boolean; category: string; active: boolean; name: string; phone: string | null; email: string | null;
   earned: number; mesboEarned: number; available: number; withdrawn: number;
   offReason: string | null; documentsStatus: DocumentsStatus; documentsNote: string | null; policyVersion: string | null; policyAgreedAt: string | null; documents: OwnerDocument[];
   reports: number; openReports: number; rating: { average: number; count: number } | null;
@@ -32,6 +37,14 @@ const other = "other";
 /** A product waiting for approval: everything the owner entered, the price, and the answer. */
 function ReviewCard({ product, onDone }: { product: ShopProductForReview; onDone: (message: string) => void }) {
   const [photo, setPhoto] = useState(0);
+  const details = product.details;
+  // Every picture customers can see, with the colour it belongs to.
+  const pictures = [
+    ...product.images.map((source) => ({ source, color: "" })),
+    ...(details.colors || []).flatMap((color) => (color.images || []).map((source) => ({ source, color: color.name }))),
+    ...(details.animation ? [{ source: details.animation, color: "" }] : []),
+  ];
+  const shown = pictures[photo] || pictures[0];
   const [refusing, setRefusing] = useState(false);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -55,9 +68,10 @@ function ReviewCard({ product, onDone }: { product: ShopProductForReview; onDone
   return (
     <article className="service-review-card">
       <div className="service-review-photos">
-        <img src={product.images[photo] || product.images[0]} alt={product.name} />
-        {product.images.length > 1 && <div>{product.images.map((image, index) => (
-          <button type="button" key={index} className={photo === index ? "selected" : ""} onClick={() => setPhoto(index)} aria-label={`Photo ${index + 1}`}><img src={image} alt="" /></button>
+        {shown && <ProductMedia key={shown.source} src={shown.source} alt={product.name} video="controls" />}
+        {shown?.color && <p>Colour: <b>{shown.color}</b></p>}
+        {pictures.length > 1 && <div>{pictures.map((picture, index) => (
+          <button type="button" key={index} className={photo === index ? "selected" : ""} onClick={() => setPhoto(index)} title={picture.color || undefined} aria-label={`Photo ${index + 1}${picture.color ? `, ${picture.color}` : ""}`}><ProductMedia src={picture.source} alt="" /></button>
         ))}</div>}
       </div>
       <div className="service-review-body">
@@ -67,10 +81,14 @@ function ReviewCard({ product, onDone }: { product: ShopProductForReview; onDone
         <dl>
           <div><dt>Owner</dt><dd>{product.ownerName} · {product.ownerPhone}</dd></div>
           {!product.papersOk && <div><dt>Papers</dt><dd>Not accepted yet: it goes on sale once you accept the owner's papers.</dd></div>}
-          <div><dt>In stock</dt><dd>{product.stock.toLocaleString()}</dd></div>
+          <div><dt>In stock</dt><dd>{formatQuantity(product.stock, details.saleUnit)}{soldByKg(details) && `, sold in steps of ${formatQuantity(quantityStep(details), "kg")}`}</dd></div>
+          {details.colors && <div><dt>Colours</dt><dd className="owner-product-colors">{details.colors.map((color) => <span key={color.name}><i style={{ backgroundColor: color.hex }} aria-hidden="true" />{color.name}</span>)}</dd></div>}
+          {details.sizes && <div><dt>Sizes</dt><dd>{details.sizes.join(", ")}</dd></div>}
+          {details.tag && <div><dt>Label</dt><dd>{details.tag}</dd></div>}
+          {details.fit && <div><dt>Good for</dt><dd>{describeGiftFit(details.fit)}</dd></div>}
         </dl>
         <div className="service-review-price">
-          <span>Owner&apos;s price, as customers see it<b>{formatPrice(product.price)}</b></span>
+          <span>Owner&apos;s price, as customers see it<b>{formatPrice(product.price)}{soldByKg(details) && " per kg"}</b></span>
           <span>Mesob&apos;s charge<b>added on the bag at checkout</b></span>
         </div>
         {refusing ? (
@@ -360,6 +378,8 @@ export default function ShopOwnersAdmin({ onChange }: { onChange?: () => void } 
         </section>
       )}
 
+      <ShopPackagesReview />
+
       <ShopKinds onChanged={() => void refresh().catch(() => undefined)} />
 
       <form className="delivery-account-form" onSubmit={(event) => void create(event)} noValidate>
@@ -436,6 +456,10 @@ export default function ShopOwnersAdmin({ onChange }: { onChange?: () => void } 
                     <span>Sold <b>{formatPrice(owner.earned)}</b> for them and <b>{formatPrice(owner.mesboEarned)}</b> for Mesob · they can withdraw <b>{formatPrice(owner.available)}</b> · sent so far <b>{formatPrice(owner.withdrawn)}</b></span>
                   </div>
                   <div className="service-owner-actions">
+                    {owner.active && owner.documentsStatus === "approved" && <a className="text-button" href={sellerLink(owner.pageId)} target="_blank" rel="noreferrer">See their page</a>}
+                    {owner.pageFilled && <button type="button" className="text-button" onClick={() => {
+                      if (window.confirm(`Remove the pictures and description from ${owner.businessName}'s page? They get a notification and can add others.`)) void send(`/api/admin/shop-owners/${owner.id}/page`, "DELETE", {}, `${owner.businessName}'s page is cleared.`);
+                    }}>Clear their page</button>}
                     <button type="button" className="text-button" onClick={() => setEditing({ id: owner.id, businessName: owner.businessName, category: owner.category })}>Edit</button>
                     <button type="button" className={`button ${owner.active ? "button-outline" : "button-dark"}`} onClick={() => void send("/api/admin/shop-owners", "PATCH", { id: owner.id, active: !owner.active }, `${owner.businessName} is ${owner.active ? "turned off: customers no longer see their products" : "active again"}.`)}>
                       {owner.active ? "Turn off" : "Turn on"}
@@ -455,7 +479,7 @@ export default function ShopOwnersAdmin({ onChange }: { onChange?: () => void } 
                 <ul>
                   {owner.products.map((product) => (
                     <li key={product.id}>
-                      {product.image ? <img src={product.image} alt="" loading="lazy" /> : <span />}
+                      {product.image ? <ProductMedia src={product.image} alt="" loading="lazy" /> : <span />}
                       <span>
                         <b>{product.name}</b>
                         <small>Owner {formatPrice(product.price)} · {product.stock.toLocaleString()} in stock

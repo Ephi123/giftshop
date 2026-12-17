@@ -199,6 +199,54 @@ export async function authenticateEmailAccount(loginValue: string, password: str
   }
 }
 
+/**
+ * Asks for the password again before something important, such as withdrawing money. Five wrong
+ * ones stop it for 15 minutes, apart from the count for signing in.
+ */
+export async function checkAccountPassword(userId: string, password: string): Promise<"ok" | "wrong" | "locked" | "none"> {
+  const key = `confirm:${userId}`;
+  const client = await getDb().connect();
+  try {
+    await client.query("BEGIN");
+    const identity = await client.query<{ password_hash: string }>(
+      "SELECT password_hash FROM auth_identities WHERE user_id = $1 AND provider = 'email_password' AND password_hash IS NOT NULL",
+      [userId],
+    );
+    if (!identity.rowCount) {
+      await client.query("ROLLBACK");
+      return "none";
+    }
+    await client.query("INSERT INTO email_login_attempts (email) VALUES ($1) ON CONFLICT (email) DO NOTHING", [key]);
+    const attempts = await client.query<{ failed_attempts: number; locked_until: Date | null }>(
+      "SELECT failed_attempts, locked_until FROM email_login_attempts WHERE email = $1 FOR UPDATE",
+      [key],
+    );
+    const { failed_attempts: failed, locked_until: lockedUntil } = attempts.rows[0];
+    if (lockedUntil && lockedUntil.getTime() > Date.now()) {
+      await client.query("COMMIT");
+      return "locked";
+    }
+    let matches = false;
+    if (password && password.length <= 128) {
+      // Someone may have more than one way to sign in with a password.
+      for (const row of identity.rows) matches = await passwordMatches(password, row.password_hash) || matches;
+    }
+    const count = matches ? 0 : (lockedUntil ? 0 : failed) + 1;
+    await client.query(
+      `UPDATE email_login_attempts SET failed_attempts = $2, updated_at = now(),
+              locked_until = CASE WHEN $2 >= 5 THEN now() + interval '15 minutes' END WHERE email = $1`,
+      [key, count],
+    );
+    await client.query("COMMIT");
+    return matches ? "ok" : count >= 5 ? "locked" : "wrong";
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 export async function changeAccountPassword(
   userId: string,
   currentPassword: string,

@@ -6,25 +6,27 @@ import { usePreferences } from "../components/Preferences";
 import { Stars, RatingMark } from "../components/ServiceRating";
 import SiteHeader from "../components/SiteHeader";
 import { Spinner, readApiError } from "../components/form";
-import { bookingTime, clockLabel, type OwnerBooking, type OwnerService, type ServiceSale } from "../lib/services";
+import { bookingTime, clockLabel, type OwnerBooking, type OwnerService } from "../lib/services";
 import { salePrice } from "../lib/holidaySale";
 import { formatPrice } from "../lib/shop";
 import { formatQuantity } from "../lib/units";
 import PapersView, { papersMessage } from "../components/PapersView";
+import SellerPageForm from "../components/SellerPageForm";
 import MoneyView, { type Money } from "../components/MoneyView";
 import { AgreeToPolicy, PolicyAgreed, type Policy } from "../components/SellerPolicy";
 import { type OwnerDocuments } from "../lib/trust";
-import SaleForm from "./SaleForm";
+import OwnerSaleForm from "../components/OwnerSaleForm";
+import type { OwnerSaleState } from "../lib/ownSale";
 import ServiceForm from "./ServiceForm";
 import { notificationLink, notificationPlace } from "../lib/notificationLinks";
 
 // The service owner's dashboard: their bookings, their services and packages, their sale, and
 // their papers (business licence and national ID), which Mesob checks before they can add services.
 
-type Dashboard = { businessName: string; serviceType: string; services: OwnerService[]; sale: ServiceSale | null };
+type Dashboard = { businessName: string; serviceType: string; services: OwnerService[]; offer: OwnerSaleState };
 type Notice = { id: string; message: string; eventType?: string; orderId?: string | null; forRole?: string | null; createdAt: string; readAt: string | null };
-type Tab = "bookings" | "services" | "sale" | "money" | "papers";
-const tabs: readonly Tab[] = ["bookings", "services", "sale", "money", "papers"];
+type Tab = "bookings" | "services" | "page" | "sale" | "money" | "papers";
+const tabs: readonly Tab[] = ["bookings", "services", "page", "sale", "money", "papers"];
 
 async function load<T>(address: string, fallback: string): Promise<T> {
   const response = await fetch(address, { cache: "no-store" });
@@ -193,12 +195,15 @@ export default function ServiceOwnerPage() {
           <div className="order-filter" role="group" aria-label={t("My services")}>
             <button type="button" className={tab === "bookings" ? "selected" : ""} aria-pressed={tab === "bookings"} onClick={() => setTab("bookings")}>{t("Bookings")} <span>{waiting.length}</span></button>
             <button type="button" className={tab === "services" ? "selected" : ""} aria-pressed={tab === "services"} onClick={() => setTab("services")}>{t("Services & packages")} <span>{services.length}</span></button>
+            <button type="button" className={tab === "page" ? "selected" : ""} aria-pressed={tab === "page"} onClick={() => { setNotice(""); setTab("page"); }}>{t("My page")}</button>
             <button type="button" className={tab === "sale" ? "selected" : ""} aria-pressed={tab === "sale"} onClick={() => { setNotice(""); setTab("sale"); }}>{t("Sale")}</button>
             {money && <button type="button" className={tab === "money" ? "selected" : ""} aria-pressed={tab === "money"} onClick={() => { setNotice(""); setTab("money"); }}>{t("Money")} <span>{formatPrice(money.balance.balance)}</span></button>}
             {papers && <button type="button" className={tab === "papers" ? "selected" : ""} aria-pressed={tab === "papers"} onClick={() => { setNotice(""); setTab("papers"); }}>{t("Papers")} <span>{papers.status === "approved" ? "✓" : papers.status === "waiting" ? "⏳" : "!"}</span></button>}
           </div>
 
-          {tab === "money" && money ? (
+          {tab === "page" ? (
+            <SellerPageForm kind="service" open={papers?.status === "approved"} />
+          ) : tab === "money" && money ? (
             <MoneyView money={money} kind="service" onDone={(message) => { setNotice(message); void refresh().catch(() => undefined); }} />
           ) : tab === "papers" && papers ? (
             <>
@@ -206,10 +211,11 @@ export default function ServiceOwnerPage() {
               {policy && <PolicyAgreed policy={policy} />}
             </>
           ) : tab === "sale" ? (
-            <SaleForm
-              key={JSON.stringify(dashboard.sale)}
-              sale={dashboard.sale}
-              services={services}
+            <OwnerSaleForm
+              key={JSON.stringify(dashboard.offer)}
+              kind="service"
+              offer={dashboard.offer}
+              items={services.map((service) => ({ id: service.id, name: service.name, price: service.price, ...(service.includes.length ? { mark: "🎁" } : {}) }))}
               onSaved={(message) => { setNotice(message); void refresh().catch(() => undefined); }}
             />
           ) : tab === "bookings" ? (

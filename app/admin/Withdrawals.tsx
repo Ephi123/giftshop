@@ -15,7 +15,7 @@ type Kind = "shop" | "service";
 
 type Withdrawal = {
   kind: Kind;
-  id: string; amount: number; method: string; account: string; status: "requested" | "paid" | "rejected"; note: string | null;
+  id: string; amount: number; method: string; account: string; accountName: string | null; status: "requested" | "paid" | "rejected"; note: string | null;
   transactionRef: string | null; hasReceipt: boolean;
   requestedAt: string; decidedAt: string | null; businessName: string; ownerName: string; ownerPhone: string | null;
   /** For one waiting to be sent: the owner's balance now. */
@@ -72,7 +72,7 @@ function WithdrawalRow({ item, onDone }: { item: Withdrawal; onDone: (message: s
     <li className="shop-withdrawal">
       <span>
         <b>{formatPrice(item.amount)} → {item.businessName} <span className="withdrawal-kind">{item.kind === "shop" ? "Shop" : "Service"}</span></b>
-        <small>{item.method} · <b>{item.account}</b> · {item.ownerName}{item.ownerPhone ? ` · ${item.ownerPhone}` : ""} · asked {new Date(item.requestedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</small>
+        <small>{item.method} · <b>{item.account}</b>{item.accountName && <> · name on the account <b>{item.accountName}</b></>} · owner {item.ownerName}{item.ownerPhone ? ` · ${item.ownerPhone}` : ""} · asked {new Date(item.requestedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</small>
         {item.status === "requested" && item.balance !== undefined && (
           <small className="withdrawal-balance">Their balance now <b>{formatPrice(item.balance)}</b> → after sending <b>{formatPrice(Math.round((item.balance - item.amount) * 100) / 100)}</b></small>
         )}
@@ -88,7 +88,7 @@ function WithdrawalRow({ item, onDone }: { item: Withdrawal; onDone: (message: s
             void send({ paid: true, transactionRef: reference, receipt: bill, note },
               `Marked as sent: ${formatPrice(item.amount)} to ${item.businessName}, transaction ${ref}. They see the number and the bill.`);
           }}>
-            <p>Send {formatPrice(item.amount)} to <b>{item.method} {item.account}</b> first, then fill this in. The owner sees both.</p>
+            <p>Send {formatPrice(item.amount)} to <b>{item.method} {item.account}</b>{item.accountName && <> (<b>{item.accountName}</b>; check that the bank shows this name)</>} first, then fill this in. The owner sees both.</p>
             <label className="field-label">Transaction number
               <input value={reference} onChange={(event) => setReference(event.target.value)} maxLength={60} placeholder="e.g. FT24123ABC45 or 8DC4X2K1LM" autoComplete="off" />
             </label>

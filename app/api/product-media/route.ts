@@ -1,17 +1,25 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { productMediaLimits } from "../../lib/productMedia";
-import { requireAdmin } from "../../lib/server/access";
+import { requireAdmin, requireRoles } from "../../lib/server/access";
 import { ensureSchema, getDb } from "../../lib/server/db";
 import { checkProductMedia, productMediaTypes } from "../../lib/server/productMedia";
+import { requireShopOwner } from "../../lib/server/shopOwners";
 import { deleteFile, newKey, putFile, storageEnabled } from "../../lib/server/storage";
 
-// POST: upload a GIF or short video for a product (admins). The body is the file
+// POST: upload a GIF or short video for a product (admins and shop owners). The body is the file
 // itself; the answer is the address to put in the product's pictures.
 
 export async function POST(request: Request) {
-  const access = await requireAdmin("catalog");
-  if (!access.ok) return access.response;
+  const signedIn = await requireRoles("admin", "shop_owner");
+  if (!signedIn.ok) return signedIn.response;
+  const isAdmin = signedIn.session.user.roles.includes("admin");
+  // Someone who is both may upload as either.
+  const owner = signedIn.session.user.roles.includes("shop_owner") ? await requireShopOwner() : null;
+  if (!owner?.ok) {
+    const access = isAdmin || !owner ? await requireAdmin("catalog") : owner;
+    if (!access.ok) return access.response;
+  }
   if (Number(request.headers.get("content-length") || 0) > productMediaLimits.videoBytes) {
     return NextResponse.json({ error: "Videos can be up to 15 MB. Choose a shorter one." }, { status: 413 });
   }
@@ -45,7 +53,7 @@ export async function POST(request: Request) {
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     console.error("[mesbo] Product media could not be saved:", reason);
-    // Only admins upload here, so they see why (e.g. cloud storage refused the file).
-    return NextResponse.json({ error: `The file could not be uploaded (${reason.slice(0, 200)}). Please try again.` }, { status: 500 });
+    // Admins see why (e.g. cloud storage refused the file).
+    return NextResponse.json({ error: isAdmin ? `The file could not be uploaded (${reason.slice(0, 200)}). Please try again.` : "The file could not be uploaded. Please try again." }, { status: 500 });
   }
 }

@@ -7,7 +7,7 @@ import ProfileMenu from "./ProfileMenu";
 import { PreferenceToggles, useT } from "./Preferences";
 import { ServicesDrawerLinks, ServicesNavLink } from "./ServicesMenu";
 
-type Section = "shop" | "services" | "service-owner" | "shop-owner" | "story" | "orders" | "messages" | "delivery" | "admin" | "account" | "product";
+type Section = "shop" | "services" | "sellers" | "service-owner" | "shop-owner" | "story" | "orders" | "messages" | "delivery" | "admin" | "account" | "product";
 
 type SiteHeaderProps = {
   active?: Section;
@@ -53,6 +53,7 @@ export default function SiteHeader({ active, bagCount, onOpenBag, onAddMessage }
   const links: { key: Section; label: string; href: string }[] = [
     { key: "shop", label: t("Shop"), href: onShopPage ? "#shop" : "/#shop" },
     { key: "services", label: t("Services"), href: "/services" },
+    { key: "sellers", label: t("Shops"), href: "/sellers" },
     { key: "story", label: t("How it works"), href: onShopPage ? "#story" : "/#story" },
     { key: "orders", label: t("Track an order"), href: "/account/orders" },
     ...(roles.includes("customer") ? [{ key: "messages" as const, label: t("Gift messages"), href: "/account/messages" }] : []),

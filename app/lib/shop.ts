@@ -30,6 +30,8 @@ export type Product = {
   fit?: GiftFit;
   /** A shop owner's product: their business name, and what buyers gave it. */
   seller?: string;
+  /** Their public page (/sellers/…). */
+  sellerId?: string;
   rating?: { average: number; count: number };
 };
 

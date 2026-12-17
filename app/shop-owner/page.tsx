@@ -3,13 +3,20 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { usePreferences } from "../components/Preferences";
+import ProductMedia from "../components/ProductMedia";
 import SiteHeader from "../components/SiteHeader";
 import { ChartCard, ColumnBars, RankedBars } from "../components/VizCharts";
 import { Spinner, readApiError } from "../components/form";
 import { clockLabel, weekDays } from "../lib/services";
-import { chargeInWords, type OwnerProduct, type ShopDashboard, type ShopFees } from "../lib/shopOwners";
+import { chargeInWords, checkStock, type OwnerProduct, type ShopDashboard, type ShopFees } from "../lib/shopOwners";
 import { formatPrice } from "../lib/shop";
+import { formatQuantity, soldByKg } from "../lib/units";
+import type { OwnerPackage } from "../lib/packages";
+import type { OwnerSaleState } from "../lib/ownSale";
+import OwnerSaleForm from "../components/OwnerSaleForm";
+import PackagesView from "./PackagesView";
 import ShopProductForm from "./ShopProductForm";
+import SellerPageForm from "../components/SellerPageForm";
 import MoneyView, { type Money } from "../components/MoneyView";
 import PapersView, { papersMessage } from "../components/PapersView";
 import { AgreeToPolicy, PolicyAgreed, type Policy } from "../components/SellerPolicy";
@@ -22,8 +29,8 @@ import { notificationLink, notificationPlace } from "../lib/notificationLinks";
 
 type Products = { businessName: string; category: string; fees: ShopFees; products: OwnerProduct[] };
 type Notice = { id: string; message: string; eventType?: string; orderId?: string | null; forRole?: string | null; createdAt: string; readAt: string | null };
-type Tab = "dashboard" | "products" | "money" | "papers";
-const tabs: readonly Tab[] = ["dashboard", "products", "money", "papers"];
+type Tab = "dashboard" | "products" | "packages" | "sale" | "page" | "money" | "papers";
+const tabs: readonly Tab[] = ["dashboard", "products", "packages", "sale", "page", "money", "papers"];
 
 async function load<T>(address: string, fallback: string): Promise<T> {
   const response = await fetch(address, { cache: "no-store" });
@@ -36,6 +43,8 @@ export default function ShopOwnerPage() {
   const { t, lang } = usePreferences();
   const isOwner = Boolean(session?.user?.roles.includes("shop_owner"));
   const [products, setProducts] = useState<Products | null>(null);
+  const [packages, setPackages] = useState<OwnerPackage[]>([]);
+  const [offer, setOffer] = useState<OwnerSaleState>({ sale: null, onHome: false });
   const [dashboard, setDashboard] = useState<ShopDashboard | null>(null);
   const [money, setMoney] = useState<Money | null>(null);
   const [papers, setPapers] = useState<OwnerDocuments | null>(null);
@@ -52,15 +61,19 @@ export default function ShopOwnerPage() {
   const [notice, setNotice] = useState("");
 
   const refresh = useCallback(async () => {
-    const [nextProducts, nextDashboard, nextMoney, nextPapers, nextPolicy, notifications] = await Promise.all([
+    const [nextProducts, nextDashboard, nextMoney, nextPapers, nextPolicy, notifications, nextPackages, nextOffer] = await Promise.all([
       load<Products>("/api/shop-owner/products", "Your products could not be loaded."),
       load<ShopDashboard>("/api/shop-owner/dashboard", "Your sales could not be loaded."),
       load<Money>("/api/shop-owner/withdrawals", "Your balance could not be loaded."),
       load<OwnerDocuments>("/api/shop-owner/documents", "Your papers could not be loaded."),
       load<Policy>("/api/shop-owner/policy", "Mesob's seller policy could not be loaded."),
       load<Notice[]>("/api/notifications", "Notifications could not be loaded."),
+      load<OwnerPackage[]>("/api/shop-owner/packages", "The packages could not be loaded."),
+      load<OwnerSaleState>("/api/shop-owner/sale", "Your sale could not be loaded."),
     ]);
     setProducts(nextProducts);
+    setPackages(nextPackages);
+    setOffer(nextOffer);
     setDashboard(nextDashboard);
     setMoney(nextMoney);
     setPapers(nextPapers);
@@ -176,11 +189,35 @@ export default function ShopOwnerPage() {
           <div className="order-filter" role="group" aria-label={t("My shop")}>
             <button type="button" className={tab === "dashboard" ? "selected" : ""} aria-pressed={tab === "dashboard"} onClick={() => setTab("dashboard")}>{t("Sales")}</button>
             <button type="button" className={tab === "products" ? "selected" : ""} aria-pressed={tab === "products"} onClick={() => setTab("products")}>{t("Products")} <span>{products.products.length}</span></button>
+            <button type="button" className={tab === "packages" ? "selected" : ""} aria-pressed={tab === "packages"} onClick={() => { setNotice(""); setTab("packages"); }}>{t("Packages")} <span>{packages.length}</span></button>
+            <button type="button" className={tab === "sale" ? "selected" : ""} aria-pressed={tab === "sale"} onClick={() => { setNotice(""); setTab("sale"); }}>{t("Sale")}</button>
+            <button type="button" className={tab === "page" ? "selected" : ""} aria-pressed={tab === "page"} onClick={() => { setNotice(""); setTab("page"); }}>{t("My page")}</button>
             <button type="button" className={tab === "money" ? "selected" : ""} aria-pressed={tab === "money"} onClick={() => { setNotice(""); setTab("money"); }}>{t("Money")} <span>{formatPrice(money.balance.balance)}</span></button>
             <button type="button" className={tab === "papers" ? "selected" : ""} aria-pressed={tab === "papers"} onClick={() => { setNotice(""); setTab("papers"); }}>{t("Papers")} <span>{papers.status === "approved" ? "✓" : papers.status === "waiting" ? "⏳" : "!"}</span></button>
           </div>
 
           {tab === "dashboard" ? <SalesView dashboard={dashboard} />
+            : tab === "packages" ? (
+              <PackagesView
+                packages={packages}
+                products={products.products.filter((product) => product.review === "approved" && product.isActive && !product.hiddenByAdmin).map((product) => product.details)}
+                papersOk={papers.status === "approved"}
+                onDone={done}
+              />
+            )
+            : tab === "sale" ? (
+              <OwnerSaleForm
+                key={JSON.stringify(offer)}
+                kind="shop"
+                offer={offer}
+                items={[
+                  ...products.products.map(({ id, name, price }) => ({ id, name, price })),
+                  ...packages.map(({ id, name, price }) => ({ id, name, price, mark: "🧺" })),
+                ]}
+                onSaved={done}
+              />
+            )
+            : tab === "page" ? <SellerPageForm kind="shop" open={papers.status === "approved"} />
             : tab === "money" ? <MoneyView money={money} kind="shop" onDone={done} />
             : tab === "papers" ? <>
               <PapersView papers={papers} onSaved={(next, message) => { setPapers(next); done(message); }} />
@@ -215,7 +252,8 @@ function ProductRow({ product, papersOk, onEdit, onDone }: { product: OwnerProdu
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const count = Number(stock);
-  const stockOk = stock.trim() !== "" && Number.isInteger(count) && count >= 0;
+  const byKg = soldByKg(product.details);
+  const stockOk = stock.trim() !== "" && checkStock(count, byKg) !== null;
 
   async function change(body: Record<string, unknown>, message: string, method = "PATCH") {
     setError("");
@@ -236,10 +274,13 @@ function ProductRow({ product, papersOk, onEdit, onDone }: { product: OwnerProdu
   const shown = product.review === "approved" && product.isActive && !product.hiddenByAdmin && papersOk;
   return (
     <article>
-      <img src={product.images[0]} alt="" loading="lazy" />
+      <ProductMedia src={product.images[0]} alt="" loading="lazy" />
       <div>
         <h3>{product.name}</h3>
-        <p>{t("You get")} <b>{formatPrice(product.price)}</b> · {t("{count} sold", { count: product.sold })}</p>
+        <p>{t("You get")} <b>{formatPrice(product.price)}</b>{byKg && ` ${t("per kg")}`} · {t("{count} sold", { count: formatQuantity(product.sold, product.details.saleUnit) })}</p>
+        {product.details.colors && (
+          <p className="owner-product-colors">{product.details.colors.map((color) => <span key={color.name}><i style={{ backgroundColor: color.hex }} aria-hidden="true" />{t(color.name)}</span>)}</p>
+        )}
         <small className={shown ? "on" : "off"}>
           {product.review === "waiting" ? `⏳ ${t("Waiting for Mesob's approval")}`
             : product.review === "not-approved" ? `✗ ${t("Not approved: {reason}", { reason: product.reviewNote || "" })}`
@@ -249,8 +290,8 @@ function ProductRow({ product, papersOk, onEdit, onDone }: { product: OwnerProdu
             : product.stock <= 0 ? t("Sold out: add stock so customers can buy it")
             : t("Customers can buy it")}
         </small>
-        <form className="shop-stock" onSubmit={(event: FormEvent) => { event.preventDefault(); if (stockOk) void change({ stock: count }, t("{name}: {count} in stock.", { name: product.name, count })); }}>
-          <label>{t("In stock")}<input type="number" inputMode="numeric" min="0" step="1" value={stock} onChange={(event) => setStock(event.target.value)} aria-label={t("In stock")} /></label>
+        <form className="shop-stock" onSubmit={(event: FormEvent) => { event.preventDefault(); if (stockOk) void change({ stock: count }, t("{name}: {count} in stock.", { name: product.name, count: formatQuantity(count, product.details.saleUnit) })); }}>
+          <label>{byKg ? t("Kilograms in stock") : t("In stock")}<input type="number" inputMode={byKg ? "decimal" : "numeric"} min="0" step={byKg ? "0.001" : "1"} value={stock} onChange={(event) => setStock(event.target.value)} aria-label={t("In stock")} /></label>
           <button type="submit" className="button button-outline" disabled={busy || !stockOk || count === product.stock}>{t("Save stock")}</button>
         </form>
         {error && <p className="form-error" role="alert">{t(error)}</p>}

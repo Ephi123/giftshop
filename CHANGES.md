@@ -1,5 +1,47 @@
 # Changes — Music cards: songs with lyrics to send with a gift
 
+- **Shops' own sales, and who shows at the top of the home page:** shop owners can put all or some of
+  their products and packages on sale (My shop → Sale), as service owners already could. The prices and
+  their own page change right away. Nothing shows at the top of the home page until the admin picks
+  the sale and its template in Admin → Holiday sale; if the owner changes it, it has to be picked
+  again. Owners earn the sale price. Mesob's own sale doesn't change owners' prices. Migration 041.
+- **Shop owners' packages:** My shop → Packages mixes their approved products into one package with
+  its own price. Mesob approves each (Admin → Shop owners), also after a change. They show with
+  the shop's other packages and on the owner's page; the owner earns the package's price.
+- **Music categories and musicians' pictures:** the admin writes the song categories (Admin → Music
+  cards) instead of using the word cards', and can add the musician's picture. Customers see it on the
+  music card and choose songs by category. Songs kept the category they had.
+- **Ethiopian or Gregorian calendar:** every date people pick (booking a service, when a gift message
+  opens, the owners' and the admin's sale days) has a switch between the two. The choice is
+  remembered, and the other calendar's date shows underneath. Dates are still stored as Gregorian.
+- **Delivery cities:** deliveries go only to the cities in Admin → Shipping → Delivery cities, at first
+  Addis Ababa. A city has a centre and a distance, so a map pin outside it is refused too. The
+  server checks it at checkout and when a gift's recipient changes the address. Migration 040.
+- **Share every product and service:** a Share button on each card and page opens Telegram, WhatsApp,
+  Facebook, X, LinkedIn and email, copies the link, saves the picture, and on phones shares the
+  picture itself with any app. A posted link shows the name, price, description and photo (in the
+  colour shared); /api/share-picture/… gives that photo as a small JPEG.
+- **Withdrawing money asks for the bank details and two proofs:** shop and service owners enter the
+  bank (or telebirr), account number and the name on the account, then their Mesob password, then a
+  6-digit code sent to their phone (or email). A code works once, for 10 minutes and 5 tries, and
+  only for that amount and account. Five wrong passwords stop withdrawing for 15 minutes. The owner
+  is notified of each request, and the admin sees the account's name. Migration 039.
+- **Every shop and service business has its own page** (/sellers/…): profile picture, background,
+  description, rating and everything they sell, with + to add it to the bag. Their name leads there
+  from product cards, product pages, services and orders; "Shops" in the menu and a row on the home
+  page list them all. Owners fill it in under My shop / My services → My page. It shows as soon as
+  they save; Admin → Shop owners / Services can open it and clear it. Only owners whose papers are
+  accepted have an open page. Migration 038.
+- **Pictures for each colour, and one product form for everyone:** adding a colour to a product now
+  needs at least one picture of the product in it. Customers tap a colour on the shop's card or the
+  product page and see those pictures; the bag and the order keep the chosen colour's picture. Shop
+  owners use the same form as the admin (app/components/ProductForm.tsx): colours, sizes, selling by
+  the kg, GIFs and videos, the moving picture, label, and who it suits, all checked by the same
+  server code. Two things differ: their category is fixed by Mesob, and they upload pictures instead
+  of linking to other websites. The admin sees all of it before approving. Up to 6 main pictures.
+- **After signing in:** customers land on the shop's home page; admins, delivery people, shop
+  owners and service owners land on their own dashboard (app/lib/afterSignIn.ts). Someone who was
+  checking out or opening a gift goes back to that, and an order's QR code still opens the order.
 - **New name and logo:** the English name is now Mesob and the Amharic name መሶብ everywhere (site,
   emails, Telegram bot). The logo is an open, colourful mesob with መሶብ on its bowl, whose lid
   lifts when the page loads (app/components/MesobMark.tsx); the browser-tab icon matches.

@@ -1,3 +1,4 @@
+import { showMoment, type CalendarKind } from "./ethiopianCalendar";
 import { limits } from "./validation";
 import { isDate, saleLimits } from "./holidaySale";
 import { tKey } from "./i18n";
@@ -70,6 +71,8 @@ export type Service = {
   /** Shop products the owner offers with it; customers may add them, or not. */
   productIds: string[];
   businessName: string;
+  /** The business's public page (/sellers/…). */
+  sellerId?: string;
   serviceType: string;
 };
 
@@ -98,19 +101,6 @@ export type ServiceForReview = Omit<Service, "regularPrice" | "sale" | "rating">
   productNames: string[];
 };
 
-
-/** A service owner's own sale. One at a time, like the shop's holiday sale. */
-export type ServiceSale = {
-  name: string;
-  nameAm: string;
-  percent: number;
-  /** First and last day (YYYY-MM-DD), in Ethiopian time. */
-  startsOn: string;
-  endsOn: string;
-  enabled: boolean;
-  /** Empty: all their services, also ones added later. */
-  serviceIds: string[];
-};
 
 /** What the owner fills in. */
 export type ServiceInput = Omit<Service, "id" | "includes" | "businessName" | "serviceType" | "regularPrice" | "sale" | "rating"> & {
@@ -225,7 +215,8 @@ export function checkBookingTime(service: Pick<Service, "openDays" | "openFrom" 
 }
 
 /** "Sat, 19 Dec, 3:00 PM" in Ethiopian time. */
-export function bookingTime(startsAt: string | Date, lang: "en" | "am" = "en"): string {
+export function bookingTime(startsAt: string | Date, lang: "en" | "am" = "en", calendar: CalendarKind = "gregorian"): string {
+  if (calendar === "ethiopian") return showMoment(startsAt, lang, calendar, { timeZone: "Africa/Addis_Ababa", weekday: true, year: false });
   return new Date(startsAt).toLocaleString(lang === "am" ? "am-ET" : "en-GB", {
     timeZone: "Africa/Addis_Ababa", weekday: "short", day: "numeric", month: "short",
     hour: "numeric", minute: "2-digit", hour12: true,
@@ -244,24 +235,6 @@ const words = (value: unknown) => (typeof value === "string" ? value.replace(/\s
 const isPicture = (value: unknown): value is string =>
   typeof value === "string" && value.length <= 700_000
   && (/^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(value) || /^https:\/\/[^\s"'<>]+\.(jpe?g|png|webp|gif)$/i.test(value));
-
-export function checkServiceSale(value: unknown): { sale: ServiceSale } | { error: string } {
-  const raw = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
-  const name = words(raw.name);
-  const nameAm = words(raw.nameAm);
-  const { percent, startsOn, endsOn } = raw;
-  if (!name) return { error: "Enter the name of the sale." };
-  if (name.length > saleLimits.name || nameAm.length > saleLimits.name) return { error: "Keep the name of the sale under 60 characters." };
-  if (typeof percent !== "number" || !Number.isInteger(percent) || percent < 1 || percent > saleLimits.percent) {
-    return { error: "Enter the percent off as a whole number from 1 to 90." };
-  }
-  if (!isDate(startsOn) || !isDate(endsOn)) return { error: "Choose the first and the last day of the sale." };
-  if (endsOn < startsOn) return { error: "The last day can't be before the first day." };
-  const ids = raw.serviceIds;
-  if (!Array.isArray(ids) || ids.length > 500 || !ids.every(isUuid)) return { error: "Choose the services on sale again." };
-  if (raw.allServices !== true && !ids.length) return { error: "Choose at least one service to put on sale." };
-  return { sale: { name, nameAm, percent, startsOn, endsOn, enabled: raw.enabled !== false, serviceIds: raw.allServices === true ? [] : [...new Set(ids)] } };
-}
 
 export function checkReview(value: unknown): { stars: number; text: string } | { error: string } {
   const raw = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;

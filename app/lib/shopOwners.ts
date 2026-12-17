@@ -1,3 +1,6 @@
+import type { Product } from "./shop";
+import { toE164Phone } from "./validation";
+
 // Shop owners sell their own products through Mesob. The admin makes their account for
 // one kind of product (a shop category); they add products and keep the stock right, and
 // Mesob checks each new or changed product before customers see it. Customers pay the
@@ -6,13 +9,9 @@
 
 export const shopLimits = {
   businessName: { min: 2, max: 80 },
-  name: { min: 2, max: 80 },
-  description: { min: 10, max: 1000 },
-  images: 6,
-  maxPrice: 1_000_000,
   maxStock: 100_000,
   maxPercent: 100,
-  withdrawal: { min: 50, method: 40, account: 80 },
+  withdrawal: { min: 50, method: 40, accountName: { min: 3, max: 80 } },
 } as const;
 
 /**
@@ -53,6 +52,8 @@ export type OwnerProduct = {
   customerPrice: number;
   stock: number;
   images: string[];
+  /** Everything about it, for the product form and for the admin who checks it. */
+  details: Product;
   isActive: boolean;
   hiddenByAdmin: boolean;
   review: ShopProductReview;
@@ -77,6 +78,8 @@ export type ShopWithdrawal = {
   amount: number;
   method: string;
   account: string;
+  /** The name on the account; not kept for withdrawals from before it was asked. */
+  accountName: string | null;
   status: "requested" | "paid" | "rejected";
   note: string | null;
   requestedAt: string;
@@ -115,44 +118,12 @@ export type ShopDashboard = {
   hours: { hour: number; amount: number; items: number }[];
 };
 
-export type ShopProductInput = {
-  name: string;
-  description: string;
-  price: number;
-  stock: number;
-  images: string[];
-  isActive: boolean;
-};
-
 const words = (value: unknown) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "");
-// A new photo (JPEG data), or one already saved in cloud storage (its https address; the server
-// checks it is one of ours).
-const isPicture = (value: unknown): value is string =>
-  typeof value === "string" && value.length <= 700_000
-  && (/^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(value) || /^https:\/\/[^\s"'<>]+\.(jpe?g|png|webp|gif)$/i.test(value));
-
-/** Checks what an owner typed; used by the form and again by the server. */
-export function checkShopProduct(value: unknown): { product: ShopProductInput } | { error: string } {
-  const raw = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
-  const name = words(raw.name);
-  const description = typeof raw.description === "string" ? raw.description.trim() : "";
-  const price = typeof raw.price === "number" ? Math.round(raw.price * 100) / 100 : NaN;
-  if (name.length < shopLimits.name.min || name.length > shopLimits.name.max) return { error: "Give the product a name (2–80 characters)." };
-  if (description.length < shopLimits.description.min || description.length > shopLimits.description.max) {
-    return { error: "Describe the product in 10–1000 characters." };
-  }
-  if (!(price >= 1 && price <= shopLimits.maxPrice)) return { error: "Enter a price in birr, from 1 to 1,000,000." };
-  const stock = checkStock(raw.stock);
-  if (stock === null) return { error: "Enter how many you have: a whole number, 0 or more." };
-  if (!Array.isArray(raw.images) || !raw.images.length) return { error: "Add at least one photo." };
-  if (raw.images.length > shopLimits.images) return { error: "Add up to 6 photos." };
-  if (!raw.images.every(isPicture)) return { error: "One of the photos can't be used. Add it again." };
-  return { product: { name, description, price, stock, images: raw.images, isActive: raw.isActive !== false } };
-}
-
-/** Pieces in stock: a whole number from 0. */
-export function checkStock(value: unknown): number | null {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= shopLimits.maxStock ? value : null;
+/** How many are in stock: whole pieces from 0, or kilograms to the gram. */
+export function checkStock(value: unknown, byKg = false): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > shopLimits.maxStock) return null;
+  const smallest = byKg ? value * 1000 : value;
+  return Math.abs(smallest - Math.round(smallest)) < 1e-6 ? value : null;
 }
 
 /** A percent from 0 to 100, to two decimals. */
@@ -184,14 +155,36 @@ export function checkShopFees(value: unknown): ShopFees | { error: string } {
   return { lowLimit, lowFee, servicePercent, highLimit, highFee };
 }
 
+/** What a withdrawal sends, and where: telebirr or a bank, the number, and the name on the account. */
+export type WithdrawalRequest = { amount: number; method: string; account: string; accountName: string };
+
+/** How the code that confirms a withdrawal is sent. */
+export type CodeChannel = "sms" | "email";
+
+/** Where the owner can get that code (partly hidden), and whether they have a password. */
+export type WithdrawalConfirmWays = { phone: string | null; email: string | null; hasPassword: boolean };
+
 /** A withdrawal the owner asks for; the balance is checked on the server. */
-export function checkWithdrawal(value: unknown): { amount: number; method: string; account: string } | { error: string } {
+export function checkWithdrawal(value: unknown): WithdrawalRequest | { error: string } {
   const raw = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
   const amount = typeof raw.amount === "number" ? Math.round(raw.amount * 100) / 100 : NaN;
   const method = words(raw.method);
-  const account = words(raw.account);
+  const accountName = words(raw.accountName);
+  const typed = typeof raw.account === "string" ? raw.account : "";
   if (!(amount >= shopLimits.withdrawal.min)) return { error: "Withdraw at least 50 birr." };
   if (method.length < 2 || method.length > shopLimits.withdrawal.method) return { error: "Say where to send it: telebirr, or the name of your bank." };
-  if (account.length < 4 || account.length > shopLimits.withdrawal.account) return { error: "Enter the phone or account number to send it to." };
-  return { amount, method, account };
+  let account: string;
+  if (method.toLowerCase() === "telebirr") {
+    const phone = toE164Phone(typed);
+    if (!phone.startsWith("+251")) return { error: "Enter your telebirr phone number, such as 0912 345 678." };
+    account = `0${phone.slice(4)}`;
+  } else {
+    account = typed.replace(/[\s-]/g, "");
+    if (!/^\d{8,20}$/.test(account)) return { error: "Enter your bank account number: 8 to 20 digits." };
+  }
+  const { min, max } = shopLimits.withdrawal.accountName;
+  if (accountName.length < min || accountName.length > max || !/\p{L}/u.test(accountName) || /\d/.test(accountName)) {
+    return { error: "Enter the full name on the account, as the bank has it." };
+  }
+  return { amount, method, account, accountName };
 }

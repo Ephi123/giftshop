@@ -686,27 +686,6 @@ html[data-theme="dark"] .product-editor .field-label textarea {
     border: 1px solid #262822;
     background: #11100e
 }
-html[data-theme="dark"] .admin-color-options-heading b {
-    color: #9fa89d
-}
-html[data-theme="dark"] .admin-color-options-heading span {
-    color: #686c63
-}
-html[data-theme="dark"] .admin-color-option {
-    border: 1px solid #21221d;
-    background: #1b1c17
-}
-html[data-theme="dark"] .remove-color-option {
-    color: #ad796f
-}
-html[data-theme="dark"] .admin-image-preview {
-    border: 1px solid #272921;
-    background: #1e231f
-}
-html[data-theme="dark"] .admin-image-preview button {
-    background: rgba(14, 14, 12, 0.929);
-    color: #ba8379
-}
 html[data-theme="dark"] .orders-empty {
     border: 1px dashed #262722
 }
@@ -751,6 +730,9 @@ html[data-theme="dark"] .google-mark {
 html[data-theme="dark"] .google-demo-button small {
     color: #585b53
 }
+html[data-theme="dark"] .telegram-signup small {
+    color: #6a7265
+}
 html[data-theme="dark"] .signin-divider {
     color: #575a52
 }
@@ -782,6 +764,10 @@ html[data-theme="dark"] .account-notification > span {
 }
 html[data-theme="dark"] .account-notification button {
     color: #7f977b
+}
+html[data-theme="dark"] .account-notification.clickable:hover,
+html[data-theme="dark"] .account-notification.clickable:focus-visible {
+    background: rgba(127, 151, 123, 0.08)
 }
 html[data-theme="dark"] .delivery-confirm-form .field-label input {
     border: 1px solid #22231e;
@@ -1373,8 +1359,11 @@ html[data-theme="dark"] .nav-shell.scrolled {
     background: rgba(23, 27, 24, 0.94);
     box-shadow: 0 8px 30px -18px rgba(0, 0, 0, 0.6)
 }
+html[data-theme="dark"] .mesob-mark text {
+    fill: #1a1303
+}
 html[data-theme="dark"] .nav-brand-text .brand-am {
-    color: #f7b81f
+    color: #e5584a
 }
 html[data-theme="dark"] .nav-links {
     border: 1px solid rgba(203, 211, 202, 0.08);
@@ -2215,6 +2204,9 @@ html[data-theme="dark"] .route-map-full .route-map-top b {
 html[data-theme="dark"] .route-map-full .route-map-top span {
     color: #879089
 }
+html[data-theme="dark"] .cart-summary > div.cart-service-charge {
+    color: #8e9289
+}
 html[data-theme="dark"] .detail-thumbnails button.is-video::after {
     text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6)
 }
@@ -2651,6 +2643,13 @@ html[data-theme="dark"] .withdrawal-bill-preview {
 html[data-theme="dark"] .withdrawal-ref {
     color: #879089
 }
+html[data-theme="dark"] .withdraw-summary {
+    border: 1px solid #22221d;
+    background: #19160e
+}
+html[data-theme="dark"] .withdraw-summary dt {
+    color: #879089
+}
 html[data-theme="dark"] .shop-kinds-list li {
     border: 1px solid #242118;
     background: #0f0e0c
@@ -2823,4 +2822,125 @@ html[data-theme="dark"] .admin-needs button.waiting {
 }
 html[data-theme="dark"] .admin-needs button:hover {
     border-color: #454236
+}
+html[data-theme="dark"] .product-color-palette button {
+    border: 1px solid #262822;
+    background: #11100e;
+    color: #bdc5bc
+}
+html[data-theme="dark"] .product-color-palette i,
+html[data-theme="dark"] .owner-product-colors i {
+    border: 1px solid #626562
+}
+html[data-theme="dark"] .product-color-card {
+    border: 1px solid #262822;
+    background: #11100e
+}
+html[data-theme="dark"] .product-color-card.needs-picture {
+    border-color: #ca5b4b
+}
+html[data-theme="dark"] .product-color-fields > input {
+    border: 1px solid #262822;
+    background: #11100e;
+    color: #bdc5bc
+}
+html[data-theme="dark"] .product-color-swatch {
+    border: 1px solid #626562
+}
+html[data-theme="dark"] .card-colors i {
+    border: 1px solid #626562
+}
+html[data-theme="dark"] .card-colors button.selected i {
+    outline: 2px solid #7ba487
+}
+html[data-theme="dark"] .seller-cover {
+    background: linear-gradient(120deg, #9cc0a9, #6d8a62 45%, #d8ad51 78%, #c96556)
+}
+html[data-theme="dark"] .seller-photo {
+    border: 4px solid #141815
+}
+html[data-theme="dark"] .seller-identity :is(h1, h3) {
+    color: #bfd2c6
+}
+html[data-theme="dark"] .seller-identity p {
+    color: #879089
+}
+html[data-theme="dark"] .seller-about {
+    color: #bdc5bc
+}
+html[data-theme="dark"] .seller-card {
+    background: #100e0b
+}
+html[data-theme="dark"] .seller-card:hover {
+    box-shadow: 0 14px 30px rgba(0, 0, 0, 0.141)
+}
+html[data-theme="dark"] .seller-card-body h3 {
+    color: #bfd2c6
+}
+html[data-theme="dark"] .seller-card-body p {
+    color: #879089
+}
+html[data-theme="dark"] .seller-card-body small {
+    color: #879089
+}
+html[data-theme="dark"] .seller-bag-notice {
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.48)
+}
+html[data-theme="dark"] .seller-bag-notice.failed {
+    background: #e47b6d
+}
+html[data-theme="dark"] .share-round {
+    background: #141815;
+    color: #bfd2c6
+}
+html[data-theme="dark"] .share-round:hover {
+    color: #141815
+}
+html[data-theme="dark"] .share-dialog {
+    border: 1px solid #22221d;
+    background: #1b201c;
+    color: #bfd2c6
+}
+html[data-theme="dark"] .share-preview {
+    background: #171612
+}
+html[data-theme="dark"] .share-preview img {
+    background: rgba(105, 105, 105, 0.2)
+}
+html[data-theme="dark"] .share-preview span,
+html[data-theme="dark"] .share-body > small {
+    color: #879089
+}
+html[data-theme="dark"] .share-link input {
+    border: 1px solid #2c291f;
+    background: #1e231f
+}
+html[data-theme="dark"] .calendar-choice {
+    border: 1px solid #2c291f
+}
+html[data-theme="dark"] .calendar-choice button {
+    color: #879089
+}
+html[data-theme="dark"] .date-field .calendar-choice button.selected {
+    color: #141815
+}
+html[data-theme="dark"] .other-calendar {
+    color: #879089
+}
+html[data-theme="dark"] .delivery-city-list li {
+    border: 1px solid #22221d;
+    background: #1b201c
+}
+html[data-theme="dark"] .delivery-city-list small {
+    color: #879089
+}
+html[data-theme="dark"] .home-sales-list small {
+    color: #7e847c
+}
+html[data-theme="dark"] .song-photo {
+    background: #1a1711;
+    color: #a79363
+}
+html[data-theme="dark"] .music-card-photo {
+    background: #1a1711
 }

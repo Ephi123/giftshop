@@ -4,7 +4,7 @@ import { ensureSchema, getDb } from "../../../lib/server/db";
 import { loadPackages, parsePackageInput, savePackageItems } from "../../../lib/server/packages";
 import { storePhoto } from "../../../lib/server/storage";
 
-// Admins only. PATCH { move: "up" | "down" } swaps the package with its neighbour;
+// Admins only, and only Mesob's packages. PATCH { move: "up" | "down" } swaps the package with its neighbour;
 // PATCH { active } shows or hides it; any other PATCH body replaces the package.
 // DELETE removes it (orders that had it keep their own copy of its contents).
 
@@ -28,7 +28,7 @@ export async function PATCH(request: Request, context: Context) {
   try {
     if (fields.move === "up" || fields.move === "down") {
       await client.query("BEGIN");
-      const rows = await client.query<{ id: string }>("SELECT id::text FROM packages ORDER BY sort_order, created_at FOR UPDATE");
+      const rows = await client.query<{ id: string }>("SELECT id::text FROM packages WHERE owner_id IS NULL ORDER BY sort_order, created_at FOR UPDATE");
       const ids = rows.rows.map((row) => row.id);
       const at = ids.indexOf(id);
       if (at < 0) {
@@ -44,7 +44,7 @@ export async function PATCH(request: Request, context: Context) {
       return NextResponse.json({ moved: true });
     }
     if (Object.keys(fields).length === 1 && typeof fields.active === "boolean") {
-      const result = await client.query("UPDATE packages SET is_active = $2, updated_at = now() WHERE id = $1", [id, fields.active]);
+      const result = await client.query("UPDATE packages SET is_active = $2, updated_at = now() WHERE id = $1 AND owner_id IS NULL", [id, fields.active]);
       if (!result.rowCount) return NextResponse.json({ error: "Package not found." }, { status: 404 });
       const [saved] = await loadPackages(client, { admin: true, ids: [id] });
       return NextResponse.json(saved);
@@ -56,7 +56,7 @@ export async function PATCH(request: Request, context: Context) {
     const result = await client.query(
       `UPDATE packages SET name = $2, description = $3, image_url = $4, tag = $5, price = $6,
               allow_budget = $7, is_active = $8, gift_fit = COALESCE($9, gift_fit), updated_at = now()
-        WHERE id = $1`,
+        WHERE id = $1 AND owner_id IS NULL`,
       [id, input.name, input.description, await storePhoto(input.image, "packages"), input.tag || null, input.price, input.allowBudget, input.active, input.fit],
     );
     if (!result.rowCount) {
@@ -82,7 +82,7 @@ export async function DELETE(_request: Request, context: Context) {
   if (!isId(id)) return NextResponse.json({ error: "Package not found." }, { status: 404 });
   try {
     await ensureSchema();
-    const result = await getDb().query("DELETE FROM packages WHERE id = $1", [id]);
+    const result = await getDb().query("DELETE FROM packages WHERE id = $1 AND owner_id IS NULL", [id]);
     if (!result.rowCount) return NextResponse.json({ error: "Package not found." }, { status: 404 });
     return NextResponse.json({ deleted: true });
   } catch {

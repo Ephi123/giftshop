@@ -1,30 +1,23 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import PackageForm from "../components/PackageForm";
 import ProductMedia from "../components/ProductMedia";
 import { readApiError } from "../components/form";
-import { checkGiftFit, describeGiftFit, everyone, type GiftFit } from "../lib/giftFinder";
-import GiftFitFields from "./GiftFitFields";
+import { describeGiftFit } from "../lib/giftFinder";
 import { formatPrice, type Product } from "../lib/shop";
-import { itemsTotal, packageLimits, type ShopPackage } from "../lib/packages";
-import { formatQuantity, quantityStep, roundQuantity, soldByKg } from "../lib/units";
+import type { ShopPackage } from "../lib/packages";
+import { formatQuantity } from "../lib/units";
 
 // Admin → Packages: ready-made mixes such as an Asbeza package (tef, shiro, berbere)
 // or a Valentine package (roses, candle, chocolate), with a package price. An Asbeza-
 // style package can let customers enter a budget; the amounts then scale to fit it.
 
-type DraftItem = { productId: string; quantity: string };
-type Draft = { name: string; description: string; image: string; tag: string; price: string; allowBudget: boolean; active: boolean; items: DraftItem[]; fit: GiftFit };
-
-const emptyDraft: Draft = { name: "", description: "", image: "", tag: "", price: "", allowBudget: false, active: true, items: [], fit: everyone };
-
 export default function PackagesAdmin({ products }: { products: Product[] }) {
   const [packages, setPackages] = useState<ShopPackage[]>([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<ShopPackage | null>(null);
-  const [draft, setDraft] = useState<Draft>(emptyDraft);
-  const [pick, setPick] = useState("");
-  const [saving, setSaving] = useState(false);
+  const [formRound, setFormRound] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -41,21 +34,9 @@ export default function PackagesAdmin({ products }: { products: Product[] }) {
   }, []);
   useEffect(() => { void load(); }, [load]);
 
-  const byId = useMemo(() => new Map(products.map((product) => [product.id, product])), [products]);
-  const lines = draft.items.flatMap((item) => {
-    const product = byId.get(item.productId);
-    return product ? [{ item, product, quantity: Number(item.quantity) }] : [];
-  });
-  const total = itemsTotal(lines.filter((line) => line.quantity > 0).map((line) => ({ price: line.product.price, quantity: line.quantity })));
-  const price = Number(draft.price);
-  const saving_ = total > 0 && price > 0 ? Math.round((1 - price / total) * 1000) / 10 : 0;
-  const addable = products
-    .filter((product) => !draft.items.some((item) => item.productId === product.id))
-    .sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
-
   function startNew() {
     setEditing(null);
-    setDraft(emptyDraft);
+    setFormRound((round) => round + 1);
     setError("");
     setNotice("");
     document.getElementById("package-editor")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -63,62 +44,16 @@ export default function PackagesAdmin({ products }: { products: Product[] }) {
 
   function edit(pkg: ShopPackage) {
     setEditing(pkg);
-    setDraft({
-      name: pkg.name, description: pkg.description, image: pkg.image === pkg.items[0]?.image ? "" : pkg.image, tag: pkg.tag || "",
-      price: String(pkg.price), allowBudget: pkg.allowBudget, active: pkg.active,
-      items: pkg.items.map((item) => ({ productId: item.productId, quantity: String(item.quantity) })),
-      fit: pkg.fit ?? everyone,
-    });
     setError("");
     setNotice("");
     document.getElementById("package-editor")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
-  function addProduct(productId: string) {
-    const product = byId.get(productId);
-    if (!product) return;
-    setDraft((current) => ({ ...current, items: [...current.items, { productId, quantity: String(soldByKg(product) ? Math.max(1, quantityStep(product)) : 1) }] }));
-    setPick("");
-  }
-
-  function step(productId: string, direction: 1 | -1) {
-    const product = byId.get(productId);
-    if (!product) return;
-    const unit = quantityStep(product);
-    setDraft((current) => ({
-      ...current,
-      items: current.items.map((item) => item.productId === productId
-        ? { ...item, quantity: String(roundQuantity(Math.max(unit, (Number(item.quantity) || 0) + direction * unit))) }
-        : item),
-    }));
-  }
-
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    setError("");
-    setNotice("");
-    if (!draft.name.trim()) return setError("Give the package a name.");
-    if (!draft.items.length) return setError("Add at least one product to the package.");
-    if (!(price > 0)) return setError("Enter the package price.");
-    const checkedFit = checkGiftFit(draft.fit);
-    if ("error" in checkedFit) return setError(checkedFit.error);
-    setSaving(true);
-    try {
-      const response = await fetch(editing ? `/api/packages/${editing.id}` : "/api/packages", {
-        method: editing ? "PATCH" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...draft, price, items: draft.items.map((item) => ({ productId: item.productId, quantity: Number(item.quantity) })) }),
-      });
-      if (!response.ok) throw new Error(await readApiError(response, "The package could not be saved."));
-      setNotice(editing ? `“${draft.name.trim()}” updated.` : `“${draft.name.trim()}” added. It's on the shop now${draft.active ? "" : " (hidden until you show it)"}.`);
-      setEditing(null);
-      setDraft(emptyDraft);
-      await load();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The package could not be saved.");
-    } finally {
-      setSaving(false);
-    }
+  function saved(name: string, active: boolean) {
+    setNotice(editing ? `“${name}” updated.` : `“${name}” added. It's on the shop now${active ? "" : " (hidden until you show it)"}.`);
+    setEditing(null);
+    setFormRound((round) => round + 1);
+    void load();
   }
 
   async function patch(pkg: ShopPackage, body: Record<string, unknown>, failure: string) {
@@ -184,79 +119,7 @@ export default function PackagesAdmin({ products }: { products: Product[] }) {
           })}
         </div>
 
-        <form className="product-editor" id="package-editor" onSubmit={save} noValidate>
-          <p className="eyebrow">{editing ? "Edit the package" : "Add a new package"}</p>
-          <h2>{editing ? "Update package" : "New package"}</h2>
-
-          <label className="field-label">Name
-            <input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} maxLength={packageLimits.name} placeholder="Asbeza package" />
-          </label>
-          <label className="field-label">Description <span>OPTIONAL</span>
-            <textarea value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} maxLength={packageLimits.description} rows={2} placeholder="Everything for a month of wot." />
-          </label>
-
-          <div className="package-items-editor">
-            <span className="field-label">Products in the package</span>
-            {lines.length === 0 && <p className="word-card-empty">Add the products below.</p>}
-            {lines.map(({ item, product }) => (
-              <div className="package-item-row" key={item.productId}>
-                <span className="package-item-name"><b>{product.name}</b><small>{formatPrice(product.price)}{soldByKg(product) ? " per kg" : " each"}</small></span>
-                <div className="quantity-control">
-                  <button type="button" onClick={() => step(item.productId, -1)} aria-label={`Less ${product.name}`}>−</button>
-                  <span>{formatQuantity(Number(item.quantity) || 0, product.saleUnit)}</span>
-                  <button type="button" onClick={() => step(item.productId, 1)} aria-label={`More ${product.name}`}>+</button>
-                </div>
-                <button type="button" className="text-button" onClick={() => setDraft({ ...draft, items: draft.items.filter((other) => other.productId !== item.productId) })}>Remove</button>
-              </div>
-            ))}
-            {draft.items.length < packageLimits.items && (
-              <label className="field-label">Add a product
-                <select value={pick} onChange={(event) => addProduct(event.target.value)}>
-                  <option value="">Choose a product…</option>
-                  {addable.map((product) => (
-                    <option key={product.id} value={product.id}>
-                      {product.category} · {product.name} · {formatPrice(product.price)}{soldByKg(product) ? " / kg" : ""}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {total > 0 && <p className="package-items-total">Bought separately: <b>{formatPrice(total)}</b></p>}
-          </div>
-
-          <div className="form-pair">
-            <label className="field-label">Package price (ETB, birr)
-              <input type="number" inputMode="decimal" min="0.01" step="0.01" value={draft.price} onChange={(event) => setDraft({ ...draft, price: event.target.value })} />
-              {total > 0 && (
-                <small className="package-price-hint">
-                  {price > 0 ? (saving_ > 0 ? `${saving_}% less than buying separately` : saving_ < 0 ? `${-saving_}% more than buying separately` : "Same as buying separately") : ""}
-                  {" "}<button type="button" className="text-button" onClick={() => setDraft({ ...draft, price: String(Math.round(total * 0.95)) })}>Use 5% off ({formatPrice(Math.round(total * 0.95))})</button>
-                </small>
-              )}
-            </label>
-            <label className="field-label">Label <span>OPTIONAL</span>
-              <input value={draft.tag} onChange={(event) => setDraft({ ...draft, tag: event.target.value })} maxLength={packageLimits.tag} placeholder="Holiday pick" />
-            </label>
-          </div>
-
-          <label className="field-label">Picture link <span>OPTIONAL</span>
-            <input type="url" value={draft.image} onChange={(event) => setDraft({ ...draft, image: event.target.value })} placeholder="https://… (empty: the first product's photo)" />
-          </label>
-
-          <GiftFitFields fit={draft.fit} onChange={(fit) => setDraft((current) => ({ ...current, fit }))} />
-
-          <label className="word-card-active">
-            <input type="checkbox" checked={draft.allowBudget} onChange={(event) => setDraft({ ...draft, allowBudget: event.target.checked })} />
-            <span><b>Customers can set a budget</b> <small>Asbeza-style: a customer types an amount (e.g. 3,000 birr) and the amounts scale to fit it, in each product's steps, at this package's discount.</small></span>
-          </label>
-          <label className="word-card-active">
-            <input type="checkbox" checked={draft.active} onChange={(event) => setDraft({ ...draft, active: event.target.checked })} />
-            <span><b>Show on the shop</b></span>
-          </label>
-
-          <button type="submit" className="button button-dark" disabled={saving}>{saving ? "Saving…" : editing ? "Save changes" : "Add package"}</button>
-          {editing && <button type="button" className="text-button cancel-edit" onClick={startNew}>Cancel editing</button>}
-        </form>
+        <PackageForm key={editing?.id || `new-${formRound}`} address="/api/packages" editing={editing} shown={editing?.active} products={products} links onSaved={saved} onCancel={editing ? startNew : undefined} />
       </div>
     </section>
   );

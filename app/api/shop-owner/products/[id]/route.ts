@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { isUuid } from "../../../../lib/services";
-import { checkShopProduct, checkStock } from "../../../../lib/shopOwners";
+import { checkStock } from "../../../../lib/shopOwners";
+import { checkProductInput } from "../../../../lib/server/products";
 import { removeOwnerProduct, requireShopOwner, saveOwnerProduct, updateOwnerProduct } from "../../../../lib/server/shopOwners";
 
 // One of the owner's products: change it (checked by Mesob again), change its stock or
@@ -13,11 +14,13 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
   if (!owner.ok) return owner.response;
   const { id } = await context.params;
   if (!isUuid(id)) return notFound();
-  if (Number(request.headers.get("content-length") || 0) > 5_000_000) return NextResponse.json({ error: "The photos are too large." }, { status: 413 });
-  const checked = checkShopProduct(await request.json().catch(() => null));
+  if (Number(request.headers.get("content-length") || 0) > 10_000_000) return NextResponse.json({ error: "These photos are too large together. Remove some, or save now and add the rest with Edit." }, { status: 413 });
+  const body = await request.json().catch(() => null) as Record<string, unknown> | null;
+  // Their shop sells one kind of product, set by Mesob.
+  const checked = checkProductInput(body && { ...body, category: owner.category });
   if ("error" in checked) return NextResponse.json({ error: checked.error }, { status: 400 });
   try {
-    const problem = await saveOwnerProduct(owner.ownerId, owner.categoryId, checked.product, id);
+    const problem = await saveOwnerProduct(owner.ownerId, owner.categoryId, checked.product, body?.isActive !== false, id);
     if (problem) return NextResponse.json({ error: problem }, { status: 404 });
     return NextResponse.json({ saved: true });
   } catch (error) {
@@ -32,7 +35,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const { id } = await context.params;
   const body = await request.json().catch(() => null) as { stock?: unknown; isActive?: unknown } | null;
   if (!isUuid(id) || !body) return notFound();
-  const stock = body.stock === undefined ? undefined : checkStock(body.stock);
+  const stock = body.stock === undefined ? undefined : checkStock(body.stock, true);
   if (stock === null) return NextResponse.json({ error: "Enter how many you have: a whole number, 0 or more." }, { status: 400 });
   const isActive = typeof body.isActive === "boolean" ? body.isActive : undefined;
   if (stock === undefined && isActive === undefined) return notFound();

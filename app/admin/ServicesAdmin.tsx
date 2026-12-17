@@ -9,12 +9,13 @@ import { formatPrice } from "../lib/shop";
 import { limits, validateDeliveryAccount } from "../lib/validation";
 import { type DocumentsStatus, type OwnerDocument } from "../lib/trust";
 import { PapersCheck, paperState } from "./PapersCheck";
+import { sellerLink } from "../lib/sellers";
 import { sellerPolicyVersion } from "../lib/sellerPolicy";
 
 // Admin → Services: create accounts for service owners, and see and control what they offer.
 
 type Owner = {
-  id: string; businessName: string; serviceType: string; active: boolean; name: string; phone: string | null; email: string | null;
+  id: string; businessName: string; pageId: string; pageFilled: boolean; serviceType: string; active: boolean; name: string; phone: string | null; email: string | null;
   waiting: number; done: number; earned: number; fees: number;
   documentsStatus: DocumentsStatus; documentsNote: string | null; policyVersion: string | null; policyAgreedAt: string | null; documents: OwnerDocument[];
   sale: { name: string; percent: number; enabled: boolean; startsOn: string; endsOn: string; all: boolean } | null;
@@ -349,6 +350,10 @@ export default function ServicesAdmin({ onChange }: { onChange?: () => void } = 
                     {owner.sale && owner.sale.enabled && owner.sale.endsOn >= todayInEthiopia() && <span>🏷 Their own sale: <b>{owner.sale.name}, {owner.sale.percent}% off</b> {owner.sale.all ? "all services" : "some services"} · {saleIsOn(owner.sale, todayInEthiopia()) ? `on now, until ${owner.sale.endsOn}` : `from ${owner.sale.startsOn} to ${owner.sale.endsOn}`}</span>}
                   </div>
                   <div className="service-owner-actions">
+                    {owner.active && owner.documentsStatus === "approved" && <a className="text-button" href={sellerLink(owner.pageId)} target="_blank" rel="noreferrer">See their page</a>}
+                    {owner.pageFilled && <button type="button" className="text-button" onClick={() => {
+                      if (window.confirm(`Remove the pictures and description from ${owner.businessName}'s page? They get a notification and can add others.`)) void send(`/api/admin/service-owners/${owner.id}/page`, "DELETE", {}, `${owner.businessName}'s page is cleared.`);
+                    }}>Clear their page</button>}
                     <button type="button" className="text-button" onClick={() => setEditing({ id: owner.id, businessName: owner.businessName, serviceType: owner.serviceType })}>Edit</button>
                     <button type="button" className={`button ${owner.active ? "button-outline" : "button-dark"}`} onClick={() => void send("/api/admin/service-owners", "PATCH", { id: owner.id, active: !owner.active }, `${owner.businessName} is ${owner.active ? "turned off: customers no longer see their services" : "active again"}.`)}>
                       {owner.active ? "Turn off" : "Turn on"}

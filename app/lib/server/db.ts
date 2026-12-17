@@ -49,6 +49,82 @@ CREATE INDEX IF NOT EXISTS user_notifications_email_waiting_idx
 ALTER TABLE customer_profiles ADD COLUMN IF NOT EXISTS notification_emails boolean NOT NULL DEFAULT true;
 `;
 
+const OWNER_OFFERS_SQL = `
+-- Shop owners' own sales, owners' sales at the top of the home page, shop owners' packages,
+-- and music categories with the musicians' pictures.
+
+-- A shop owner's own sale: a percent off all or some of their products and packages. One at a
+-- time, like service_sales. The owner earns the sale price.
+CREATE TABLE IF NOT EXISTS shop_owner_sales (
+  owner_id uuid PRIMARY KEY REFERENCES shop_owner_profiles(user_id) ON DELETE CASCADE,
+  name text NOT NULL CHECK (btrim(name) <> ''),
+  name_am text NOT NULL DEFAULT '',
+  percent integer NOT NULL CHECK (percent BETWEEN 1 AND 90),
+  starts_on date NOT NULL,
+  ends_on date NOT NULL CHECK (ends_on >= starts_on),
+  enabled boolean NOT NULL DEFAULT true,
+  -- Products and packages. Empty: everything they sell, also what they add later.
+  item_ids uuid[] NOT NULL DEFAULT '{}',
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- The owners' sales Mesob chose to show at the top of the home page, each in a template. A sale
+-- its owner changes leaves the home page until it is chosen again.
+CREATE TABLE IF NOT EXISTS home_sales (
+  owner_id uuid NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  kind text NOT NULL CHECK (kind IN ('shop', 'service')),
+  template text NOT NULL DEFAULT 'tilet',
+  custom_look jsonb,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (owner_id, kind)
+);
+
+-- Packages made by shop owners, of their own products. Mesob checks them like products:
+-- is_active is worked out from owner_active, the approval and the owner's account.
+ALTER TABLE packages ADD COLUMN IF NOT EXISTS owner_id uuid REFERENCES shop_owner_profiles(user_id) ON DELETE CASCADE;
+ALTER TABLE packages ADD COLUMN IF NOT EXISTS owner_active boolean NOT NULL DEFAULT true;
+ALTER TABLE packages ADD COLUMN IF NOT EXISTS approved_at timestamptz;
+ALTER TABLE packages ADD COLUMN IF NOT EXISTS review_note text;
+CREATE INDEX IF NOT EXISTS packages_owner_idx ON packages(owner_id) WHERE owner_id IS NOT NULL;
+
+-- A package's price is shared between its products, which rarely comes out in whole cents.
+ALTER TABLE shop_sales ALTER COLUMN owner_price TYPE numeric(18, 6);
+ALTER TABLE shop_sales ALTER COLUMN customer_price TYPE numeric(18, 6);
+
+-- Music categories the admin writes. The word cards that were used as categories carry over
+-- under the same id.
+CREATE TABLE IF NOT EXISTS music_categories (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL CHECK (btrim(name) <> ''),
+  name_am text NOT NULL DEFAULT '',
+  sort_order integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS music_categories_name_idx ON music_categories(lower(name));
+ALTER TABLE music_cards ADD COLUMN IF NOT EXISTS category_id uuid REFERENCES music_categories(id) ON DELETE SET NULL;
+-- The musician's picture, shown on the music card.
+ALTER TABLE music_cards ADD COLUMN IF NOT EXISTS artist_photo text;
+INSERT INTO music_categories (id, name, name_am, sort_order)
+  SELECT id, COALESCE(NULLIF(btrim(meaning_en), ''), word), word, sort_order FROM word_cards
+   WHERE id IN (SELECT word_card_id FROM music_cards WHERE word_card_id IS NOT NULL)
+  ON CONFLICT DO NOTHING;
+UPDATE music_cards SET category_id = word_card_id, word_card_id = NULL
+ WHERE word_card_id IN (SELECT id FROM music_categories);
+`;
+
+const SELLER_PAGES_SQL = `
+ALTER TABLE shop_owner_profiles ADD COLUMN IF NOT EXISTS page_id uuid NOT NULL DEFAULT gen_random_uuid();
+ALTER TABLE shop_owner_profiles ADD COLUMN IF NOT EXISTS page_about text NOT NULL DEFAULT '';
+ALTER TABLE shop_owner_profiles ADD COLUMN IF NOT EXISTS page_photo text;
+ALTER TABLE shop_owner_profiles ADD COLUMN IF NOT EXISTS page_cover text;
+CREATE UNIQUE INDEX IF NOT EXISTS shop_owner_profiles_page_idx ON shop_owner_profiles(page_id);
+ALTER TABLE service_owner_profiles ADD COLUMN IF NOT EXISTS page_id uuid NOT NULL DEFAULT gen_random_uuid();
+ALTER TABLE service_owner_profiles ADD COLUMN IF NOT EXISTS page_about text NOT NULL DEFAULT '';
+ALTER TABLE service_owner_profiles ADD COLUMN IF NOT EXISTS page_photo text;
+ALTER TABLE service_owner_profiles ADD COLUMN IF NOT EXISTS page_cover text;
+CREATE UNIQUE INDEX IF NOT EXISTS service_owner_profiles_page_idx ON service_owner_profiles(page_id);
+`;
+
 const TELEGRAM_NOTIFICATIONS_SQL = `
 ALTER TABLE user_notifications ADD COLUMN IF NOT EXISTS telegram_at timestamptz DEFAULT now();
 ALTER TABLE user_notifications ALTER COLUMN telegram_at DROP DEFAULT;
@@ -127,7 +203,8 @@ ALTER TABLE user_notifications ADD CONSTRAINT user_notifications_event_type_chec
                         'service_withdrawal_requested', 'shop_policy_agreed', 'service_policy_agreed', 'shop_id_flagged',
                         'service_id_flagged', 'shop_rating_low', 'service_rating_low', 'shop_sold_out', 'product_sold_out',
                         'account_status', 'owner_updated', 'product_hidden', 'service_hidden', 'password_reset',
-                        'fees_changed', 'rating_hidden', 'admin_access', 'delivery_access'));
+                        'fees_changed', 'rating_hidden', 'admin_access', 'delivery_access', 'shop_page_cleared', 'service_page_cleared',
+                        'package_submitted', 'package_reviewed', 'owner_sale_saved'));
 -- Off once the customer uses the "stop sale emails" link.
 ALTER TABLE customer_profiles ADD COLUMN IF NOT EXISTS sale_emails boolean NOT NULL DEFAULT true;
 -- When customers were told about the sale; empty again when its name, percent or dates change.
@@ -522,10 +599,42 @@ ALTER TABLE shop_withdrawals ADD COLUMN IF NOT EXISTS transaction_ref text;
 ALTER TABLE shop_withdrawals ADD COLUMN IF NOT EXISTS receipt_type text CHECK (receipt_type IN ('image/jpeg', 'application/pdf'));
 ALTER TABLE shop_withdrawals ADD COLUMN IF NOT EXISTS receipt_name text;
 ALTER TABLE shop_withdrawals ADD COLUMN IF NOT EXISTS receipt_base64 text;
+-- The name on the bank account money is sent to, and the codes that confirm a withdrawal. A code
+-- belongs to one withdrawal's amount and account (migration 039).
+ALTER TABLE shop_withdrawals ADD COLUMN IF NOT EXISTS account_name text;
+CREATE TABLE IF NOT EXISTS withdrawal_codes (
+  id uuid PRIMARY KEY,
+  owner_id uuid NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  kind text NOT NULL CHECK (kind IN ('shop', 'service')),
+  amount numeric(12, 2) NOT NULL CHECK (amount > 0),
+  method text NOT NULL,
+  account text NOT NULL,
+  account_name text NOT NULL,
+  code_hash text NOT NULL,
+  attempts integer NOT NULL DEFAULT 0,
+  expires_at timestamptz NOT NULL,
+  used_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS withdrawal_codes_owner_idx ON withdrawal_codes(owner_id, created_at DESC);
+-- The cities Mesob delivers to, set in Admin → Shipping: a centre and how far from it (migration 040).
+CREATE TABLE IF NOT EXISTS delivery_cities (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL,
+  name_am text NOT NULL DEFAULT '',
+  latitude double precision NOT NULL CHECK (latitude BETWEEN -90 AND 90),
+  longitude double precision NOT NULL CHECK (longitude BETWEEN -180 AND 180),
+  radius_km numeric(5, 1) NOT NULL CHECK (radius_km > 0),
+  active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS delivery_cities_name_idx ON delivery_cities(lower(name));
+INSERT INTO delivery_cities (name, name_am, latitude, longitude, radius_km)
+  SELECT 'Addis Ababa', 'አዲስ አበባ', 9.0108, 38.7613, 25 WHERE NOT EXISTS (SELECT 1 FROM delivery_cities);
 `;
 
 // Raise this with every schema change, so a dev server that is already running applies it too.
-const SCHEMA_VERSION = 43;
+const SCHEMA_VERSION = 48;
 
 const globalForPool = globalThis as typeof globalThis & {
   mesboPool?: Pool;
@@ -580,7 +689,8 @@ export function ensureSchema(): Promise<void> {
                         'service_withdrawal_requested', 'shop_policy_agreed', 'service_policy_agreed', 'shop_id_flagged',
                         'service_id_flagged', 'shop_rating_low', 'service_rating_low', 'shop_sold_out', 'product_sold_out',
                         'account_status', 'owner_updated', 'product_hidden', 'service_hidden', 'password_reset',
-                        'fees_changed', 'rating_hidden', 'admin_access', 'delivery_access'))`,
+                        'fees_changed', 'rating_hidden', 'admin_access', 'delivery_access', 'shop_page_cleared', 'service_page_cleared',
+                        'package_submitted', 'package_reviewed', 'owner_sale_saved'))`,
         );
         await client.query(
           `CREATE TABLE IF NOT EXISTS gift_access_attempts (
@@ -781,6 +891,10 @@ export function ensureSchema(): Promise<void> {
       await client.query(NOTIFICATION_EMAILS_SQL);
       // Notifications also sent by the Telegram bot (migration 037).
       await client.query(TELEGRAM_NOTIFICATIONS_SQL);
+      // Shops' and service businesses' own pages (migration 038).
+      await client.query(SELLER_PAGES_SQL);
+      // Shop owners' sales and packages, sales on the home page, music categories (migration 041).
+      await client.query(OWNER_OFFERS_SQL);
       // The GIF made from a product's photos (migration 022).
       await client.query("ALTER TABLE products ADD COLUMN IF NOT EXISTS animation text;");
         await client.query("COMMIT");

@@ -35,13 +35,15 @@ export const limits = {
   giftRepliesPerGift: 3,
   productName: { min: 2, max: 90 },
   productCategory: { min: 2, max: 40 },
-  productDescription: { min: 10, max: 180 },
+  productDescription: { min: 10, max: 1000 },
   productTag: { max: 25 },
   productPriceMax: 1_000_000,
   productStockMax: 100_000,
   productSizeName: { max: 20 },
   productSizesMax: 12,
   productColorName: { max: 35 },
+  productColorsMax: 12,
+  productColorImagesMax: 8,
   trackingNumber: { max: 80 },
 } as const;
 
@@ -320,7 +322,7 @@ export function validateProduct(values: {
   else if (stock > limits.productStockMax) stockError = "That stock quantity is too high.";
 
   const colorNames = new Set<string>();
-  let colorError = "";
+  let colorError = values.colors.length > limits.productColorsMax ? `Add at most ${limits.productColorsMax} colours.` : "";
   for (const option of values.colors) {
     const name = text(option.name);
     if (!name) { colorError = "Give every colour option a name."; break; }
@@ -329,6 +331,9 @@ export function validateProduct(values: {
     if (!/^#[0-9a-f]{6}$/i.test(option.hex)) { colorError = `Pick a swatch for ${name}.`; break; }
     const badImage = (option.images || []).find((image) => !isProductPicture(image));
     if (badImage) { colorError = `Each ${name} image must be a full https:// link or an uploaded photo.`; break; }
+    // Customers who choose a colour see the product in that colour.
+    if (!option.images?.length) { colorError = `Add at least one picture of the product in ${name}.`; break; }
+    if (option.images.length > limits.productColorImagesMax) { colorError = `Add up to ${limits.productColorImagesMax} pictures of ${name}.`; break; }
     colorNames.add(name.toLowerCase());
   }
 

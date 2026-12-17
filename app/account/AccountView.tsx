@@ -11,6 +11,7 @@ import GiftMessages, { GiftRecording, GiftReplies } from "./GiftMessages";
 import { usePreferences } from "../components/Preferences";
 import { requestTelegramPhone, telegramInitData, useInTelegram } from "../lib/telegram";
 import { FieldError, FieldHint, PasswordInput, PasswordStrengthMeter, readApiError, SubmitButton, useFormValidation } from "../components/form";
+import { afterSignIn, dashboardFor } from "../lib/afterSignIn";
 import { customerStorageKey, deliveryMapLink } from "../lib/shop";
 import { bookingTime } from "../lib/services";
 import { Stars } from "../components/ServiceRating";
@@ -69,17 +70,6 @@ async function compressProfileImage(file: File): Promise<string> {
   } finally {
     bitmap.close();
   }
-}
-
-function getAccountDestination(returnTo: string | null, roles: readonly string[] = []): string {
-  if (returnTo === "checkout") return "/?checkout=1";
-  if (returnTo === "/delivery" || returnTo === "/service-owner" || returnTo === "/shop-owner" || returnTo === "/account/messages" || returnTo === "/account/notifications") return returnTo;
-  if (returnTo && /^\/gift\/[\w-]+$/.test(returnTo)) return returnTo;
-  // Delivery accounts can't shop, so their deliveries are their home page.
-  if (roles.includes("delivery") && !roles.includes("customer")) return "/delivery";
-  if (roles.includes("service_owner") && !roles.includes("customer")) return "/service-owner";
-  if (roles.includes("shop_owner") && !roles.includes("customer")) return "/shop-owner";
-  return "/account/orders";
 }
 
 function orderMoney(order: ShopOrder, amountEtb: number): string {
@@ -194,9 +184,10 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
       window.location.replace("/account/security");
       return;
     }
-    if (!customer) return;
-    const returnTo = new URL(window.location.href).searchParams.get("return");
-    window.location.replace(getAccountDestination(returnTo, session.user.roles));
+    // Customers verify their phone here first; admins and owners don't need to.
+    const dashboard = dashboardFor(session.user.roles);
+    if (!customer && (!dashboard || dashboard === "/delivery")) return;
+    window.location.replace(afterSignIn(window.location.search, session.user.roles));
   }, [customer, session?.user?.id, session?.user?.mustChangePassword, session?.user?.roles, view]);
 
   useEffect(() => {
@@ -418,14 +409,8 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
         refreshed = await update();
       }
       if (!refreshed?.user?.id) throw new Error("Your account sign-in could not be confirmed.");
-      if (refreshed.user.roles.includes("admin")) {
-        window.location.assign("/admin");
-        return;
-      }
-      if (refreshed.user.phoneVerified) {
-        window.location.assign(
-          getAccountDestination(new URL(window.location.href).searchParams.get("return"), refreshed.user.roles),
-        );
+      if (refreshed.user.phoneVerified || dashboardFor(refreshed.user.roles)) {
+        window.location.assign(afterSignIn(window.location.search, refreshed.user.roles));
         return;
       }
       // Telegram's number couldn't be used (another account has it): verify one by SMS.
@@ -467,14 +452,9 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
       window.location.assign("/account/security");
       return;
     }
-    if (refreshed.user.roles.includes("admin")) {
-      window.location.assign("/admin");
-      return;
-    }
-    if (refreshed.user.phoneVerified) {
-      window.location.assign(
-        getAccountDestination(new URL(window.location.href).searchParams.get("return"), refreshed.user.roles),
-      );
+    const dashboard = dashboardFor(refreshed.user.roles);
+    if (refreshed.user.phoneVerified || (dashboard && dashboard !== "/delivery")) {
+      window.location.assign(afterSignIn(window.location.search, refreshed.user.roles));
       return;
     }
     setAuthMode("phone");
@@ -544,7 +524,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
         // Leave this page: staying would show an empty "Set or change password"
         // form, which reads as being asked for a new password a second time.
         const roles = refreshed?.user?.roles ?? [];
-        window.location.replace(roles.includes("admin") ? "/admin" : getAccountDestination(null, roles));
+        window.location.replace(afterSignIn("", roles));
         return;
       }
       setNotice("Your password was updated.");
@@ -653,8 +633,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
         setCode("");
         setDemoCode("");
         setNotice("Your phone number is verified. You can now shop and place an order.");
-        const returnTo = new URL(window.location.href).searchParams.get("return");
-        window.location.href = getAccountDestination(returnTo);
+        window.location.href = afterSignIn(window.location.search, authenticatedUser.roles);
       } catch (verifyError) {
         setError(verifyError instanceof Error ? verifyError.message : "We couldn't verify that phone number.");
       }
@@ -712,8 +691,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
       );
       setPhonePassword("");
       setPhonePasswordConfirm("");
-      const returnTo = new URL(window.location.href).searchParams.get("return");
-      window.location.href = getAccountDestination(returnTo);
+      window.location.href = afterSignIn(window.location.search, authenticatedUser.roles);
     } finally {
       setAuthBusy(false);
     }

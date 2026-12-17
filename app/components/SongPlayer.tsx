@@ -114,3 +114,12 @@ const SongPlayer = forwardRef<SongPlayerHandle, Props>(function SongPlayer(
 });
 
 export default SongPlayer;
+
+/** The musician's picture, or a note when the song has none. */
+export function SongPhoto({ song, className = "song-photo" }: { song: { artist: string; artistPhoto?: string }; className?: string }) {
+  return (
+    <span className={className}>
+      {song.artistPhoto ? <img src={song.artistPhoto} alt={song.artist} loading="lazy" /> : <span aria-hidden="true">♪</span>}
+    </span>
+  );
+}
