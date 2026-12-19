@@ -31,6 +31,7 @@ import {
 import type { CustomerAccount, ShopOrder } from "../lib/shop";
 import { formatQuantity, lineTotal } from "../lib/units";
 import { notificationLink, notificationPlace } from "../lib/notificationLinks";
+import MesobLoader from "../components/MesobLoader";
 
 const orderStatuses = ["Placed", "Processing", "Shipped", "Delivered"] as const;
 const maxProfileSourceBytes = 10 * 1024 * 1024;
@@ -287,8 +288,13 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
     setError("");
     try {
       const response = await fetch(`/api/orders/${encodeURIComponent(orderId)}/pay`, { method: "POST" });
-      const result = await response.json().catch(() => ({})) as { checkoutUrl?: string; paid?: boolean; error?: string };
+      const result = await response.json().catch(() => ({})) as { checkoutUrl?: string; method?: string; paid?: boolean; error?: string };
       if (!response.ok) throw new Error(result.error || "We couldn't open the payment page.");
+      if (result.method === "payo") {
+        // Payo opens beside the page that waits for its approval.
+        window.location.assign(`/checkout/complete?order=${encodeURIComponent(orderId)}`);
+        return;
+      }
       if (result.checkoutUrl) {
         window.location.assign(result.checkoutUrl);
         return;
@@ -753,7 +759,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
   }
 
   if (status === "loading") {
-    return <main className="portal-shell"><p className="eyebrow">{t("Loading your account…")}</p></main>;
+    return <main className="portal-shell page-loading"><MesobLoader page label={t("Loading your account…")} /></main>;
   }
 
   return (
@@ -1197,6 +1203,18 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                       <b>{formatMoney(convertFromEtb(order.serviceCharge, { currency: order.currency || "ETB", etbPerUsd: order.exchangeRate ?? null }), order.currency || "ETB")}</b>
                     </div>
                   )}
+                  {order.promo && (
+                    <div className="customer-order-total customer-order-shipping">
+                      <span>{t("Promo code {code}", { code: order.promo.code })} · {t("{percent}% off", { percent: order.promo.percent })}</span>
+                      <b>−{formatMoney(convertFromEtb(order.promo.discount, { currency: order.currency || "ETB", etbPerUsd: order.exchangeRate ?? null }), order.currency || "ETB")}</b>
+                    </div>
+                  )}
+                  {order.paymentFee !== undefined && (
+                    <div className="customer-order-total customer-order-shipping">
+                      <span>{t("Chapa transaction fee")}</span>
+                      <b>{formatMoney(order.paymentFee, "ETB")}</b>
+                    </div>
+                  )}
                   {order.shippingFee !== undefined && (
                     <div className="customer-order-total customer-order-shipping">
                       <span>{t("Shipping")}{order.shippingKm !== undefined ? ` · ${t("{km} km", { km: order.shippingKm })}` : ""}</span>
@@ -1205,7 +1223,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                   )}
                   <div className="customer-order-total">
                     <span>{t("Order total")}{order.paymentStatus ? <small className={`payment-pill payment-${order.paymentStatus}`}>{t(paymentLabels[order.paymentStatus] || order.paymentStatus)}</small> : null}</span>
-                    <b>{formatMoney(order.amountDue ?? order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), (order.shippingFee ?? 0) + (order.serviceCharge ?? 0)), order.currency || "ETB")}</b>
+                    <b>{formatMoney(order.amountDue ?? order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), (order.shippingFee ?? 0) + (order.serviceCharge ?? 0) + (order.paymentFee ?? 0) - (order.promo?.discount ?? 0)), order.currency || "ETB")}</b>
                   </div>
                   {order.currency === "USD" && order.exchangeRate && (
                     <p className="order-rate-note">{t("Charged in US dollars at the National Bank of Ethiopia rate of {rate} per USD{date}.", { rate: formatMoney(order.exchangeRate, "ETB"), date: order.exchangeRateDate ? ` (${order.exchangeRateDate})` : "" })}</p>
@@ -1214,7 +1232,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                     <div className="order-pay-again">
                       <p>{t("This order is waiting for payment. It's held for 2 hours, then cancelled.")}</p>
                       <button type="button" className="button button-dark" disabled={payingOrderId === order.id} onClick={() => void payAgain(order.id)}>
-                        {payingOrderId === order.id ? t("Opening Chapa…") : <>{t("Pay now")} <span>↗</span></>}
+                        {payingOrderId === order.id ? t("Opening the payment page…") : <>{order.paymentMethod === "payo" ? t("Pay now with Payo") : t("Pay now")} <span>↗</span></>}
                       </button>
                     </div>
                   )}
@@ -1227,7 +1245,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
       ) : view === "notifications" && session?.user?.id ? (
         <section className="account-content" id="notifications">
           {!notificationsLoaded ? (
-            !error && <div className="orders-empty"><p>{t("Loading…")}</p></div>
+            !error && <div className="orders-empty"><MesobLoader /></div>
           ) : notifications.length === 0 ? (
             <div className="orders-empty"><span>🔔</span><h3>{t("No notifications yet.")}</h3><p>{t("Order updates, thank-you replies and news from Mesob will show up here.")}</p></div>
           ) : (

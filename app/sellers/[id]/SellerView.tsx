@@ -7,11 +7,12 @@ import ProductCard from "../../components/ProductCard";
 import { SellerHeader } from "../../components/Sellers";
 import { ServiceCard } from "../../components/ServicesSection";
 import SiteHeader from "../../components/SiteHeader";
-import { Spinner, readApiError } from "../../components/form";
+import { readApiError } from "../../components/form";
 import { saleDay } from "../../lib/holidaySale";
 import { addToPackageCart, readPackageCart, savePackageCart, type PackageCartEntry } from "../../lib/packages";
 import type { SellerDetails } from "../../lib/sellers";
 import { ProductStockLimitError, addProductToCart, cartStorageKey, readCart, type Product } from "../../lib/shop";
+import MesobLoader from "../../components/MesobLoader";
 
 /** Bag badge: pieces count one each; a weighed line (e.g. 2.5 kg) counts as one. */
 const countBag = () => Object.values(readCart()).reduce((sum, line) => sum + (Number.isInteger(line.quantity) ? line.quantity : 1), 0)
@@ -71,7 +72,7 @@ export default function SellerView({ id }: { id: string }) {
       {error ? (
         <div className="orders-empty"><span>🛍</span><h3>{t(error)}</h3><a className="button button-dark" href="/sellers">{t("See all shops")} <span>→</span></a></div>
       ) : !seller ? (
-        <div className="orders-empty"><Spinner /><p>{t("Loading…")}</p></div>
+        <div className="orders-empty"><MesobLoader /></div>
       ) : (
         <>
           <SellerHeader seller={seller} />

@@ -172,7 +172,7 @@ export default function ProductView() {
     <main className="product-detail-page">
       <SiteHeader active="shop" bagCount={bagCount} />
 
-      <div className="ethiopian-color-band" aria-label={t("Ethiopian-inspired green, gold, and red accent")} />
+      <div className="ethiopian-color-band" aria-hidden="true" />
       <div className="detail-breadcrumb"><a href="/">{t("Home")}</a><span>/</span><a href="/#shop">{t("Gifts")}</a><span>/</span><span>{t(product.category)}</span></div>
 
       <section className="detail-hero">
@@ -280,7 +280,7 @@ export default function ProductView() {
           </div>
           <div className="detail-culture-note">
             <span className="woven-mark" aria-hidden="true">◇</span>
-            <p>{t("A warm palette inspired by Ethiopia's green, gold, and red — reimagined for Mesob.")}</p>
+            <p>{t("Woven tilet borders, like the ones on Habesha clothes, reimagined for Mesob.")}</p>
           </div>
         </div>
       </section>

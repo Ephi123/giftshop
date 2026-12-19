@@ -10,6 +10,8 @@ export const adminAreas = [
   { id: "sales", label: "Sales numbers", hint: "The sales dashboard" },
   { id: "settings", label: "Shipping and holiday sale", hint: "Shipping prices, the holiday sale and announcements" },
   { id: "users", label: "Users", hint: "Customers' accounts; only a full admin can change admins" },
+  { id: "support", label: "Customer support", hint: "Answering customers' messages (the support team)" },
+  { id: "dealers", label: "Dealers and promo codes", hint: "Dealers' applications, their percents and payouts, and Mesob's promo codes" },
 ] as const;
 
 export type AdminArea = (typeof adminAreas)[number]["id"];

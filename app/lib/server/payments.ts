@@ -1,16 +1,46 @@
+import { addDealerSaleNotification } from "./dealers";
 import { randomBytes } from "node:crypto";
 import type { PoolClient } from "pg";
 import { publicSiteUrl } from "../giftLink";
 import { convertFromEtb, type Pricing } from "../money";
 import { getDb } from "./db";
 import { chapaConfigured, initializeChapa, verifyChapa } from "./chapa";
+import { createPayoOrder, lookupPayoOrder, payoConfigured, type PayoStatus } from "./payo";
+import { isLocalBuyer, paymentMethodNames, paymentMethodsFor, type PaymentMethod } from "../paymentMethods";
 import { addBookingNotification, textAboutBooking } from "./services";
 import { addShopSaleNotifications } from "./shopOwners";
 import { bookingTime } from "../services";
 import { sendSms } from "./sms";
 
-// Unpaid Chapa orders hold their stock this long, then are cancelled.
+// Unpaid online orders hold their stock this long, then are cancelled.
 const pendingLifetimeMinutes = 120;
+
+/** Chapa's fee (percent) on orders paid by Chapa in Ethiopia (Admin → Charges & shipping). */
+export async function loadChapaFeePercent(): Promise<number> {
+  const result = await getDb().query<{ percent: string }>("SELECT chapa_local_fee_percent::text AS percent FROM payment_settings WHERE id");
+  return Number(result.rows[0]?.percent ?? 0);
+}
+
+export async function saveChapaFeePercent(percent: number): Promise<void> {
+  await getDb().query(
+    `INSERT INTO payment_settings (id, chapa_local_fee_percent, updated_at) VALUES (true, $1, now())
+     ON CONFLICT (id) DO UPDATE SET chapa_local_fee_percent = EXCLUDED.chapa_local_fee_percent, updated_at = now()`,
+    [percent],
+  );
+}
+
+export type PaymentOptions = { local: boolean; methods: PaymentMethod[]; chapaFeePercent: number };
+
+/** How this customer can pay: in Ethiopia Payo first, then Chapa with its fee; abroad Chapa. */
+export async function paymentOptions(pricing: Pricing): Promise<PaymentOptions> {
+  const local = isLocalBuyer(pricing);
+  const methods = paymentMethodsFor(local, { payo: payoConfigured(), chapa: chapaConfigured() });
+  return { local, methods, chapaFeePercent: local && methods.includes("chapa") ? await loadChapaFeePercent() : 0 };
+}
+
+export function onlinePaymentConfigured(): boolean {
+  return chapaConfigured() || payoConfigured();
+}
 
 export function siteOrigin(request: Request): string {
   return publicSiteUrl(process.env.AUTH_URL || new URL(request.url).origin);
@@ -21,7 +51,7 @@ export function siteOrigin(request: Request): string {
  * order is checked with Chapa first, in case the payment did go through.
  */
 export async function releaseStalePendingOrders(origin: string): Promise<void> {
-  if (!chapaConfigured()) return;
+  if (!onlinePaymentConfigured()) return;
   const stale = await getDb().query<{ id: string }>(
     `SELECT id::text FROM orders
       WHERE payment_status = 'pending' AND placed_at < now() - ($1::int * interval '1 minute')
@@ -79,18 +109,23 @@ export async function cancelPendingOrder(orderId: string) {
 type OrderForPayment = {
   id: string;
   order_number: string;
-  /** Birr: gifts plus the shipping fee. */
+  /** Birr: gifts, Mesob's charge, shipping and the payment's fee. */
   total: string;
   payment_status: string;
+  payment_method: PaymentMethod | null;
   display_name: string;
   email: string | null;
   phone_e164: string | null;
 };
 
-/** Starts a Chapa payment for an order in the buyer's currency and returns the checkout URL. */
-export async function startChapaPayment(orderId: string, pricing: Pricing, origin: string): Promise<string> {
+/**
+ * Starts paying for an order the way it was placed (Payo or Chapa) and returns the page where the
+ * customer pays. Chapa is in the buyer's currency; Payo in birr.
+ */
+export async function startOrderPayment(orderId: string, pricing: Pricing, origin: string): Promise<{ method: PaymentMethod; checkoutUrl: string }> {
   const result = await getDb().query<OrderForPayment>(
-    `SELECT orders.id::text, orders.order_number, (orders.subtotal + orders.service_charge + orders.shipping_fee)::text AS total, orders.payment_status,
+    `SELECT orders.id::text, orders.order_number, orders.payment_method,
+            (orders.subtotal - orders.promo_discount + orders.service_charge + orders.shipping_fee + orders.payment_fee)::text AS total, orders.payment_status,
             users.display_name, profiles.email, profiles.phone_e164
        FROM orders
        JOIN app_users users ON users.id = orders.customer_id
@@ -101,6 +136,7 @@ export async function startChapaPayment(orderId: string, pricing: Pricing, origi
   const order = result.rows[0];
   if (!order) throw new Error("Order not found.");
   if (order.payment_status !== "pending") throw new Error("This order isn't waiting for payment.");
+  if (order.payment_method === "payo") return { method: "payo", checkoutUrl: await startPayo(order, origin) };
 
   const amount = convertFromEtb(Number(order.total), pricing);
   if (!(amount > 0)) throw new Error("Nothing to pay for this order.");
@@ -131,7 +167,57 @@ export async function startChapaPayment(orderId: string, pricing: Pricing, origi
     returnUrl: `${origin}/checkout/complete?order=${encodeURIComponent(order.id)}`,
   });
   await getDb().query("UPDATE payment_attempts SET checkout_url = $2 WHERE tx_ref = $1", [txRef, checkoutUrl]);
-  return checkoutUrl;
+  return { method: "chapa", checkoutUrl };
+}
+
+/** Payo is in birr only, whatever the shop showed. */
+async function startPayo(order: OrderForPayment, origin: string): Promise<string> {
+  const amount = Math.round(Number(order.total) * 100) / 100;
+  if (!(amount > 0)) throw new Error("Nothing to pay for this order.");
+  const txRef = `MESBO-${order.order_number}-${randomBytes(3).toString("hex").toUpperCase()}`.slice(0, 50);
+  const payo = await createPayoOrder({
+    reference: txRef,
+    amount,
+    description: `Mesob order ${order.order_number}`,
+    callbackUrl: `${origin}/api/payments/payo/webhook`,
+    returnUrl: `${origin}/checkout/complete?order=${encodeURIComponent(order.id)}`,
+  });
+  await getDb().query(
+    `INSERT INTO payment_attempts (order_id, provider, tx_ref, provider_order_id, currency, amount, checkout_url)
+     VALUES ($1, 'payo', $2, $3, 'ETB', $4, $5)`,
+    [order.id, txRef, payo.orderId, amount, payo.checkoutUrl],
+  );
+  await getDb().query(
+    "UPDATE orders SET currency = 'ETB', amount_due = $2, exchange_rate = NULL, exchange_rate_date = NULL, updated_at = now() WHERE id = $1",
+    [order.id, amount],
+  );
+  return payo.checkoutUrl;
+}
+
+/**
+ * What Payo says about one of its orders (from its signed webhook, or from asking it). An approved
+ * payment for the right amount marks the order paid, once.
+ */
+export async function confirmPayoPayment(payoOrderId: string, payo: PayoStatus, origin: string): Promise<"paid" | "pending" | "failed" | "unknown"> {
+  const attemptResult = await getDb().query<{ tx_ref: string; amount: string; status: string }>(
+    "SELECT tx_ref, amount::text, status FROM payment_attempts WHERE provider = 'payo' AND provider_order_id = $1",
+    [payoOrderId],
+  );
+  const attempt = attemptResult.rows[0];
+  if (!attempt) return "unknown";
+  if (attempt.status === "success") return "paid";
+  if (payo.status === "rejected") {
+    await getDb().query("UPDATE payment_attempts SET status = 'failed', verified_at = now() WHERE tx_ref = $1 AND status = 'pending'", [attempt.tx_ref]);
+    return "failed";
+  }
+  if (payo.status !== "approved") return "pending";
+  // An answer without an amount is taken as the order's amount; a different one is refused.
+  const amountOk = !Number.isFinite(payo.amount) || Math.abs(payo.amount - Number(attempt.amount)) < 0.01;
+  if (!amountOk || (payo.currency && payo.currency !== "ETB")) {
+    console.error(`[mesbo] Payo payment ${payoOrderId} doesn't match: ${payo.amount} ${payo.currency}, expected ${attempt.amount} ETB`);
+    return "failed";
+  }
+  return markAttemptPaid(attempt.tx_ref, payoOrderId, origin);
 }
 
 /**
@@ -164,25 +250,52 @@ export async function confirmChapaPayment(txRef: string, origin: string): Promis
     return "failed";
   }
 
+  return markAttemptPaid(txRef, verification.reference, origin);
+}
+
+/**
+ * Marks a payment as received and its order paid (once), then tells everyone. A payment that
+ * arrives after its order expired (its stock was already put back) only tells the admin, who
+ * refunds it or places the order again.
+ */
+async function markAttemptPaid(txRef: string, reference: string | null, origin: string): Promise<"paid" | "failed"> {
   const client = await getDb().connect();
   let newlyPaid = false;
+  let orderId = "";
   try {
     await client.query("BEGIN");
-    await client.query(
-      "UPDATE payment_attempts SET status = 'success', provider_reference = $2, verified_at = now() WHERE tx_ref = $1",
-      [txRef, verification.reference],
+    const attempt = await client.query<{ order_id: string; provider: string; amount: string; currency: string; payment_status: string; order_number: string }>(
+      `UPDATE payment_attempts SET status = 'success', provider_reference = COALESCE($2, provider_reference), verified_at = now()
+        FROM orders WHERE payment_attempts.tx_ref = $1 AND orders.id = payment_attempts.order_id
+        RETURNING payment_attempts.order_id::text, payment_attempts.provider, payment_attempts.amount::text, payment_attempts.currency,
+                  orders.payment_status, orders.order_number`,
+      [txRef, reference],
     );
+    const row = attempt.rows[0];
+    if (!row) {
+      await client.query("ROLLBACK");
+      return "failed";
+    }
+    orderId = row.order_id;
+    if (row.payment_status === "cancelled") {
+      await client.query(
+        `INSERT INTO user_notifications (recipient_role, order_id, event_type, message) VALUES ('admin', $1, 'order_placed', $2)`,
+        [orderId, `A payment of ${row.currency} ${Number(row.amount).toFixed(2)} via ${paymentMethodNames[row.provider as PaymentMethod] ?? row.provider} arrived for order ${row.order_number} after it expired and was cancelled. Refund it, or contact the customer to place the order again.`],
+      );
+      await client.query("COMMIT");
+      return "failed";
+    }
     const updated = await client.query(
       `UPDATE orders
-          SET payment_status = 'paid', paid_at = now(), currency = $2, amount_due = $3,
+          SET payment_status = 'paid', paid_at = now(), currency = attempt.currency, amount_due = attempt.amount,
               exchange_rate = attempt.exchange_rate, exchange_rate_date = attempt.exchange_rate_date, updated_at = now()
          FROM payment_attempts attempt
-        WHERE orders.id = $1 AND attempt.tx_ref = $4 AND orders.payment_status <> 'paid'
+        WHERE orders.id = $1 AND attempt.tx_ref = $2 AND orders.payment_status <> 'paid'
         RETURNING orders.id`,
-      [attempt.order_id, attempt.currency, attempt.amount, txRef],
+      [orderId, txRef],
     );
     newlyPaid = Boolean(updated.rowCount);
-    if (newlyPaid) await addOrderPlacedNotification(client, attempt.order_id, true);
+    if (newlyPaid) await addOrderPlacedNotification(client, orderId, true);
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");
@@ -192,21 +305,30 @@ export async function confirmChapaPayment(txRef: string, origin: string): Promis
   }
   // A booked service: the owner and the recipient are texted now. Otherwise the recipient
   // is texted when a delivery person accepts the order (see /api/delivery/orders/[id]/accept).
-  if (newlyPaid) await textAboutBooking(attempt.order_id, origin);
+  if (newlyPaid) await textAboutBooking(orderId, origin);
   return "paid";
 }
 
-/** Re-checks the latest payment of an order with Chapa. */
+/** Re-checks the latest payment of an order with Chapa or Payo. */
 export async function refreshOrderPayment(orderId: string, origin: string): Promise<string> {
-  const order = await getDb().query<{ payment_status: string; tx_ref: string | null }>(
-    `SELECT orders.payment_status,
-            (SELECT tx_ref FROM payment_attempts WHERE order_id = orders.id ORDER BY created_at DESC LIMIT 1) AS tx_ref
-       FROM orders WHERE orders.id = $1`,
+  const order = await getDb().query<{ payment_status: string; tx_ref: string | null; provider: string | null; provider_order_id: string | null }>(
+    `SELECT orders.payment_status, latest.tx_ref, latest.provider, latest.provider_order_id
+       FROM orders
+       LEFT JOIN LATERAL (SELECT tx_ref, provider, provider_order_id FROM payment_attempts
+                           WHERE order_id = orders.id ORDER BY created_at DESC LIMIT 1) latest ON true
+      WHERE orders.id = $1`,
     [orderId],
   );
   const row = order.rows[0];
   if (!row) return "unknown";
-  if (row.payment_status !== "pending" || !row.tx_ref || !chapaConfigured()) return row.payment_status;
+  if (row.payment_status !== "pending" || !row.tx_ref) return row.payment_status;
+  if (row.provider === "payo") {
+    if (!payoConfigured() || !row.provider_order_id) return row.payment_status;
+    const payo = await lookupPayoOrder(row.provider_order_id);
+    if (!payo) return "pending";
+    return (await confirmPayoPayment(row.provider_order_id, payo, origin)) === "paid" ? "paid" : "pending";
+  }
+  if (!chapaConfigured()) return row.payment_status;
   const outcome = await confirmChapaPayment(row.tx_ref, origin);
   return outcome === "paid" ? "paid" : "pending";
 }
@@ -215,8 +337,8 @@ export async function refreshOrderPayment(orderId: string, origin: string): Prom
 export async function addOrderPlacedNotification(client: PoolClient, orderId: string, paid: boolean) {
   await client.query("SAVEPOINT order_notification");
   try {
-    const info = await client.query<{ customer_id: string | null; order_number: string; recipient_name: string; city: string; has_gift: boolean; currency: string; amount_due: string; service_name: string | null; business_name: string | null; starts_at: Date | null }>(
-      `SELECT orders.customer_id::text, orders.order_number, deliveries.recipient_name, deliveries.city, orders.currency, orders.amount_due::text,
+    const info = await client.query<{ payment_method: string | null; customer_id: string | null; order_number: string; recipient_name: string; city: string; has_gift: boolean; currency: string; amount_due: string; service_name: string | null; business_name: string | null; starts_at: Date | null }>(
+      `SELECT orders.payment_method, orders.customer_id::text, orders.order_number, deliveries.recipient_name, deliveries.city, orders.currency, orders.amount_due::text,
               EXISTS (SELECT 1 FROM gifts WHERE gifts.order_id = orders.id) AS has_gift,
               bookings.service_name, bookings.business_name, bookings.starts_at
          FROM orders JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
@@ -226,7 +348,7 @@ export async function addOrderPlacedNotification(client: PoolClient, orderId: st
     );
     const row = info.rows[0];
     if (row) {
-      const paidText = paid ? ` — paid ${row.currency} ${Number(row.amount_due).toFixed(2)} via Chapa` : "";
+      const paidText = paid ? ` — paid ${row.currency} ${Number(row.amount_due).toFixed(2)} via ${paymentMethodNames[row.payment_method as PaymentMethod] ?? "Chapa"}` : "";
       await client.query(
         `INSERT INTO user_notifications (recipient_role, order_id, event_type, message)
          VALUES ('admin', $1, 'order_placed', $2)`,
@@ -256,6 +378,7 @@ export async function addOrderPlacedNotification(client: PoolClient, orderId: st
     }
     await addBookingNotification(client, orderId);
     await addShopSaleNotifications(client, orderId);
+    await addDealerSaleNotification(client, orderId);
     await client.query("RELEASE SAVEPOINT order_notification");
   } catch (error) {
     await client.query("ROLLBACK TO SAVEPOINT order_notification");

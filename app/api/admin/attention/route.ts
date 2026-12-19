@@ -23,7 +23,8 @@ export async function GET() {
            WHERE products.removed_at IS NULL AND products.approved_at IS NULL AND products.review_note IS NULL AND owners.active)::int AS "productsWaiting",
          (SELECT count(*) FROM shop_owner_profiles WHERE documents_status = 'waiting' AND active)::int AS "shopPapers",
          (SELECT count(*) FROM shop_withdrawals WHERE kind = 'shop' AND status = 'requested')::int AS "shopWithdrawals",
-         (SELECT count(*) FROM owner_reports WHERE status = 'open')::int AS "reportsOpen"`,
+         (SELECT count(*) FROM owner_reports WHERE status = 'open')::int AS "reportsOpen",
+         (SELECT count(*) FROM support_conversations WHERE status = 'open' AND waiting_on = 'support')::int AS "supportWaiting"`,
     );
     const all = result.rows[0];
     const counts: AdminAttention = {
@@ -31,6 +32,7 @@ export async function GET() {
       ...(can("services") ? { servicesWaiting: all.servicesWaiting, servicePapers: all.servicePapers, serviceWithdrawals: all.serviceWithdrawals } : {}),
       ...(can("shops") ? { productsWaiting: all.productsWaiting, shopPapers: all.shopPapers, shopWithdrawals: all.shopWithdrawals } : {}),
       ...(can("reports") ? { reportsOpen: all.reportsOpen } : {}),
+      ...(can("support") ? { supportWaiting: all.supportWaiting } : {}),
     };
     return NextResponse.json(counts, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

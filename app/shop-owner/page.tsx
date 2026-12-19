@@ -6,7 +6,7 @@ import { usePreferences } from "../components/Preferences";
 import ProductMedia from "../components/ProductMedia";
 import SiteHeader from "../components/SiteHeader";
 import { ChartCard, ColumnBars, RankedBars } from "../components/VizCharts";
-import { Spinner, readApiError } from "../components/form";
+import { readApiError } from "../components/form";
 import { clockLabel, weekDays } from "../lib/services";
 import { chargeInWords, checkStock, type OwnerProduct, type ShopDashboard, type ShopFees } from "../lib/shopOwners";
 import { formatPrice } from "../lib/shop";
@@ -23,6 +23,7 @@ import { AgreeToPolicy, PolicyAgreed, type Policy } from "../components/SellerPo
 import { Stars } from "../components/ServiceRating";
 import type { OwnerDocuments } from "../lib/trust";
 import { notificationLink, notificationPlace } from "../lib/notificationLinks";
+import MesobLoader from "../components/MesobLoader";
 
 // The shop owner's page: how their products sell, their products and stock, their money, and
 // their papers (business licence and national ID), which Mesob checks before anything is for sale.
@@ -118,7 +119,7 @@ export default function ShopOwnerPage() {
 
   const done = (message: string) => { setError(""); setNotice(message); void refresh().catch(() => undefined); };
 
-  if (status === "loading") return <main className="portal-shell"><p className="eyebrow">{t("Loading…")}</p></main>;
+  if (status === "loading") return <main className="portal-shell page-loading"><MesobLoader page /></main>;
   const waiting = products?.products.filter((product) => product.review === "waiting").length || 0;
 
   return (
@@ -149,7 +150,7 @@ export default function ShopOwnerPage() {
           )}
         </section>
       ) : products === null || dashboard === null || money === null || papers === null || policy === null ? (
-        !error && <div className="orders-empty"><Spinner /><p>{t("Loading…")}</p></div>
+        !error && <div className="orders-empty"><MesobLoader /></div>
       ) : policy.agreedVersion !== policy.version ? (
         <section className="account-content">
           <AgreeToPolicy address="/api/shop-owner/policy" again={Boolean(policy.agreedVersion)} onAgreed={() => { setTab("papers"); void refresh().catch(() => undefined); }} />

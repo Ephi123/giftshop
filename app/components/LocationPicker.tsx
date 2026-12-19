@@ -4,6 +4,7 @@ import "leaflet/dist/leaflet.css";
 import { useEffect, useRef, useState } from "react";
 import type { Map as LeafletMap, Marker } from "leaflet";
 import { usePreferences } from "./Preferences";
+import { placeTextLimits, type PlaceGuess } from "../lib/placeHelp";
 
 export type MapPoint = { latitude: number; longitude: number };
 
@@ -15,6 +16,11 @@ type Props = {
   onChange: (point: MapPoint | null) => void;
   /** Called after a pin is placed, with the address OpenStreetMap has for that spot. */
   onAddressFound?: (address: FoundAddress) => void;
+  /**
+   * Turns on "describe it in your own words": searching also asks Gemini what the customer
+   * means, and the reading they choose is handed here (to fill the address) before its pin is placed.
+   */
+  onPlaceChosen?: (place: PlaceGuess) => void;
 };
 
 // Addis Ababa, where most deliveries go.
@@ -88,7 +94,7 @@ async function searchPlaces(query: string, lang: string, signal: AbortSignal): P
   return local.length ? local : run(false);
 }
 
-export default function LocationPicker({ value, onChange, onAddressFound }: Props) {
+export default function LocationPicker({ value, onChange, onAddressFound, onPlaceChosen }: Props) {
   const { t, lang } = usePreferences();
   const element = useRef<HTMLDivElement>(null);
   const map = useRef<LeafletMap | null>(null);
@@ -102,11 +108,17 @@ export default function LocationPicker({ value, onChange, onAddressFound }: Prop
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<PlaceResult[] | null>(null);
   const [searching, setSearching] = useState(false);
+  // Gemini's readings of what the customer typed (with onPlaceChosen), and whether it is still thinking.
+  const [guesses, setGuesses] = useState<PlaceGuess[] | null>(null);
+  const [thinking, setThinking] = useState(false);
+  const smart = Boolean(onPlaceChosen);
   const search = useRef<AbortController | null>(null);
 
   // Latest callbacks, so the map's event handlers never use stale ones.
   const callbacks = useRef({ onChange, onAddressFound, lang });
   callbacks.current = { onChange, onAddressFound, lang };
+  const chosenCallback = useRef(onPlaceChosen);
+  chosenCallback.current = onPlaceChosen;
 
   useEffect(() => {
     let cancelled = false;
@@ -173,7 +185,7 @@ export default function LocationPicker({ value, onChange, onAddressFound }: Prop
   function runSearch() {
     const text = query.trim();
     if (text.length < 2) {
-      setMessage(t("Type a place, street or landmark to search."));
+      setMessage(smart ? t("Describe the place in a few words, e.g. behind Edna Mall, Bole.") : t("Type a place, street or landmark to search."));
       return;
     }
     search.current?.abort();
@@ -181,22 +193,79 @@ export default function LocationPicker({ value, onChange, onAddressFound }: Prop
     search.current = controller;
     setSearching(true);
     setMessage("");
+    setGuesses(null);
+    let mapPlaces: PlaceResult[] | null = null;
+    let readings: PlaceGuess[] | null = smart && text.length >= placeTextLimits.min ? null : [];
+    // Once both have answered: say so if neither found anything.
+    const settle = () => {
+      if (controller.signal.aborted || mapPlaces === null || readings === null) return;
+      if (!mapPlaces.length && !readings.length) {
+        setMessage(t("No places found for \"{query}\". Try another name, or zoom in and tap the map.", { query: text }));
+      }
+    };
     searchPlaces(text, lang, controller.signal)
       .then((places) => {
         if (controller.signal.aborted) return;
+        mapPlaces = places;
         setResults(places);
-        if (!places.length) setMessage(t("No places found for \"{query}\". Try another name, or zoom in and tap the map.", { query: text }));
+        settle();
       })
       .catch(() => {
-        if (!controller.signal.aborted) setMessage(t("Search isn't available right now. Zoom in and tap the map instead."));
+        if (controller.signal.aborted) return;
+        mapPlaces = [];
+        setResults([]);
+        if (!smart) setMessage(t("Search isn't available right now. Zoom in and tap the map instead."));
+        settle();
       })
       .finally(() => {
         if (!controller.signal.aborted) setSearching(false);
       });
+    if (readings === null) {
+      setThinking(true);
+      fetch("/api/place-help", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: text.slice(0, placeTextLimits.max), lang }),
+        signal: controller.signal,
+      })
+        .then((response) => (response.ok ? response.json() : { places: [] }))
+        .then((answer: { places?: PlaceGuess[] }) => {
+          if (controller.signal.aborted) return;
+          readings = Array.isArray(answer.places) ? answer.places : [];
+          setGuesses(readings);
+          settle();
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return;
+          readings = [];
+          setGuesses([]);
+          settle();
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setThinking(false);
+        });
+    }
+  }
+
+  function closeResults() {
+    setResults(null);
+    setGuesses(null);
+  }
+
+  /** The customer chose what they meant: their words go into the address, and the pin where it is. */
+  function pickGuess(place: PlaceGuess) {
+    closeResults();
+    chosenCallback.current?.(place);
+    if (place.point) {
+      choose(place.point, true);
+      if (!place.onMap) setMessage(t("We put the pin near {place}. Drag it onto the exact door.", { place: place.title }));
+    } else {
+      setMessage(t("Now zoom in and tap the exact spot of {place} on the map.", { place: place.title }));
+    }
   }
 
   function pickResult(place: PlaceResult) {
-    setResults(null);
+    closeResults();
     choose(place, true);
   }
 
@@ -238,17 +307,40 @@ export default function LocationPicker({ value, onChange, onAddressFound }: Prop
           onKeyDown={(event) => {
             // Enter searches the map; it must not submit the checkout form.
             if (event.key === "Enter") { event.preventDefault(); runSearch(); }
-            if (event.key === "Escape" && results) { event.preventDefault(); event.stopPropagation(); setResults(null); }
+            if (event.key === "Escape" && (results || guesses)) { event.preventDefault(); event.stopPropagation(); closeResults(); }
           }}
-          placeholder={t("Search a place, e.g. Edna Mall, Bole")}
+          placeholder={smart ? t("Say where, in your words: behind Edna Mall, Bole…") : t("Search a place, e.g. Edna Mall, Bole")}
           aria-label={t("Search the map for a place")}
           enterKeyHint="search"
-          maxLength={120}
+          maxLength={smart ? placeTextLimits.max : 120}
         />
         <button type="button" className="location-button" onClick={runSearch} disabled={searching}>
           {searching ? t("Searching…") : t("Search")}
         </button>
-        {results && results.length > 0 && (
+        {(thinking || (guesses && guesses.length > 0) || (results && results.length > 0)) && (
+          <div className="location-results-panel">
+            {(thinking || (guesses && guesses.length > 0)) && (
+              <div className="location-guesses" aria-live="polite">
+                <p className="location-results-heading">✦ {thinking ? t("Understanding what you wrote…") : t("Did you mean…?")}</p>
+                {guesses && guesses.length > 0 && (
+                  <ul className="location-results" aria-label={t("What you may mean")}>
+                    {guesses.map((place, index) => (
+                      <li key={index}>
+                        <button type="button" onClick={() => pickGuess(place)}>
+                          <b>{place.title}</b>
+                          <span>{[place.addressLine, ...[place.subCity, place.city].filter((part) => part && !place.addressLine.toLowerCase().includes(part.toLowerCase()))].join(" · ")}</span>
+                          <small className={`location-guess-tag${place.point && place.onMap ? " on-map" : ""}`}>
+                            {place.point ? (place.onMap ? t("Found on the map") : t("Near here: check the pin")) : t("You tap the exact spot")}
+                          </small>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+            {results && results.length > 0 && <>
+            {smart && <p className="location-results-heading">{t("On the map")}</p>}
           <ul className="location-results" aria-label={t("Places found")}>
             {results.map((place) => (
               <li key={`${place.latitude},${place.longitude}`}>
@@ -259,6 +351,12 @@ export default function LocationPicker({ value, onChange, onAddressFound }: Prop
               </li>
             ))}
           </ul>
+            </>}
+            <div className="location-results-foot">
+              {smart && <small>{t("Suggestions by Google Gemini. What you type is sent to Google to understand it.")}</small>}
+              <button type="button" className="text-button" onClick={closeResults}>{t("None of these")}</button>
+            </div>
+          </div>
         )}
       </div>
       <div className="location-map-wrap">

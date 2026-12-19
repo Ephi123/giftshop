@@ -30,6 +30,8 @@ const adminTabs: Record<string, string> = {
   shop_withdrawal_requested: "withdrawals", service_withdrawal_requested: "withdrawals", withdrawal_requested: "withdrawals",
   shop_rating_low: "reports", service_rating_low: "reports", owner_reported: "reports",
   documents_submitted: "shop-owners",
+  support_message: "support",
+  dealer_applied: "dealers", dealer_withdrawal_requested: "dealers",
 };
 
 /** The address a notification opens, as seen from one part of the site. */
@@ -39,6 +41,10 @@ export function notificationLink(item: NotificationTarget, place: NotificationPl
   switch (place) {
     case "customer":
       if (event === "gift_replied") return "/account/messages";
+      if (event === "support_reply") return "/support";
+      // A dealer's news, and their own withdrawals (owners see theirs in their dashboard).
+      if (event === "dealer_decided" || event === "dealer_sale") return "/dealer";
+      if (event === "withdrawal_decided" || event === "withdrawal_requested") return "/dealer?tab=money";
       if (event === "holiday_sale") return "/";
       if (event === "password_reset") return "/account/security";
       if (event === "account_status") return "/account/profile";
@@ -67,6 +73,8 @@ export function notificationLink(item: NotificationTarget, place: NotificationPl
 export function notificationPlace(item: NotificationTarget & { forRole?: string | null }, roles: readonly string[]): NotificationPlace {
   const event = item.eventType || "";
   if (item.forRole === "admin" || item.forRole === "delivery") return item.forRole;
+  // Support answers are read on /support, whoever wrote.
+  if (event === "support_reply" || event === "dealer_decided" || event === "dealer_sale") return "customer";
   if (roles.includes("shop_owner") && event in shopTabs) return "shop_owner";
   if (roles.includes("service_owner") && event in serviceTabs) return "service_owner";
   if (roles.includes("customer")) return "customer";

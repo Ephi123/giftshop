@@ -12,10 +12,17 @@ type PaymentState = {
   amountDue: number;
   hasGift: boolean;
   recipientNotified: boolean;
+  paymentMethod: "payo" | "chapa";
+  /** Where to pay, while the payment is pending. */
+  checkoutUrl?: string;
 };
 
-// Where Chapa sends the buyer back. The payment is checked on our server with
-// Chapa's verify API; this page only shows the result.
+/** Payo's approval can take a while (the customer pays, then sends the receipt): keep checking this long. */
+const payoWaitMs = 20 * 60 * 1000;
+
+// Where Chapa sends the buyer back, and where a Payo payment waits: Payo opens in a new tab and this
+// page keeps checking until Payo approves it. The payment is checked on our server; this page only
+// shows the result.
 export default function PaymentResult({ orderId }: { orderId: string }) {
   const t = useT();
   const [state, setState] = useState<PaymentState | null>(null);
@@ -31,6 +38,7 @@ export default function PaymentResult({ orderId }: { orderId: string }) {
     }
     let stopped = false;
     let tries = 0;
+    const started = Date.now();
     const check = async () => {
       tries += 1;
       try {
@@ -43,7 +51,9 @@ export default function PaymentResult({ orderId }: { orderId: string }) {
         const result = await response.json() as PaymentState;
         if (stopped) return;
         setState(result);
-        if (result.paymentStatus === "pending" && tries < 8) {
+        if (result.paymentStatus === "pending" && result.paymentMethod === "payo" && Date.now() - started < payoWaitMs) {
+          window.setTimeout(() => void check(), 4000);
+        } else if (result.paymentStatus === "pending" && tries < 8) {
           window.setTimeout(() => void check(), 2000);
         } else if (result.paymentStatus === "pending") {
           setWaitedOut(true);
@@ -71,9 +81,12 @@ export default function PaymentResult({ orderId }: { orderId: string }) {
     setError("");
     try {
       const response = await fetch(`/api/orders/${encodeURIComponent(orderId)}/pay`, { method: "POST" });
-      const result = await response.json().catch(() => ({})) as { checkoutUrl?: string; paid?: boolean; error?: string };
+      const result = await response.json().catch(() => ({})) as { checkoutUrl?: string; method?: string; paid?: boolean; error?: string };
       if (!response.ok) throw new Error(t(result.error || "We couldn't open the payment page."));
-      if (result.checkoutUrl) window.location.assign(result.checkoutUrl);
+      if (result.checkoutUrl && result.method === "payo") {
+        window.open(result.checkoutUrl, "_blank", "noopener");
+        window.location.reload();
+      } else if (result.checkoutUrl) window.location.assign(result.checkoutUrl);
       else window.location.reload();
     } catch (payError) {
       setError(payError instanceof Error ? payError.message : t("We couldn't open the payment page."));
@@ -84,6 +97,8 @@ export default function PaymentResult({ orderId }: { orderId: string }) {
   const paid = state?.paymentStatus === "paid";
   const pending = state?.paymentStatus === "pending";
   const cancelled = state?.paymentStatus === "cancelled";
+  const provider = state?.paymentMethod === "payo" ? "Payo" : "Chapa";
+  const payoWaiting = pending && state?.paymentMethod === "payo" && !waitedOut;
 
   return (
     <main className="recipient-page payment-page">
@@ -91,7 +106,7 @@ export default function PaymentResult({ orderId }: { orderId: string }) {
         <a className="wordmark recipient-wordmark" href="/">
           <span className="brand-en">Mesob</span><span className="brand-am" lang="am">መሶብ</span>
         </a>
-        <span className="recipient-secure-label"><span>✦</span> {t("SECURE PAYMENT · CHAPA")}</span>
+        <span className="recipient-secure-label"><span>✦</span> {t("SECURE PAYMENT · {provider}", { provider: provider.toUpperCase() })}</span>
         <PreferenceToggles />
       </header>
       <section className="recipient-card payment-card" aria-live="polite">
@@ -102,10 +117,22 @@ export default function PaymentResult({ orderId }: { orderId: string }) {
             <p className="payment-text">{t(error)}</p>
             <a className="button button-dark" href="/account/orders">{t("Go to My orders")} <span>→</span></a>
           </>
+        ) : payoWaiting && state ? (
+          <>
+            <span className="payment-icon payment-icon-wait" aria-hidden="true">⏳</span>
+            <p className="recipient-kicker">{t("PAY WITH PAYO")}</p>
+            <h1>{t("Pay {amount}", { amount: formatMoney(state.amountDue, state.currency) })}<br /><em>{t("by telebirr or your bank.")}</em></h1>
+            <p className="payment-text">{t("Payo's page shows Mesob's account and a reference for order {number}. Send the money there with the reference, then follow Payo's steps. This page updates by itself once Payo approves it.", { number: state.orderNumber })}</p>
+            {state.checkoutUrl
+              ? <a className="button button-dark" href={state.checkoutUrl} target="_blank" rel="noopener noreferrer">{t("Open Payo to pay")} <span>↗</span></a>
+              : <button type="button" className="button button-dark" onClick={() => void payAgain()} disabled={paying}>{paying ? t("Opening the payment page…") : <>{t("Open Payo to pay")} <span>↗</span></>}</button>}
+            <p className="payment-waiting"><span className="spinner spinner-dark" aria-hidden="true" /> {t("Waiting for Payo's approval…")}</p>
+            <a className="text-button" href="/account/orders">{t("My orders")}</a>
+          </>
         ) : !state || (pending && !waitedOut) ? (
           <>
             <span className="spinner spinner-dark" aria-hidden="true" />
-            <p className="recipient-kicker">{t("CONFIRMING WITH CHAPA")}</p>
+            <p className="recipient-kicker">{t("CONFIRMING WITH {provider}", { provider: provider.toUpperCase() })}</p>
             <h1>{t("Just a")}<br /><em>{t("moment…")}</em></h1>
             <p className="payment-text">{state ? t("We're checking your payment for order {number}. Please don't close this page.", { number: state.orderNumber }) : t("We're checking your payment. Please don't close this page.")}</p>
           </>
@@ -136,14 +163,14 @@ export default function PaymentResult({ orderId }: { orderId: string }) {
             </p>
             {cancelled
               ? <a className="button button-dark" href="/">{t("Back to the shop")} <span>→</span></a>
-              : <button type="button" className="button button-dark" onClick={() => void payAgain()} disabled={paying}>{paying ? t("Opening Chapa…") : <>{t("Try paying again")} <span>↗</span></>}</button>}
+              : <button type="button" className="button button-dark" onClick={() => void payAgain()} disabled={paying}>{paying ? t("Opening the payment page…") : <>{t("Try paying again")} <span>↗</span></>}</button>}
             <a className="text-button" href="/account/orders">{t("My orders")}</a>
           </>
         )}
       </section>
       <footer className="recipient-footer">
         <a href="/">Mesob · መሶብ</a>
-        <span>{t("Payments processed by Chapa")}</span>
+        <span>{t("Payments processed by {provider}", { provider })}</span>
       </footer>
     </main>
   );

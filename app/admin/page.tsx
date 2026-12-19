@@ -20,6 +20,7 @@ import HolidaySaleAdmin from "./HolidaySaleAdmin";
 import ServicesAdmin from "./ServicesAdmin";
 import ShopOwnersAdmin from "./ShopOwnersAdmin";
 import ReportsAdmin from "./ReportsAdmin";
+import SupportAdmin from "./SupportAdmin";
 import { bookingTime } from "../lib/services";
 import ProductMedia from "../components/ProductMedia";
 import OrderTracking from "../components/OrderTracking";
@@ -85,9 +86,9 @@ const emptyDeliveryAccount: DeliveryAccountDraft = { name: "", email: "", phone:
 
 const productsPerPage = 8;
 const usersPerPage = 10;
-type AdminTab = "orders" | "products" | "packages" | "services" | "shop-owners" | "withdrawals" | "reports" | "delivery" | "users" | "sales" | "shipping" | "holiday-sale" | "cards" | "music";
+type AdminTab = "support" | "orders" | "products" | "packages" | "services" | "shop-owners" | "withdrawals" | "reports" | "delivery" | "users" | "sales" | "shipping" | "holiday-sale" | "cards" | "music";
 /** Which part of admin access each tab needs, in the order the tabs are shown. */
-const tabArea: Record<AdminTab, AdminArea> = {orders:"orders", products:"catalog", packages:"catalog", services:"services", "shop-owners":"shops", withdrawals:"shops", reports:"reports", delivery:"orders", users:"users", sales:"sales", shipping:"settings", "holiday-sale":"settings", cards:"catalog", music:"catalog"};
+const tabArea: Record<AdminTab, AdminArea> = {support:"support", orders:"orders", products:"catalog", packages:"catalog", services:"services", "shop-owners":"shops", withdrawals:"shops", reports:"reports", delivery:"orders", users:"users", sales:"sales", shipping:"settings", "holiday-sale":"settings", cards:"catalog", music:"catalog"};
 
 const statuses: Exclude<OrderStatus, "Delivered">[] = ["Placed", "Processing", "Shipped"];
 
@@ -145,6 +146,7 @@ export default function AdminPage() {
     ...(attention.shopPapers !== undefined ? [{ key: "shop-papers", label: "Shop owners' papers", count: attention.shopPapers, tab: "shop-owners" as const }] : []),
     ...(attention.shopWithdrawals !== undefined || attention.serviceWithdrawals !== undefined ? [{ key: "withdrawals", label: "Withdrawals to send", count: waitingWithdrawals, tab: "withdrawals" as const }] : []),
     ...(attention.reportsOpen !== undefined ? [{ key: "reports", label: "Reports to answer", count: openReports, tab: "reports" as const }] : []),
+    ...(attention.supportWaiting !== undefined ? [{ key: "support", label: "Support messages to answer", count: attention.supportWaiting, tab: "support" as const }] : []),
   ];
   const needsTotal = needs.reduce((total, item) => total + item.count, 0);
   const [productPage, setProductPage] = useState(1);
@@ -756,6 +758,7 @@ export default function AdminPage() {
       <section className="admin-workspace">
         <div className="admin-toolbar">
           <div className="admin-tabs" role="tablist" aria-label="Admin sections">
+            {allowedTab("support") && <button type="button" className={activeTab === "support" ? "selected" : ""} onClick={() => setActiveTab("support")} role="tab" aria-selected={activeTab === "support"}>Support <span>{attention.supportWaiting ?? 0}</span></button>}
             {allowedTab("orders") && <button type="button" className={activeTab === "orders" ? "selected" : ""} onClick={() => setActiveTab("orders")} role="tab" aria-selected={activeTab === "orders"}>Orders <span>{orders.length}</span></button>}
             {allowedTab("products") && <button type="button" className={activeTab === "products" ? "selected" : ""} onClick={() => setActiveTab("products")} role="tab" aria-selected={activeTab === "products"}>Products <span>{products.length}</span></button>}
             {allowedTab("packages") && <button type="button" className={activeTab === "packages" ? "selected" : ""} onClick={() => setActiveTab("packages")} role="tab" aria-selected={activeTab === "packages"}>Packages</button>}
@@ -1084,6 +1087,8 @@ export default function AdminPage() {
           <Withdrawals kinds={withdrawalKinds(session?.user)} onCount={loadAttention} />
         ) : activeTab === "reports" ? (
           <ReportsAdmin onCount={loadAttention} />
+        ) : activeTab === "support" ? (
+          <SupportAdmin onCount={loadAttention} />
         ) : activeTab === "delivery" ? (
           <div className="admin-delivery-people">
             <form className="delivery-account-form" onSubmit={(event) => void createDeliveryPerson(event)} noValidate>
@@ -1182,7 +1187,7 @@ export default function AdminPage() {
               <div className="orders-empty"><span>♡</span><h3>No orders yet.</h3><p>Customer orders will appear here with delivery controls and a tracking QR.</p><a className="button button-dark" href="/">Go to the shop <span>↗</span></a></div>
             ) : shownOrders.map((order) => {
               const changes = getOrderDraft(order);
-              const total = Math.round((order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), 0) + (order.shippingFee ?? 0) + (order.serviceCharge ?? 0)) * 100) / 100;
+              const total = Math.round((order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), 0) + (order.shippingFee ?? 0) + (order.serviceCharge ?? 0) + (order.paymentFee ?? 0) - (order.promo?.discount ?? 0)) * 100) / 100;
               return (
                 <article className="admin-order-card" key={order.id} id={`admin-order-${order.id}`}>
                   <div className="admin-order-main">
@@ -1193,8 +1198,8 @@ export default function AdminPage() {
                     {order.paymentStatus && (
                       <p className={`admin-payment payment-${order.paymentStatus}`}>
                         {order.paymentStatus === "paid"
-                          ? <>✓ Paid {formatMoney(order.amountDue ?? 0, order.currency || "ETB")} with Chapa{order.currency === "USD" && order.exchangeRate ? ` · NBE rate ${order.exchangeRate} ETB/USD` : ""}{order.paidAt ? ` · ${new Date(order.paidAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : ""}</>
-                          : order.paymentStatus === "pending" ? "Waiting for Chapa payment. Don't send yet."
+                          ? <>✓ Paid {formatMoney(order.amountDue ?? 0, order.currency || "ETB")} with {order.paymentMethod === "payo" ? "Payo" : "Chapa"}{order.currency === "USD" && order.exchangeRate ? ` · NBE rate ${order.exchangeRate} ETB/USD` : ""}{order.paidAt ? ` · ${new Date(order.paidAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : ""}</>
+                          : order.paymentStatus === "pending" ? `Waiting for the ${order.paymentMethod === "payo" ? "Payo" : "Chapa"} payment. Don't send yet.`
                           : order.paymentStatus === "cancelled" ? "Payment never completed. Order cancelled and stock returned."
                           : "Not paid online (cash on delivery)."}
                       </p>
@@ -1243,6 +1248,9 @@ export default function AdminPage() {
                       {order.items.map((item, index) => <div key={`${order.id}-${item.id}-${index}`}><span>{item.contents ? "🧺 " : ""}{item.name} × {formatQuantity(item.quantity, item.unit)}{item.contents && <small className="order-option order-package-contents">{item.contents.map((content) => `${formatQuantity(content.quantity, content.unit)} ${content.name}`).join(" · ")}</small>}{item.options && Object.entries(item.options).map(([name, value]) => <small className="order-option" key={name}>{name}: {value}</small>)}</span><b>{formatPrice(lineTotal(item.price, item.quantity))}</b></div>)}
                       {order.sale && <div><span>{order.sale.name} sale</span><b>{order.sale.percent}% off, included</b></div>}
                       {order.serviceCharge !== undefined && <div><span>Mesob service charge</span><b>{formatPrice(order.serviceCharge)}</b></div>}
+                      {order.paymentFee !== undefined && <div><span>Chapa transaction fee (paid by the customer)</span><b>{formatPrice(order.paymentFee)}</b></div>}
+                      {order.promo && <div><span>Promo code {order.promo.code} ({order.promo.percent}% off)</span><b>−{formatPrice(order.promo.discount)}</b></div>}
+                      {order.dealer && <div><span>Dealer</span><b>{order.dealer}</b></div>}
                       {order.shippingFee !== undefined && <div><span>Shipping{order.shippingKm !== undefined ? ` · ${order.shippingKm} km` : ""}</span><b>{formatPrice(order.shippingFee)}</b></div>}
                       <div className="admin-order-total"><span>Total</span><b>{formatPrice(total)}</b></div>
                     </div>

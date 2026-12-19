@@ -14,4 +14,6 @@ export type AdminAttention = {
   shopWithdrawals?: number;
   /** Customers' reports not answered yet. */
   reportsOpen?: number;
+  /** Customers' support messages waiting for an answer. */
+  supportWaiting?: number;
 };

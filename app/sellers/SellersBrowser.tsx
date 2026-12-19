@@ -4,9 +4,10 @@ import { useEffect, useState } from "react";
 import { usePreferences } from "../components/Preferences";
 import { SellerCard } from "../components/Sellers";
 import SiteHeader from "../components/SiteHeader";
-import { Spinner, readApiError } from "../components/form";
+import { readApiError } from "../components/form";
 import { tKey, translator } from "../lib/i18n";
 import type { Seller } from "../lib/sellers";
+import MesobLoader from "../components/MesobLoader";
 
 const amharic = translator("am");
 
@@ -50,7 +51,7 @@ export default function SellersBrowser() {
         <p>{t("Open a shop's page to see everything it sells and buy from it.")}</p>
       </section>
       {error ? <p className="portal-error" role="alert">{t(error)}</p> : sellers === null ? (
-        <div className="orders-empty"><Spinner /><p>{t("Loading…")}</p></div>
+        <div className="orders-empty"><MesobLoader /></div>
       ) : sellers.length === 0 ? (
         <div className="orders-empty"><span>🛍</span><h3>{t("No shops yet.")}</h3><p>{t("The first shops are on their way. Meanwhile, Mesob's own shop is open.")}</p><a className="button button-dark" href="/">{t("Go to the shop")} <span>↗</span></a></div>
       ) : (

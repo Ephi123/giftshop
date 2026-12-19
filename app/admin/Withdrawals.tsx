@@ -7,11 +7,11 @@ import { checkTransactionRef } from "../lib/shopOwners";
 import { formatPrice } from "../lib/shop";
 import { compressImage } from "./uploadPicture";
 
-// Admin → Withdrawals: shop owners' and service owners' withdrawals in one place. Marking one sent needs the
+// Admin → Withdrawals: shop owners' and service owners' withdrawals in one place (dealers' are in Admin → Dealers). Marking one sent needs the
 // transaction number and the bill (a photo or PDF of the transfer receipt); that is when the
 // amount leaves the owner's balance. Not sending it frees it to ask for again.
 
-type Kind = "shop" | "service";
+type Kind = "shop" | "service" | "dealer";
 
 type Withdrawal = {
   kind: Kind;
@@ -71,7 +71,7 @@ function WithdrawalRow({ item, onDone }: { item: Withdrawal; onDone: (message: s
   return (
     <li className="shop-withdrawal">
       <span>
-        <b>{formatPrice(item.amount)} → {item.businessName} <span className="withdrawal-kind">{item.kind === "shop" ? "Shop" : "Service"}</span></b>
+        <b>{formatPrice(item.amount)} → {item.businessName} <span className="withdrawal-kind">{item.kind === "shop" ? "Shop" : item.kind === "service" ? "Service" : "Dealer"}</span></b>
         <small>{item.method} · <b>{item.account}</b>{item.accountName && <> · name on the account <b>{item.accountName}</b></>} · owner {item.ownerName}{item.ownerPhone ? ` · ${item.ownerPhone}` : ""} · asked {new Date(item.requestedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</small>
         {item.status === "requested" && item.balance !== undefined && (
           <small className="withdrawal-balance">Their balance now <b>{formatPrice(item.balance)}</b> → after sending <b>{formatPrice(Math.round((item.balance - item.amount) * 100) / 100)}</b></small>
@@ -132,7 +132,7 @@ export function withdrawalKinds(user: Parameters<typeof canAdmin>[0]): Kind[] {
   return [...(canAdmin(user, "shops") ? ["shop" as const] : []), ...(canAdmin(user, "services") ? ["service" as const] : [])];
 }
 
-const kindLabels: Record<"all" | Kind, string> = { all: "Shops and services", shop: "Shops", service: "Services" };
+const kindLabels: Record<"all" | Kind, string> = { all: "Shops and services", shop: "Shops", service: "Services", dealer: "Dealers" };
 
 /** Withdrawals waiting to be sent, and the answered ones, from shops and services. */
 export default function Withdrawals({ kinds, onCount }: { kinds: Kind[]; onCount?: (waiting: number) => void }) {

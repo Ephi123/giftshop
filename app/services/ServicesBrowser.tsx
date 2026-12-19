@@ -4,10 +4,11 @@ import { useEffect, useMemo, useState } from "react";
 import { usePreferences } from "../components/Preferences";
 import { ServiceCard } from "../components/ServicesSection";
 import SiteHeader from "../components/SiteHeader";
-import { Spinner, readApiError } from "../components/form";
+import { readApiError } from "../components/form";
 import { translator } from "../lib/i18n";
 import { compareServiceTypes, serviceTypeIcon, type Service } from "../lib/services";
 import { usePricing } from "../lib/usePricing";
+import MesobLoader from "../components/MesobLoader";
 
 /** In birr, shown in the buyer's currency. */
 const priceBands = [
@@ -113,7 +114,7 @@ export default function ServicesBrowser() {
         <p>{t("Choose a service and a date, and add a gift if you like. We text them the place, the time and their service code.")}</p>
       </section>
       {error ? <p className="portal-error" role="alert">{t(error)}</p> : services === null ? (
-        <div className="orders-empty"><Spinner /><p>{t("Loading…")}</p></div>
+        <div className="orders-empty"><MesobLoader /></div>
       ) : services.length === 0 ? (
         <div className="orders-empty"><span>♡</span><h3>{t("No services yet.")}</h3><p>{t("Our first services are on their way. Meanwhile, the shop is open.")}</p><a className="button button-dark" href="/">{t("Go to the shop")} <span>↗</span></a></div>
       ) : (

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { isUuid } from "../../../../lib/services";
 import { requireAdmin } from "../../../../lib/server/access";
 import { ensureSchema } from "../../../../lib/server/db";
-import { checkPayout, decideWithdrawal, withdrawalKind } from "../../../../lib/server/withdrawals";
+import { checkPayout, decideWithdrawal, withdrawalArea, withdrawalKind } from "../../../../lib/server/withdrawals";
 
 // The admin sent the money (with the transaction number and the bill), or didn't (it goes back
 // to the owner's balance, with why).
@@ -12,7 +12,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (!isUuid(id)) return NextResponse.json({ error: "Withdrawal not found." }, { status: 404 });
   await ensureSchema();
   const kind = await withdrawalKind(id);
-  const access = await requireAdmin(kind === "service" ? "services" : "shops");
+  const access = await requireAdmin(withdrawalArea(kind));
   if (!access.ok) return access.response;
   if (!kind) return NextResponse.json({ error: "Withdrawal not found." }, { status: 404 });
   if (Number(request.headers.get("content-length") || 0) > 4_500_000) {

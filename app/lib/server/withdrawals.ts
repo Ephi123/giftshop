@@ -4,7 +4,7 @@ import { checkTransactionRef, checkWithdrawal, shopLimits, type ShopBalance, typ
 import { formatPrice } from "../shop";
 import { checkFile, type CheckedFile } from "../trust";
 import { getDb } from "./db";
-import type { OwnerKind } from "./trust";
+import { dealerEarnedSql, ownerGivesSql } from "./dealers";
 import { newKey, putFile, redirectToPrivateFile, storageEnabled } from "./storage";
 import { sendWithdrawalCode, takeWithdrawalCode, withdrawalConfirmWays } from "./withdrawalCodes";
 
@@ -13,21 +13,44 @@ import { sendWithdrawalCode, takeWithdrawalCode, withdrawalConfirmWays } from ".
 // the transaction number and the bill. Refused, it is free to ask for again.
 
 type Db = Pool | PoolClient;
+/** Whose money: a shop owner's, a service owner's or a dealer's. */
+export type OwnerKind = "shop" | "service" | "dealer";
 type Owner = { ok: true; ownerId: string } | { ok: false; response: NextResponse };
 
-const profiles: Record<OwnerKind, string> = { shop: "shop_owner_profiles", service: "service_owner_profiles" };
+// Their name on the request, while their account may take money out (locked, one request at a time).
+const ownerLock: Record<OwnerKind, string> = {
+  shop: "SELECT business_name FROM shop_owner_profiles WHERE user_id = $1 AND active FOR UPDATE",
+  service: "SELECT business_name FROM service_owner_profiles WHERE user_id = $1 AND active FOR UPDATE",
+  dealer: `SELECT users.display_name AS business_name FROM dealer_profiles dealers JOIN app_users users ON users.id = dealers.user_id
+            WHERE dealers.user_id = $1 AND dealers.status = 'approved' FOR UPDATE OF dealers`,
+};
+const turnedOff: Record<OwnerKind, string> = {
+  shop: "Your shop account is turned off. Contact Mesob.",
+  service: "Your service account is turned off. Contact Mesob.",
+  dealer: "Your dealer account is stopped. Contact Mesob.",
+};
 const counted = "orders.payment_status IN ('paid', 'unpaid')";
 
 /** What the owner earned, and the part of it they can take out now. */
 export async function loadBalance(ownerId: string, kind: OwnerKind, db: Db = getDb()): Promise<ShopBalance> {
-  // Shop: from delivered orders. Services: from bookings the owner finished.
-  const earnedSql = kind === "shop"
+  // Shop: from delivered orders. Services: from bookings the owner finished. Dealers: from orders
+  // with their code, once delivered (or their bookings done). Owners give dealers' shares and their
+  // own promo codes' discounts out of what they earn.
+  if (kind === "dealer") return balanceFrom(db, dealerEarnedSql, ownerId, kind);
+  const gives = kind === "shop"
+    ? ownerGivesSql("shop", "orders.status = 'delivered'")
+    : ownerGivesSql("service", "EXISTS (SELECT 1 FROM service_bookings b WHERE b.order_id = orders.id AND b.owner_id = $1 AND b.status = 'done')");
+  const salesSql = kind === "shop"
     ? `SELECT COALESCE(sum(sales.quantity * sales.owner_price), 0) AS earned,
               COALESCE(sum(sales.quantity * sales.owner_price) FILTER (WHERE orders.status = 'delivered'), 0) AS ready
          FROM shop_sales sales JOIN orders ON orders.id = sales.order_id WHERE sales.owner_id = $1 AND ${counted}`
     : `SELECT COALESCE(sum(COALESCE(booked.owner_price, booked.price)), 0) AS earned,
               COALESCE(sum(COALESCE(booked.owner_price, booked.price)) FILTER (WHERE booked.status = 'done'), 0) AS ready
          FROM service_bookings booked JOIN orders ON orders.id = booked.order_id WHERE booked.owner_id = $1 AND ${counted}`;
+  return balanceFrom(db, `SELECT sales.earned - gives.earned AS earned, sales.ready - gives.ready AS ready FROM (${salesSql}) sales, (${gives}) gives`, ownerId, kind);
+}
+
+async function balanceFrom(db: Db, earnedSql: string, ownerId: string, kind: OwnerKind): Promise<ShopBalance> {
   const result = await db.query<{ earned: number; ready: number; withdrawn: number; requested: number }>(
     `SELECT money.earned::float8 AS earned, money.ready::float8 AS ready,
             COALESCE((SELECT sum(amount) FROM shop_withdrawals WHERE owner_id = $1 AND kind = $2 AND status = 'paid'), 0)::float8 AS withdrawn,
@@ -61,9 +84,9 @@ export async function listWithdrawals(ownerId: string, kind: OwnerKind): Promise
 function balanceProblem(balance: ShopBalance, amount: number, kind: OwnerKind): string {
   if (amount <= balance.available + 1e-9) return "";
   if (balance.available >= shopLimits.withdrawal.min) return `You can withdraw up to ${formatPrice(balance.available)}.`;
-  return kind === "shop"
-    ? "You can withdraw once you have at least 50 birr from delivered orders."
-    : "You can withdraw once you have at least 50 birr from finished bookings.";
+  return kind === "service"
+    ? "You can withdraw once you have at least 50 birr from finished bookings."
+    : "You can withdraw once you have at least 50 birr from delivered orders.";
 }
 
 /** With the right code, asks for the withdrawal that code was sent for. Says what is wrong, or the amount. */
@@ -72,12 +95,10 @@ export async function confirmWithdrawal(ownerId: string, kind: OwnerKind, confir
   try {
     await client.query("BEGIN");
     // One request at a time per owner, so two at once can't both spend the same balance.
-    const owner = await client.query<{ business_name: string }>(
-      `SELECT business_name FROM ${profiles[kind]} WHERE user_id = $1 AND active FOR UPDATE`, [ownerId],
-    );
+    const owner = await client.query<{ business_name: string }>(ownerLock[kind], [ownerId]);
     if (!owner.rows[0]) {
       await client.query("ROLLBACK");
-      return { error: kind === "shop" ? "Your shop account is turned off. Contact Mesob." : "Your service account is turned off. Contact Mesob." };
+      return { error: turnedOff[kind] };
     }
     const taken = await takeWithdrawalCode(client, ownerId, kind, confirmationId, code);
     if ("error" in taken) {
@@ -97,7 +118,7 @@ export async function confirmWithdrawal(ownerId: string, kind: OwnerKind, confir
     const where = `${method} ${account} (${accountName})`;
     await client.query(
       "INSERT INTO user_notifications (recipient_role, event_type, message) VALUES ('admin', $2, $1)",
-      [`${owner.rows[0].business_name} asks to withdraw ${formatPrice(amount)} to ${where}. Send it in Admin → Withdrawals.`, `${kind}_withdrawal_requested`],
+      [`${kind === "dealer" ? `Dealer ${owner.rows[0].business_name}` : owner.rows[0].business_name} asks to withdraw ${formatPrice(amount)} to ${where}. Send it in Admin → Withdrawals.`, `${kind}_withdrawal_requested`],
     );
     // The owner hears of it too, in case it wasn't them.
     await client.query(
@@ -131,6 +152,9 @@ export function checkPayout(value: unknown): PayoutAnswer | { error: string } {
   if ("error" in file) return file;
   return { paid: true, transactionRef, receipt: file, note };
 }
+
+/** The part of Admin that sends each kind of withdrawal. */
+export const withdrawalArea = (kind: OwnerKind | null) => (kind === "service" ? "services" : kind === "dealer" ? "dealers" : "shops");
 
 /** The withdrawal's kind, so the right admins may answer it. */
 export async function withdrawalKind(id: string): Promise<OwnerKind | null> {

@@ -150,8 +150,16 @@ export type ShopOrder = {
   shippingFee?: number;
   /** Mesob's service charge in birr, worked out once on the bag's total; included in amountDue. */
   serviceCharge?: number;
+  /** How it is paid online: Payo or Chapa. */
+  paymentMethod?: "payo" | "chapa";
+  /** Chapa's fee in birr (paying by Chapa in Ethiopia); included in amountDue. */
+  paymentFee?: number;
   /** The holiday sale it was placed in; item prices already have it taken off. */
   sale?: { name: string; percent: number };
+  /** A promo code used on it, and what it took off (birr). */
+  promo?: { code: string; percent: number; discount: number };
+  /** Admin: the dealer whose code came with it. */
+  dealer?: string;
   shippingKm?: number;
   exchangeRate?: number;
   exchangeRateDate?: string;

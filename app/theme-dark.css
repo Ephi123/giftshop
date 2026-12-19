@@ -2944,3 +2944,185 @@ html[data-theme="dark"] .song-photo {
 html[data-theme="dark"] .music-card-photo {
     background: #1a1711
 }
+html[data-theme="dark"] .mesob-loader {
+    color: var(--muted, #7e8877)
+}
+html[data-theme="dark"] .pay-methods legend {
+    color: #bdc5bc
+}
+html[data-theme="dark"] .pay-method {
+    background: #1e231f
+}
+html[data-theme="dark"] .pay-method b {
+    color: #bdc5bc
+}
+html[data-theme="dark"] .pay-method small {
+    color: #879089
+}
+html[data-theme="dark"] .pay-method.chosen {
+    background: #10130f
+}
+html[data-theme="dark"] .pay-method-tag {
+    background: #151c13;
+    color: #83b188
+}
+html[data-theme="dark"] .payment-icon-wait {
+    background: #1b1507;
+    color: #a57e35;
+    box-shadow: 0 0 0 10px rgba(0, 0, 0, 0.6)
+}
+html[data-theme="dark"] .payment-waiting {
+    color: #879089
+}
+html[data-theme="dark"] .payment-fee-box .payment-connected {
+    color: #83b188
+}
+html[data-theme="dark"] .payment-fee-box > div:last-of-type b {
+    color: #bdc5bc
+}
+html[data-theme="dark"] .location-results-panel {
+    border: 1px solid #2b2e25;
+    background: #1b201c;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.268)
+}
+html[data-theme="dark"] .location-results-heading {
+    color: #879089
+}
+html[data-theme="dark"] .location-guesses {
+    border-bottom: 1px solid #1e1f1a
+}
+html[data-theme="dark"] .location-guesses .location-results b {
+    color: #83b188
+}
+html[data-theme="dark"] .location-guess-tag {
+    background: #1b170c;
+    color: #ad8b4a
+}
+html[data-theme="dark"] .location-guess-tag.on-map {
+    background: #151c13;
+    color: #83b188
+}
+html[data-theme="dark"] .location-results-foot small {
+    color: #6d7168
+}
+html[data-theme="dark"] .support-list-item {
+    border: 1px solid #20211c;
+    background: #1e231f;
+    color: #bdc5bc
+}
+html[data-theme="dark"] .support-list-item:hover {
+    border-color: #303328
+}
+html[data-theme="dark"] .support-list-item.selected {
+    background: #10130f
+}
+html[data-theme="dark"] .support-list-item small {
+    color: #7d8379
+}
+html[data-theme="dark"] .support-list-subject {
+    color: #bdc5bc
+}
+html[data-theme="dark"] .support-list-meta {
+    color: #6d7168
+}
+html[data-theme="dark"] .support-dot {
+    background: #e96a3e
+}
+html[data-theme="dark"] .support-support {
+    background: #1b1507;
+    color: #a57e35
+}
+html[data-theme="dark"] .support-customer {
+    background: #151c13;
+    color: #83b188
+}
+html[data-theme="dark"] .support-closed {
+    background: #1a1a17;
+    color: #7d8379
+}
+html[data-theme="dark"] .support-empty {
+    color: #7d8379
+}
+html[data-theme="dark"] .support-pane {
+    border: 1px solid #20211c;
+    background: #1b201c
+}
+html[data-theme="dark"] .support-placeholder {
+    color: #7d8379
+}
+html[data-theme="dark"] .support-reply textarea {
+    border: 1px solid #262822;
+    background: #1e231f;
+    color: #bdc5bc
+}
+html[data-theme="dark"] .support-actions small {
+    color: #6d7168
+}
+html[data-theme="dark"] .support-conversation-head {
+    border-bottom: 1px solid #1e1f1a
+}
+html[data-theme="dark"] .support-messages li p {
+    color: #bdc5bc
+}
+html[data-theme="dark"] .support-messages .from-me {
+    background: #151c13
+}
+html[data-theme="dark"] .support-messages .from-support {
+    border: 1px solid #20211c;
+    background: #1e231f
+}
+html[data-theme="dark"] .support-sender {
+    color: #879089
+}
+html[data-theme="dark"] .support-messages time {
+    color: #6d7168
+}
+html[data-theme="dark"] .support-note {
+    color: #7d8379
+}
+html[data-theme="dark"] .support-person {
+    color: #bdc5bc
+}
+html[data-theme="dark"] .support-person span {
+    color: #7d8379
+}
+html[data-theme="dark"] .support-orders summary {
+    color: #83b188
+}
+html[data-theme="dark"] .support-orders ul {
+    color: #879089
+}
+html[data-theme="dark"] .support-controls select {
+    border: 1px solid #262822;
+    background: #1e231f
+}
+html[data-theme="dark"] .support-search {
+    border: 1px solid #262822;
+    background: #1e231f
+}
+html[data-theme="dark"] .support-messages .from-helper {
+    border-color: #2b2537;
+    background: #141217
+}
+html[data-theme="dark"] .support-thinking {
+    color: #7d8379 !important
+}
+html[data-theme="dark"] .support-helper-chip {
+    border: 1px solid #282a22;
+    background: #1e231f;
+    color: #bdc5bc
+}
+html[data-theme="dark"] .support-helper-chip:hover {
+    border-color: #83b188;
+    color: #83b188
+}
+html[data-theme="dark"] .support-helper-handoff {
+    border: 1px solid #312300;
+    background: #16120a
+}
+html[data-theme="dark"] .support-helper-handoff p {
+    color: #b9ac95
+}
+html[data-theme="dark"] .support-helper-privacy {
+    color: #6d7168
+}

@@ -10,6 +10,7 @@ import DriverLocationSharer from "../components/DriverLocationSharer";
 import type { ShopOrder } from "../lib/shop";
 import { formatQuantity } from "../lib/units";
 import { bookingTime } from "../lib/services";
+import MesobLoader from "../components/MesobLoader";
 
 type ApplicationState = { applied: boolean; active: boolean };
 type DeliveryPersonOrder = ShopOrder;
@@ -239,7 +240,7 @@ export default function DeliveryPage() {
       ) : isDelivery ? (
         <section className="account-content">
           {loading ? (
-            <div className="orders-empty"><Spinner /><p>Loading your deliveries…</p></div>
+            <div className="orders-empty"><MesobLoader label="Loading your deliveries…" /></div>
           ) : !application?.active ? (
             <div className="orders-empty"><span>⌛</span><h2>Awaiting approval</h2><p>An administrator needs to activate your delivery account before assigned orders appear.</p></div>
           ) : (() => {

@@ -6,7 +6,7 @@ import { checkAccountPassword, hashPhoneCode, phoneCodeMatches } from "./account
 import { getDb } from "./db";
 import { mailConfigured, openMailer } from "./mail";
 import { sendSms } from "./sms";
-import type { OwnerKind } from "./trust";
+import type { OwnerKind } from "./withdrawals";
 
 // Taking money out needs two things: the owner's password, and a 6-digit code sent to their
 // phone (or email). The code belongs to one withdrawal: its amount, bank, account number and

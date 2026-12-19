@@ -4,6 +4,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import { readApiError } from "../components/form";
 import { checkShopFees, shopServiceCharge, type ShopFees } from "../lib/shopOwners";
 import { formatPrice } from "../lib/shop";
+import PaymentFeeAdmin from "./PaymentFeeAdmin";
 import ShippingAdmin from "./ShippingAdmin";
 
 // Admin → Charges & shipping: everything Mesob adds to what customers see, in one place.
@@ -129,6 +130,7 @@ export default function ChargesAdmin() {
       </section>
       {bands.map((setting) => <ChargeBands key={setting.address} setting={setting} />)}
       <ShippingAdmin />
+      <PaymentFeeAdmin />
     </div>
   );
 }

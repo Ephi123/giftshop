@@ -6,14 +6,16 @@ import { canAdmin } from "../../lib/adminAccess";
 import { isGiftRecord } from "../../lib/gifts";
 import { formatGiftCode } from "../../lib/giftCode";
 import { newGiftCode } from "../../lib/server/giftCode";
-import { chapaConfigured, chapaMinimum } from "../../lib/server/chapa";
+import { chapaMinimum } from "../../lib/server/chapa";
+import { isPaymentMethod, paymentFee, paymentMethodNames } from "../../lib/paymentMethods";
 import { pricingFor } from "../../lib/server/pricing";
 import {
   addOrderPlacedNotification,
   cancelPendingOrder,
   releaseStalePendingOrders,
+  paymentOptions,
   siteOrigin,
-  startChapaPayment,
+  startOrderPayment,
 } from "../../lib/server/payments";
 import { convertFromEtb } from "../../lib/money";
 import { ensureSchema, getDb } from "../../lib/server/db";
@@ -36,6 +38,8 @@ import { checkDeliveryPlace } from "../../lib/deliveryCities";
 import { loadDeliveryCities } from "../../lib/server/deliveryCities";
 import { loadShippingRates } from "../../lib/server/shipping";
 import { newKey, putFile, storageEnabled } from "../../lib/server/storage";
+import { type BagLine, percentOf } from "../../lib/dealers";
+import { recordDealerEarnings, resolveOrderCodes } from "../../lib/server/dealers";
 
 const scrypt = promisify(scryptCallback);
 
@@ -52,6 +56,15 @@ type OrderRequest = {
   serviceCharge?: unknown;
   /** A booked service: { id, date, time, forSelf, textRecipient }. The products go to its place. */
   service?: unknown;
+  /** "payo" or "chapa"; without it, the first way this customer can pay. */
+  paymentMethod?: unknown;
+  /** The payment's fee (birr) the customer saw (Chapa in Ethiopia); the order is refused if it changed. */
+  paymentFee?: unknown;
+  /** A promo code, and the discount (birr) the customer saw; the order is refused if it changed. */
+  promoCode?: unknown;
+  promoDiscount?: unknown;
+  /** The dealer whose link (or code) brought them; a code that no longer works isn't counted. */
+  dealerCode?: unknown;
 };
 
 // A package in the bag: an admin package (optionally scaled to a budget in birr), or
@@ -62,7 +75,7 @@ type RequestedPackage =
 
 type ResolvedPackage = { packageId: string | null; from: "owner" | "mesob" | "custom"; name: string; image: string; price: number; contents: PackageContent[]; quantity: number };
 
-type LockedProduct = { id: string; category_id: string; name: string; price: number; stock_quantity: number; is_active: boolean; regularPrice?: number; sale_unit: "piece" | "kg"; unit_step: number; image: string | null };
+type LockedProduct = { id: string; category_id: string; owner_id: string | null; name: string; price: number; stock_quantity: number; is_active: boolean; regularPrice?: number; sale_unit: "piece" | "kg"; unit_step: number; image: string | null };
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -280,7 +293,10 @@ export async function GET(request: Request) {
               orders.payment_status, orders.currency, orders.amount_due::float8 AS amount_due,
               orders.subtotal::float8 AS subtotal, orders.shipping_fee::float8 AS shipping_fee,
               orders.service_charge::float8 AS service_charge,
+              orders.payment_method, orders.payment_fee::float8 AS payment_fee,
               orders.sale_name, orders.sale_percent,
+              orders.promo_code, orders.promo_percent, orders.promo_discount::float8 AS promo_discount,
+              (SELECT users.display_name FROM app_users users WHERE users.id = orders.dealer_id) AS dealer_name,
               orders.shipping_km::float8 AS shipping_km, orders.exchange_rate::float8 AS exchange_rate,
               to_char(orders.exchange_rate_date, 'YYYY-MM-DD') AS exchange_rate_date, orders.paid_at,
               orders.tracking_number, orders.customer_id::text, users.display_name,
@@ -461,7 +477,12 @@ export async function GET(request: Request) {
       amountDue: Number(row.amount_due ?? row.subtotal),
       ...(Number(row.shipping_fee) > 0 ? { shippingFee: Number(row.shipping_fee) } : {}),
       ...(Number(row.service_charge) > 0 ? { serviceCharge: Number(row.service_charge) } : {}),
+      ...(row.payment_method ? { paymentMethod: row.payment_method } : {}),
+      ...(Number(row.payment_fee) > 0 ? { paymentFee: Number(row.payment_fee) } : {}),
       ...(row.sale_name && row.sale_percent ? { sale: { name: row.sale_name, percent: Number(row.sale_percent) } } : {}),
+      ...(row.promo_code && Number(row.promo_discount) > 0 ? { promo: { code: row.promo_code, percent: Number(row.promo_percent), discount: Number(row.promo_discount) } } : {}),
+      // Only the admin sees which dealer brought the order.
+      ...(isAdmin && row.dealer_name ? { dealer: row.dealer_name } : {}),
       ...(row.shipping_km != null ? { shippingKm: Number(row.shipping_km) } : {}),
       ...(row.exchange_rate ? { exchangeRate: Number(row.exchange_rate) } : {}),
       ...(row.exchange_rate_date ? { exchangeRateDate: row.exchange_rate_date } : {}),
@@ -582,8 +603,15 @@ export async function POST(request: Request) {
   const origin = siteOrigin(request);
   // Free up stock held by orders that were never paid (checked with Chapa first).
   void releaseStalePendingOrders(origin).catch(() => undefined);
-  const payOnline = chapaConfigured();
   const pricing = await pricingFor(request.headers);
+  // In Ethiopia Payo, or Chapa with its fee; abroad Chapa. Nothing connected: placed unpaid.
+  const payment = await paymentOptions(pricing);
+  if (body.paymentMethod !== undefined && (!isPaymentMethod(body.paymentMethod) || !payment.methods.includes(body.paymentMethod))) {
+    return NextResponse.json({ error: "This way of paying isn't available. Choose another one and try again." }, { status: 400 });
+  }
+  const method = isPaymentMethod(body.paymentMethod) ? body.paymentMethod : payment.methods[0] ?? null;
+  const payOnline = method !== null;
+  const byChapa = method === "chapa";
   // Only a service: nothing to bring, so no shipping.
   const serviceOnly = Boolean(serviceRequest) && !items.length && !packageRequests.length;
   let shipping;
@@ -611,6 +639,7 @@ export async function POST(request: Request) {
   let giftCode: string | undefined;
   let orderNumber = "";
   let totalEtb = 0;
+  let feeEtb = 0;
   try {
     await client.query("BEGIN");
     // Mesob's holiday sale and the shop owners' own take their percent off what they cover.
@@ -624,7 +653,7 @@ export async function POST(request: Request) {
       ids.forEach((id) => lockIds.add(id));
     }
     const productResult = await client.query(
-      `SELECT products.id::text, products.category_id::text, products.name, products.price::float8 AS price,
+      `SELECT products.id::text, products.category_id::text, products.owner_id::text, products.name, products.price::float8 AS price,
               products.stock_quantity::float8 AS stock_quantity, products.is_active,
               products.sale_unit, products.unit_step::float8 AS unit_step,
               (SELECT image_url FROM product_images
@@ -739,8 +768,40 @@ export async function POST(request: Request) {
       ...wantedPackages.map((id) => packageById.get(id)),
     ];
     const orderSale = bought.some((item) => item?.regularPrice && !sale.owned.has(item.id)) ? sale.mesob : null;
-    totalEtb = Math.round((subtotal + serviceCharge + shipping.fee) * 100) / 100;
-    if (payOnline && convertFromEtb(totalEtb, pricing) < chapaMinimum) {
+    // Whose each thing in the bag is: a shop owner's products and packages, the service owner's
+    // service, and Mesob's (custom mixes count as Mesob's). A promo code is worked out on these.
+    const ownerOf = (id: string) => products.get(id)?.owner_id ?? null;
+    const lines: BagLine[] = [
+      ...items.map((item) => {
+        const product = products.get(item.productId);
+        const owner = ownerOf(item.productId);
+        return { ownerKind: owner ? "shop" as const : null, owner, amount: product ? lineTotal(Number(product.price), item.quantity) : 0 };
+      }),
+      ...packages.map((pkg) => {
+        const owner = pkg.from === "owner" ? ownerOf(pkg.contents[0]?.productId ?? "") : null;
+        return { ownerKind: owner ? "shop" as const : null, owner, amount: lineTotal(pkg.price, pkg.quantity) };
+      }),
+      ...(service ? [{ ownerKind: "service" as const, owner: service.ownerId, amount: service.price }] : []),
+    ];
+    const codes = await resolveOrderCodes(client, body, lines, session.user.id);
+    if ("error" in codes) {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ error: codes.error }, { status: 400 });
+    }
+    const discount = codes.discount;
+    if (typeof body.promoDiscount === "number" ? Math.abs(body.promoDiscount - discount) > 0.004 : discount > 0) {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ error: discount > 0
+        ? `The promo code now takes ${formatMoney(discount, "ETB")} off. Check the new total and try again.`
+        : "The promo code no longer gives a discount. Check the new total and try again." }, { status: 409 });
+    }
+    feeEtb = paymentFee(Math.round((subtotal - discount + serviceCharge + shipping.fee) * 100) / 100, method, payment.local, payment.chapaFeePercent);
+    if (typeof body.paymentFee === "number" && Math.abs(body.paymentFee - feeEtb) > 0.004) {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ error: `Chapa's fee is now ${formatMoney(feeEtb, "ETB")}. Check the new total and try again.` }, { status: 409 });
+    }
+    totalEtb = Math.round((subtotal - discount + serviceCharge + shipping.fee + feeEtb) * 100) / 100;
+    if (payOnline && convertFromEtb(totalEtb, byChapa ? pricing : { currency: "ETB", etbPerUsd: null }) < chapaMinimum) {
       await client.query("ROLLBACK");
       return NextResponse.json({ error: `The smallest online payment is ${formatMoney(chapaMinimum, pricing.currency)}. Add another gift and try again.` }, { status: 400 });
     }
@@ -750,18 +811,21 @@ export async function POST(request: Request) {
     await client.query(
       `INSERT INTO orders (id, customer_id, order_number, status, subtotal, currency, amount_due,
                            exchange_rate, exchange_rate_date, buyer_country, payment_status, shipping_fee, shipping_km,
-                           sale_name, sale_percent, service_charge)
-       VALUES ($1, $2, $3, 'placed', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+                           sale_name, sale_percent, service_charge, payment_method, payment_fee,
+                           promo_code_id, promo_code, promo_percent, promo_discount, promo_owner_kind, promo_owner_id, dealer_id)
+       VALUES ($1, $2, $3, 'placed', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)`,
       [
         orderId, session.user.id, orderNumber, subtotal,
-        payOnline ? pricing.currency : "ETB",
-        payOnline ? convertFromEtb(totalEtb, pricing) : totalEtb,
-        payOnline ? pricing.etbPerUsd : null,
-        payOnline ? pricing.rateDate : null,
+        byChapa ? pricing.currency : "ETB",
+        byChapa ? convertFromEtb(totalEtb, pricing) : totalEtb,
+        byChapa ? pricing.etbPerUsd : null,
+        byChapa ? pricing.rateDate : null,
         pricing.country,
         payOnline ? "pending" : "unpaid",
         shipping.fee, shipping.km,
-        orderSale?.name ?? null, orderSale?.percent ?? null, serviceCharge,
+        orderSale?.name ?? null, orderSale?.percent ?? null, serviceCharge, method, feeEtb,
+        codes.promo?.id ?? null, codes.promo?.code ?? null, codes.promo?.percent ?? null, discount,
+        codes.promo?.kind ?? null, codes.promo?.ownerUserId ?? null, codes.dealer?.userId ?? null,
       ],
     );
     await client.query(
@@ -823,7 +887,22 @@ export async function POST(request: Request) {
       );
     }
     // What each shop owner earns from it (their products, on their own or in packages).
-    await recordShopSales(client, orderId, soldProducts(items, packages, products), chargeBase > 0 ? productCharge / chargeBase : 0);
+    const sold = soldProducts(items, packages, products);
+    await recordShopSales(client, orderId, sold, chargeBase > 0 ? productCharge / chargeBase : 0);
+    // The dealer's share: of Mesob's charge, of Mesob's own products, and of each owner's items.
+    if (codes.dealer) {
+      const shopOwners = [...sold].flatMap(([productId, { amount }]) => {
+        const owner = ownerOf(productId);
+        return owner ? [{ kind: "shop" as const, id: owner, amount }] : [];
+      });
+      const ownersAmount = shopOwners.reduce((sum, owner) => sum + owner.amount, 0);
+      const mesobProducts = Math.max(0, chargeBase - ownersAmount);
+      await recordDealerEarnings(client, {
+        orderId, dealerId: codes.dealer.userId, serviceCharge, promo: codes.promo,
+        mesobAmount: codes.promo?.kind === "mesob" ? mesobProducts - percentOf(mesobProducts, codes.promo.percent) : mesobProducts,
+        owners: [...shopOwners, ...(service ? [{ kind: "service" as const, id: service.ownerId, amount: service.ownerShare }] : [])],
+      });
+    }
     if (gift && giftId) {
       // The gift opens with its gift code now; the old password column gets an unguessable value.
       const passwordHash = await hashGiftPassword(randomBytes(24).toString("base64url"));
@@ -877,13 +956,13 @@ export async function POST(request: Request) {
 
   if (payOnline) {
     try {
-      const checkoutUrl = await startChapaPayment(orderId, pricing, origin);
+      const { checkoutUrl } = await startOrderPayment(orderId, pricing, origin);
       return NextResponse.json(
-        { id: orderId, orderNumber, giftId, paymentRequired: true, checkoutUrl, currency: pricing.currency, amountDue: convertFromEtb(totalEtb, pricing) },
+        { id: orderId, orderNumber, giftId, paymentRequired: true, paymentMethod: method, checkoutUrl, currency: byChapa ? pricing.currency : "ETB", amountDue: convertFromEtb(totalEtb, byChapa ? pricing : { currency: "ETB", etbPerUsd: null }) },
         { status: 201 },
       );
     } catch (paymentError) {
-      console.error("[mesbo] Starting Chapa payment failed:", paymentError instanceof Error ? paymentError.message : paymentError);
+      console.error(`[mesbo] Starting the ${paymentMethodNames[method!]} payment failed:`, paymentError instanceof Error ? paymentError.message : paymentError);
       await cancelPendingOrder(orderId).catch(() => undefined);
       return NextResponse.json(
         { error: "We couldn't open the payment page. Your order wasn't placed and nothing was charged. Please try again in a moment." },

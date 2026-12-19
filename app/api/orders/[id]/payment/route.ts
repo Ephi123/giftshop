@@ -5,8 +5,8 @@ import { refreshOrderPayment, siteOrigin } from "../../../../lib/server/payments
 
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// The buyer's view after returning from Chapa: checks the payment with Chapa
-// if it is still pending, then reports the order's payment state.
+// The buyer's view while paying (Payo) or after returning from Chapa: checks the payment with
+// them if it is still pending, then reports the order's payment state.
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   const access = await requireRoles("customer");
   if (!access.ok) return access.response;
@@ -23,10 +23,13 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   const result = await getDb().query<{
     order_number: string; payment_status: string; currency: string; amount_due: string | null; subtotal: string;
     exchange_rate: string | null; exchange_rate_date: string | null; gift_id: string | null; notified: boolean;
+    payment_method: string | null; checkout_url: string | null;
   }>(
     `SELECT orders.order_number, orders.payment_status, orders.currency, orders.amount_due::text, orders.subtotal::text,
             orders.exchange_rate::text, to_char(orders.exchange_rate_date, 'YYYY-MM-DD') AS exchange_rate_date,
-            gifts.id::text AS gift_id, gifts.recipient_notified_at IS NOT NULL AS notified
+            gifts.id::text AS gift_id, gifts.recipient_notified_at IS NOT NULL AS notified, orders.payment_method,
+            (SELECT checkout_url FROM payment_attempts WHERE order_id = orders.id AND status = 'pending'
+              ORDER BY created_at DESC LIMIT 1) AS checkout_url
        FROM orders LEFT JOIN gifts ON gifts.order_id = orders.id
       WHERE orders.id = $1`,
     [id],
@@ -42,5 +45,8 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     exchangeRateDate: row.exchange_rate_date,
     hasGift: Boolean(row.gift_id),
     recipientNotified: Boolean(row.notified),
+    paymentMethod: row.payment_method === "payo" ? "payo" : "chapa",
+    // Where to pay, while waiting for it.
+    ...(row.payment_status === "pending" && row.checkout_url ? { checkoutUrl: row.checkout_url } : {}),
   }, { headers: { "Cache-Control": "no-store" } });
 }

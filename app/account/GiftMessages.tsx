@@ -5,6 +5,7 @@ import { usePreferences } from "../components/Preferences";
 import SongPlayer from "../components/SongPlayer";
 import { musicAudioUrl } from "../lib/musicCards";
 import type { OrderGift, ShopOrder } from "../lib/shop";
+import MesobLoader from "../components/MesobLoader";
 
 // The sender's gift messages: what their loved ones answered, and what they sent.
 // The recording and the replies also show on each order in My orders.
@@ -69,7 +70,7 @@ const lastActivity = (order: ShopOrder) =>
 /** Gift messages page: every gift sent with a message, newest reply first. */
 export default function GiftMessages({ orders }: { orders: ShopOrder[] | null }) {
   const { t, lang } = usePreferences();
-  if (!orders) return <p className="word-card-empty">{t("Loading your gift messages…")}</p>;
+  if (!orders) return <MesobLoader label={t("Loading your gift messages…")} />;
   const withGift = orders
     .filter((order) => order.gift && order.paymentStatus !== "cancelled")
     .sort((a, b) => lastActivity(b) - lastActivity(a));

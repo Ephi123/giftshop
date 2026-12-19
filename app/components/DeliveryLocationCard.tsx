@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import LocationPicker, { type FoundAddress, type MapPoint } from "./LocationPicker";
+import type { PlaceGuess } from "../lib/placeHelp";
 import { FieldError, FieldHint, SubmitButton, readApiError, useFormValidation } from "./form";
 import { usePreferences } from "./Preferences";
 import { checkDeliveryPlace, cityAt, findCity, type DeliveryCity } from "../lib/deliveryCities";
@@ -79,6 +80,15 @@ export default function DeliveryLocationCard({ giftId }: { giftId: string }) {
       });
     return () => { active = false; };
   }, [giftId]);
+
+  function fillFromWords(place: PlaceGuess) {
+    setFields((current) => ({
+      ...current,
+      addressLine1: place.addressLine.slice(0, limits.addressLine1.max),
+      region: (place.subCity || current.region).slice(0, limits.region.max),
+      city: findCity(cities, place.city)?.name || current.city,
+    }));
+  }
 
   function fillFromMap(found: FoundAddress) {
     setFields((current) => ({
@@ -161,7 +171,7 @@ export default function DeliveryLocationCard({ giftId }: { giftId: string }) {
             setPin(point);
             const city = point && cityAt(cities, point);
             if (city) setFields((current) => ({ ...current, city: city.name }));
-          }} onAddressFound={fillFromMap} />
+          }} onAddressFound={fillFromMap} onPlaceChosen={fillFromWords} />
           <label className="field-label">{t("Street address or landmark")}
             <input value={fields.addressLine1} onChange={(event) => setFields({ ...fields, addressLine1: event.target.value })} maxLength={limits.addressLine1.max} placeholder={t("e.g. Bole, near Edna Mall")} {...form.field("addressLine1", "location")} />
             <FieldError idPrefix="location" name="addressLine1" message={form.errors.addressLine1} />

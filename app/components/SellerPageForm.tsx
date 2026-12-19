@@ -4,9 +4,10 @@ import { type ChangeEvent, type FormEvent, useEffect, useState } from "react";
 import { compressImage } from "../admin/uploadPicture";
 import { tKey } from "../lib/i18n";
 import { sellerLimits, sellerLink, type SellerKind, type SellerPage } from "../lib/sellers";
-import { CharacterCount, Spinner, SubmitButton, readApiError } from "./form";
+import { CharacterCount, SubmitButton, readApiError } from "./form";
 import { usePreferences } from "./Preferences";
 import { SellerHeader } from "./Sellers";
+import MesobLoader from "./MesobLoader";
 
 type OwnPage = SellerPage & { id: string; name: string; type: string };
 
@@ -80,7 +81,7 @@ export default function SellerPageForm({ kind, open }: {
     }
   }
 
-  if (!page) return error ? <p className="portal-error" role="alert">{t(error)}</p> : <div className="orders-empty"><Spinner /><p>{t("Loading…")}</p></div>;
+  if (!page) return error ? <p className="portal-error" role="alert">{t(error)}</p> : <div className="orders-empty"><MesobLoader /></div>;
 
   const picture = (field: "photo" | "cover", add: string, replace: string, remove: string) => (
     <span className="seller-form-picture">

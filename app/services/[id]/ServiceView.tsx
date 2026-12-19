@@ -9,7 +9,7 @@ import { RegularPrice, SaleBadge } from "../../components/SalePrice";
 import { RatingMark, ReviewList } from "../../components/ServiceRating";
 import ShareButton from "../../components/ShareButton";
 import SiteHeader from "../../components/SiteHeader";
-import { Spinner, readApiError } from "../../components/form";
+import { readApiError } from "../../components/form";
 import {
   bookingStorageKey, checkBookingTime, clockLabel, firstBookingDay, lastBookingDay, mapsLink, readBookingDraft, startTimes, weekDays,
   type ServiceBookingDraft, type ServiceDetails,
@@ -21,6 +21,7 @@ import { sellerLink } from "../../lib/sellers";
 import { saleDay } from "../../lib/holidaySale";
 import { readPackageCart } from "../../lib/packages";
 import { usePricing } from "../../lib/usePricing";
+import MesobLoader from "../../components/MesobLoader";
 
 // One service: choose the day, the time, who it's for, and, if they like, gifts its owner
 // offers with it. The rest is the shop's normal checkout.
@@ -122,7 +123,7 @@ export default function ServiceView() {
       <main className="portal-shell">
         <SiteHeader active="services" />
         <div className="orders-empty service-missing">
-          {loadError ? <><h1>{t(loadError)}</h1><a className="button button-dark" href="/services">{t("See all services")} <span>→</span></a></> : <><Spinner /><p>{t("Loading…")}</p></>}
+          {loadError ? <><h1>{t(loadError)}</h1><a className="button button-dark" href="/services">{t("See all services")} <span>→</span></a></> : <MesobLoader />}
         </div>
       </main>
     );

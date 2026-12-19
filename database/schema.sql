@@ -630,7 +630,8 @@ ALTER TABLE user_notifications ADD CONSTRAINT user_notifications_event_type_chec
                         'service_id_flagged', 'shop_rating_low', 'service_rating_low', 'shop_sold_out', 'product_sold_out',
                         'account_status', 'owner_updated', 'product_hidden', 'service_hidden', 'password_reset',
                         'fees_changed', 'rating_hidden', 'admin_access', 'delivery_access', 'shop_page_cleared', 'service_page_cleared',
-                        'package_submitted', 'package_reviewed', 'owner_sale_saved'));
+                        'package_submitted', 'package_reviewed', 'owner_sale_saved',
+                        'support_message', 'support_reply', 'dealer_applied', 'dealer_decided', 'dealer_sale', 'dealer_withdrawal_requested'));
 -- Off once the customer uses the "stop sale emails" link.
 ALTER TABLE customer_profiles ADD COLUMN IF NOT EXISTS sale_emails boolean NOT NULL DEFAULT true;
 -- When customers were told about the sale; empty again when its name, percent or dates change.
@@ -1104,3 +1105,127 @@ INSERT INTO music_categories (id, name, name_am, sort_order)
   ON CONFLICT DO NOTHING;
 UPDATE music_cards SET category_id = word_card_id, word_card_id = NULL
  WHERE word_card_id IN (SELECT id FROM music_categories);
+
+-- Migration 042
+-- How a customer pays: Payo (telebirr or a bank transfer, in Ethiopia) or Chapa. Paying by Chapa
+-- in Ethiopia adds Chapa's transaction fee, which the admin sets (Admin → Charges & shipping).
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method text CHECK (payment_method IN ('payo', 'chapa'));
+-- Birr added for the payment (Chapa's fee); part of what the customer pays, not of the shop's sales.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_fee numeric(12, 2) NOT NULL DEFAULT 0 CHECK (payment_fee >= 0);
+UPDATE orders SET payment_method = 'chapa'
+ WHERE payment_method IS NULL AND EXISTS (SELECT 1 FROM payment_attempts WHERE payment_attempts.order_id = orders.id);
+-- Payo's own id for the order (its webhook names it).
+ALTER TABLE payment_attempts ADD COLUMN IF NOT EXISTS provider_order_id text;
+CREATE UNIQUE INDEX IF NOT EXISTS payment_attempts_provider_order_idx
+  ON payment_attempts(provider, provider_order_id) WHERE provider_order_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS payment_settings (
+  -- One row only.
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  chapa_local_fee_percent numeric(5, 2) NOT NULL DEFAULT 3.5 CHECK (chapa_local_fee_percent BETWEEN 0 AND 10),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO payment_settings (id) VALUES (true) ON CONFLICT DO NOTHING;
+
+-- Migration 043
+-- Customer support: customers (and owners and delivery people) write to Mesob; the support team
+-- (full admins and admins given "Customer support") answer. One conversation per question.
+CREATE TABLE IF NOT EXISTS support_conversations (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  customer_id uuid NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  subject text NOT NULL CHECK (char_length(btrim(subject)) BETWEEN 2 AND 120),
+  -- The order it is about, if any.
+  order_id uuid REFERENCES orders(id) ON DELETE SET NULL,
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
+  -- Who on the team is answering it; nobody yet when NULL.
+  assigned_to uuid REFERENCES app_users(id) ON DELETE SET NULL,
+  -- Whose turn it is: the team's after the customer writes, the customer's after an answer.
+  waiting_on text NOT NULL DEFAULT 'support' CHECK (waiting_on IN ('support', 'customer')),
+  customer_read_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  -- The last message.
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS support_conversations_queue_idx ON support_conversations(status, waiting_on, updated_at DESC);
+CREATE INDEX IF NOT EXISTS support_conversations_customer_idx ON support_conversations(customer_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS support_conversations_assigned_idx ON support_conversations(assigned_to, status);
+CREATE TABLE IF NOT EXISTS support_messages (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  conversation_id uuid NOT NULL REFERENCES support_conversations(id) ON DELETE CASCADE,
+  sender_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
+  from_support boolean NOT NULL,
+  body text NOT NULL CHECK (char_length(btrim(body)) BETWEEN 1 AND 2000),
+  -- The moment it was written (not the transaction's start), so the order is exact.
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX IF NOT EXISTS support_messages_conversation_idx ON support_messages(conversation_id, created_at);
+
+-- Dealers and promo codes (migration 044).
+-- A dealer (approved by the admin) shares products with their code; an order bought with it gives
+-- the dealer part of Mesob's service charge, part of the price of Mesob's own products (both
+-- percents set by the admin), and part of each owner's products (the percent that owner chose,
+-- taken from what the owner earns). Promo codes from Mesob, a shop owner or a service owner take a
+-- percent off: Mesob's off the whole bag (Mesob pays), an owner's off only their items (they pay).
+CREATE TABLE IF NOT EXISTS dealer_profiles (
+  user_id uuid PRIMARY KEY REFERENCES app_users(id) ON DELETE CASCADE,
+  code text NOT NULL UNIQUE CHECK (code ~ '^[A-Z0-9]{4,12}$'),
+  status text NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'approved', 'refused', 'stopped')),
+  how_share text NOT NULL CHECK (char_length(how_share) BETWEEN 10 AND 500),
+  note text,
+  applied_at timestamptz NOT NULL DEFAULT now(),
+  decided_at timestamptz,
+  decided_by uuid REFERENCES app_users(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS dealer_profiles_status_idx ON dealer_profiles(status, applied_at);
+CREATE TABLE IF NOT EXISTS dealer_settings (
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  service_percent numeric(5, 2) NOT NULL DEFAULT 10 CHECK (service_percent BETWEEN 0 AND 100),
+  product_percent numeric(5, 2) NOT NULL DEFAULT 3 CHECK (product_percent BETWEEN 0 AND 50),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO dealer_settings (id) VALUES (true) ON CONFLICT (id) DO NOTHING;
+ALTER TABLE shop_owner_profiles ADD COLUMN IF NOT EXISTS dealer_percent numeric(5, 2) NOT NULL DEFAULT 0 CHECK (dealer_percent BETWEEN 0 AND 50);
+ALTER TABLE service_owner_profiles ADD COLUMN IF NOT EXISTS dealer_percent numeric(5, 2) NOT NULL DEFAULT 0 CHECK (dealer_percent BETWEEN 0 AND 50);
+CREATE TABLE IF NOT EXISTS promo_codes (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  code text NOT NULL UNIQUE CHECK (code ~ '^[A-Z0-9]{4,16}$'),
+  owner_kind text NOT NULL CHECK (owner_kind IN ('mesob', 'shop', 'service')),
+  owner_id uuid REFERENCES app_users(id) ON DELETE CASCADE,
+  percent integer NOT NULL CHECK (percent BETWEEN 1 AND 90),
+  max_uses integer CHECK (max_uses > 0),
+  ends_on date,
+  active boolean NOT NULL DEFAULT true,
+  created_by uuid REFERENCES app_users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT promo_codes_owner CHECK ((owner_kind = 'mesob') = (owner_id IS NULL))
+);
+CREATE INDEX IF NOT EXISTS promo_codes_owner_idx ON promo_codes(owner_kind, owner_id);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS promo_code_id uuid REFERENCES promo_codes(id) ON DELETE SET NULL;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS promo_code text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS promo_percent integer;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS promo_discount numeric(12, 2) NOT NULL DEFAULT 0 CHECK (promo_discount >= 0);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS promo_owner_kind text CHECK (promo_owner_kind IN ('mesob', 'shop', 'service'));
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS promo_owner_id uuid REFERENCES app_users(id) ON DELETE SET NULL;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS dealer_id uuid REFERENCES app_users(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS orders_dealer_idx ON orders(dealer_id) WHERE dealer_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS orders_promo_idx ON orders(promo_code_id) WHERE promo_code_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS orders_promo_owner_idx ON orders(promo_owner_id) WHERE promo_owner_id IS NOT NULL;
+-- What a dealer earns from one order, and who gives it (owner_id; NULL: Mesob).
+CREATE TABLE IF NOT EXISTS dealer_earnings (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id uuid NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  dealer_id uuid NOT NULL REFERENCES app_users(id) ON DELETE RESTRICT,
+  source text NOT NULL CHECK (source IN ('service_charge', 'mesob', 'shop', 'service')),
+  owner_id uuid REFERENCES app_users(id) ON DELETE RESTRICT,
+  base numeric(12, 2) NOT NULL CHECK (base >= 0),
+  percent numeric(5, 2) NOT NULL,
+  amount numeric(12, 2) NOT NULL CHECK (amount > 0),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS dealer_earnings_dealer_idx ON dealer_earnings(dealer_id, created_at);
+CREATE INDEX IF NOT EXISTS dealer_earnings_owner_idx ON dealer_earnings(owner_id) WHERE owner_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS dealer_earnings_order_idx ON dealer_earnings(order_id);
+-- Dealers withdraw what they earned like owners do.
+ALTER TABLE shop_withdrawals DROP CONSTRAINT IF EXISTS shop_withdrawals_kind_check;
+ALTER TABLE shop_withdrawals ADD CONSTRAINT shop_withdrawals_kind_check CHECK (kind IN ('shop', 'service', 'dealer'));
+ALTER TABLE withdrawal_codes DROP CONSTRAINT IF EXISTS withdrawal_codes_kind_check;
+ALTER TABLE withdrawal_codes ADD CONSTRAINT withdrawal_codes_kind_check CHECK (kind IN ('shop', 'service', 'dealer'));

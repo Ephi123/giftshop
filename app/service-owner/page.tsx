@@ -5,7 +5,7 @@ import { useSession } from "next-auth/react";
 import { usePreferences } from "../components/Preferences";
 import { Stars, RatingMark } from "../components/ServiceRating";
 import SiteHeader from "../components/SiteHeader";
-import { Spinner, readApiError } from "../components/form";
+import { readApiError } from "../components/form";
 import { bookingTime, clockLabel, type OwnerBooking, type OwnerService } from "../lib/services";
 import { salePrice } from "../lib/holidaySale";
 import { formatPrice } from "../lib/shop";
@@ -19,6 +19,7 @@ import OwnerSaleForm from "../components/OwnerSaleForm";
 import type { OwnerSaleState } from "../lib/ownSale";
 import ServiceForm from "./ServiceForm";
 import { notificationLink, notificationPlace } from "../lib/notificationLinks";
+import MesobLoader from "../components/MesobLoader";
 
 // The service owner's dashboard: their bookings, their services and packages, their sale, and
 // their papers (business licence and national ID), which Mesob checks before they can add services.
@@ -121,7 +122,7 @@ export default function ServiceOwnerPage() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  if (status === "loading") return <main className="portal-shell"><p className="eyebrow">{t("Loading…")}</p></main>;
+  if (status === "loading") return <main className="portal-shell page-loading"><MesobLoader page /></main>;
   const waiting = bookings.filter((booking) => booking.status === "booked").reverse();
   const done = bookings.filter((booking) => booking.status === "done");
   const services = dashboard?.services || [];
@@ -155,7 +156,7 @@ export default function ServiceOwnerPage() {
           )}
         </section>
       ) : dashboard === null || policy === null ? (
-        !error && <div className="orders-empty"><Spinner /><p>{t("Loading…")}</p></div>
+        !error && <div className="orders-empty"><MesobLoader /></div>
       ) : policy.agreedVersion !== policy.version ? (
         <section className="account-content">
           <AgreeToPolicy address="/api/service-owner/policy" again={Boolean(policy.agreedVersion)} onAgreed={() => { setTab("papers"); void refresh().catch(() => undefined); }} />

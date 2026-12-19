@@ -24,6 +24,9 @@ export const adminEventAreas: Record<string, readonly AdminArea[]> = {
   documents_submitted: ["shops", "services"],
   withdrawal_requested: ["shops", "services"],
   owner_reported: ["reports"],
+  support_message: ["support"],
+  dealer_applied: ["dealers"],
+  dealer_withdrawal_requested: ["dealers"],
 };
 
 /** The kinds of admin news an admin may not see, given what they may do. */

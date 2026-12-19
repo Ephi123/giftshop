@@ -1,5 +1,37 @@
 # Changes — Music cards: songs with lyrics to send with a gift
 
+- **Tilet instead of the flag stripe:** the green-yellow-red stripes (under the active menu item, the
+  band at the top of the home and product pages, and the small marks on product pages) are now Mesob's
+  woven tilet border, the same pattern as the holiday sale banner. A sale's own look doesn't change them.
+- **Gemini helper on the Help page:** a new message starts with "Ask Mesob's helper". Google Gemini
+  answers easy questions (where is my order, delivery cities and fee, how to pay, gift messages) from
+  Mesob's own facts and the customer's last 5 orders (number, status and payment only). Refunds,
+  problems, complaints and anything it doesn't know go to the support team: "Talk to the support team"
+  opens the message form with the question, a subject and the order filled in. Customers can skip
+  the helper at any time. 8 questions a person in 10 minutes; nothing is saved. /api/support/helper.
+- **Customer support (Help):** a Help link in the menu opens /support, where signed-in customers
+  (and shop or service owners) write to the Mesob team, optionally about one of their orders, and
+  answer back in the same conversation; at most 5 new conversations a day. Admin → Support is the
+  team inbox: Waiting for an answer, Mine, All open, Closed, search, the customer's latest orders,
+  Take it / Answered by and Close. Admins given the new "Customer support" part in Users are the team
+  (any number of them; full admins too). The team is told when a customer writes, and the customer
+  gets a notification, an email and a Telegram message when the team answers. Migration 043.
+- **Say the delivery place in your own words:** the map's search box at checkout (and on the gift
+  recipient's page) takes a description in English or Amharic, like "behind Edna Mall, the yellow
+  building". Google Gemini gives a few "Did you mean…?" readings; the customer picks one, the pin is
+  put where OpenStreetMap finds that place (or near it, marked "check the pin"), and the street and
+  sub-city are filled in their words. Places outside the delivery cities aren't offered, and the
+  usual map results still show below. /api/place-help, with Gemini's limits per person.
+- **Payo for customers in Ethiopia, Chapa as a choice:** customers in Ethiopia pay with Payo by
+  default (telebirr or a bank transfer into Mesob's account, no fee). They can choose Chapa instead
+  for other wallets, banks or a card; Chapa's transaction fee (Admin → Charges & shipping, at first
+  3.5%) is then added and shown before they pay. Customers abroad pay with Chapa in US dollars, with
+  nothing added. Where a customer is comes from the visitor's country the host adds to each request.
+  Payo opens in a new tab and the shop's page waits for Payo's signed approval
+  (/api/payments/payo/webhook). A payment that arrives after its order expired tells the admin to
+  refund it. Set PAYO_API_KEY to turn Payo on. Migration 042.
+- **Mesob loading screen:** while a page or its list loads, the Mesob logo opens and closes its lid
+  (app/components/MesobLoader.tsx, app/loading.tsx) in place of the small spinner and "Loading…".
 - **Shops' own sales, and who shows at the top of the home page:** shop owners can put all or some of
   their products and packages on sale (My shop → Sale), as service owners already could. The prices and
   their own page change right away. Nothing shows at the top of the home page until the admin picks

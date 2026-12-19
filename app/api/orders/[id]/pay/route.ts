@@ -1,18 +1,17 @@
 import { NextResponse } from "next/server";
 import { requireRoles } from "../../../../lib/server/access";
-import { chapaConfigured } from "../../../../lib/server/chapa";
 import { ensureSchema, getDb } from "../../../../lib/server/db";
-import { refreshOrderPayment, siteOrigin, startChapaPayment } from "../../../../lib/server/payments";
+import { onlinePaymentConfigured, refreshOrderPayment, siteOrigin, startOrderPayment } from "../../../../lib/server/payments";
 import { pricingFor } from "../../../../lib/server/pricing";
 
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// "Pay now" for an order whose payment wasn't finished: a fresh Chapa checkout
-// at today's price in the buyer's currency.
+// "Pay now" for an order whose payment wasn't finished: a fresh checkout the way it was placed
+// (Payo in birr, or Chapa at today's price in the buyer's currency).
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const access = await requireRoles("customer");
   if (!access.ok) return access.response;
-  if (!chapaConfigured()) return NextResponse.json({ error: "Online payment isn't available right now." }, { status: 503 });
+  if (!onlinePaymentConfigured()) return NextResponse.json({ error: "Online payment isn't available right now." }, { status: 503 });
   const { id } = await context.params;
   if (!idPattern.test(id)) return NextResponse.json({ error: "Order not found." }, { status: 404 });
   await ensureSchema();
@@ -31,8 +30,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   }
   if (current !== "pending") return NextResponse.json({ error: "This order doesn't need online payment." }, { status: 409 });
   try {
-    const checkoutUrl = await startChapaPayment(id, await pricingFor(request.headers), origin);
-    return NextResponse.json({ checkoutUrl });
+    const { method, checkoutUrl } = await startOrderPayment(id, await pricingFor(request.headers), origin);
+    return NextResponse.json({ checkoutUrl, method });
   } catch (error) {
     console.error("[mesbo] Pay-again failed:", error instanceof Error ? error.message : error);
     return NextResponse.json({ error: "We couldn't open the payment page. Please try again in a moment." }, { status: 502 });

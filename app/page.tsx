@@ -12,6 +12,7 @@ import SiteHeader from "./components/SiteHeader";
 import MessageRecorder from "./components/MessageRecorder";
 import { usePreferences } from "./components/Preferences";
 import { usePricing } from "./lib/usePricing";
+import { isLocalBuyer, paymentFee, paymentMethodNames, type PaymentMethod } from "./lib/paymentMethods";
 import { DEFAULT_WORD_CARDS, isWordCard, type WordCard } from "./lib/wordCards";
 import { categoryName, isMusicCard, musicAudioUrl, plainLyrics, type MusicCard, type MusicCategory } from "./lib/musicCards";
 import ProductCard from "./components/ProductCard";
@@ -37,6 +38,7 @@ import {
 } from "./lib/shop";
 import type { CartState, CustomerAccount, DeliveryAddress, DeliveryTextField, Product } from "./lib/shop";
 import LocationPicker, { type FoundAddress, type MapPoint } from "./components/LocationPicker";
+import type { PlaceGuess } from "./lib/placeHelp";
 import { formatQuantity, lineTotal, quantityStep, roundQuantity, soldByKg } from "./lib/units";
 import { describeSale, isPublicSale, type PublicSale } from "./lib/holidaySale";
 import { saleLook } from "./lib/saleTemplates";
@@ -146,6 +148,8 @@ export default function Home() {
   const [formError, setFormError] = useState("");
   const [notice, setNotice] = useState("");
   const [placingOrder, setPlacingOrder] = useState(false);
+  // Payo or Chapa (in Ethiopia); null: the first way this customer can pay.
+  const [payWith, setPayWith] = useState<PaymentMethod | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [mediaPreview, setMediaPreview] = useState("");
   const [notifyRecipient, setNotifyRecipient] = useState(true);
@@ -417,7 +421,12 @@ export default function Home() {
     ? Math.round((bagServiceCharge(Math.round((cartTotal - (booking?.service.price ?? 0)) * 100) / 100, chargeBands.products)
       + (booking ? bagServiceCharge(booking.service.price, chargeBands.services) : 0)) * 100) / 100
     : null;
-  const orderTotal = Math.round((cartTotal + (serviceCharge ?? 0) + (shipping?.fee ?? 0)) * 100) / 100;
+  const beforePaymentFee = Math.round((cartTotal + (serviceCharge ?? 0) + (shipping?.fee ?? 0)) * 100) / 100;
+  // In Ethiopia Payo is the default; choosing Chapa adds its fee. Abroad only Chapa, with no fee added.
+  const payMethod: PaymentMethod | null = payWith && pricing.paymentMethods.includes(payWith) ? payWith : pricing.paymentMethods[0] ?? null;
+  const payFee = paymentFee(beforePaymentFee, payMethod, isLocalBuyer(pricing), pricing.chapaFeePercent);
+  const payName = payMethod ? paymentMethodNames[payMethod] : "";
+  const orderTotal = Math.round((beforePaymentFee + payFee) * 100) / 100;
   const bagEmpty = cartItems.length === 0 && packageCart.length === 0;
 
   function loadShippingRates() {
@@ -689,10 +698,17 @@ export default function Home() {
       setCheckoutError(t("Your message's unlock time has passed. Remove it and attach it again with a new time."));
       return;
     }
-    void submitOrder();
+    // Payo opens in a new tab beside the page that waits for its approval. The tab is opened now,
+    // while the click still counts, or browsers block it.
+    let payoTab: Window | null = null;
+    if (payMethod === "payo") {
+      payoTab = window.open("", "_blank");
+      payoTab?.document.write(`<title>Payo</title><p style="font:16px sans-serif;padding:24px">${t("Opening Payo…")}</p>`);
+    }
+    void submitOrder(payoTab);
   }
 
-  async function submitOrder() {
+  async function submitOrder(payoTab: Window | null = null) {
     setCheckoutError("");
     setPlacingOrder(true);
     try {
@@ -714,16 +730,18 @@ export default function Home() {
           shippingFee: shipping?.fee ?? 0,
           subtotal: cartTotal,
           ...(serviceCharge !== null ? { serviceCharge } : {}),
+          ...(payMethod ? { paymentMethod: payMethod, paymentFee: payFee } : {}),
         }),
       });
       if (!response.ok) {
+        payoTab?.close();
         // The prices may have changed while the checkout was open.
         loadShippingRates();
         void refreshPrices();
         void refreshBooking();
         throw new Error(t(await readApiError(response, "Your order couldn't be placed.")));
       }
-      const order = await response.json() as { id: string; orderNumber: string; giftId?: string; recipientNotified?: boolean; paymentRequired?: boolean; checkoutUrl?: string };
+      const order = await response.json() as { id: string; orderNumber: string; giftId?: string; recipientNotified?: boolean; paymentRequired?: boolean; paymentMethod?: PaymentMethod; checkoutUrl?: string };
       let cartCleared = true;
       try {
         window.localStorage.removeItem(cartStorageKey);
@@ -736,6 +754,16 @@ export default function Home() {
       setPackageCart([]);
       setBooking(null);
       setTextRecipient(true);
+      if (order.paymentRequired && order.checkoutUrl && order.paymentMethod === "payo") {
+        // Payo in the new tab; this page waits for its approval (and has a button if the tab was blocked).
+        if (payoTab) {
+          payoTab.opener = null;
+          payoTab.location.href = order.checkoutUrl;
+        }
+        window.location.assign(`/checkout/complete?order=${encodeURIComponent(order.id)}`);
+        return;
+      }
+      payoTab?.close();
       if (order.paymentRequired && order.checkoutUrl) {
         // Off to Chapa's checkout page; it returns to /checkout/complete.
         window.location.assign(order.checkoutUrl);
@@ -869,6 +897,16 @@ export default function Home() {
   }
 
   // Fill in only the address boxes the customer left empty (or still at their defaults).
+  // The customer chose what they meant in the map's search: their words become the address.
+  function fillAddressFromWords(place: PlaceGuess) {
+    setDelivery((current) => ({
+      ...current,
+      addressLine1: place.addressLine.slice(0, limits.addressLine1.max),
+      region: (place.subCity || current.region).slice(0, limits.region.max),
+      city: (cities && findCity(cities, place.city)?.name) || current.city,
+    }));
+  }
+
   function fillAddressFromMap(found: FoundAddress) {
     setDelivery((current) => ({
       ...current,
@@ -1234,7 +1272,7 @@ export default function Home() {
                     </div>
                   ))}
                 </div>
-                <div className="cart-summary"><div><span>{t("Subtotal")}</span><b>{price(cartTotal)}</b></div>{serviceCharge !== null && serviceCharge > 0 && <div className="cart-service-charge"><span>{t("Mesob service charge")}</span><b>{price(serviceCharge)}</b></div>}{!serviceOnly && shippingRates !== null && (shippingRates.initialPrice > 0 || shippingRates.pricePerKm > 0) && <p className="cart-shipping-note">{shippingRates.pricePerKm > 0 ? t("Shipping is added at checkout: {initial} + {perKm} per km.", { initial: price(shippingRates.initialPrice), perKm: price(shippingRates.pricePerKm) }) : t("Shipping is added at checkout: {initial}.", { initial: price(shippingRates.initialPrice) })}</p>}<p>{customer ? booking ? serviceOnly ? t("Next: who it's for.") : t("Next: who it's for, and your message.") : t("Add their delivery details before placing your order.") : t("Create an account and verify your phone before checkout.")}</p><button type="button" className="button button-dark checkout-button" disabled={(bagEmpty && !booking) || misfits.length > 0} onClick={beginCheckout}>{customer ? booking ? t("Continue") : t("Add delivery details") : t("Sign in to checkout")} <span>↗</span></button><small>{pricing.onlinePayment ? (pricing.currency === "USD" ? t("Pay securely with Chapa in US dollars") : t("Pay securely with Chapa in birr")) : t("Online payment isn\u2019t connected yet")}</small></div>
+                <div className="cart-summary"><div><span>{t("Subtotal")}</span><b>{price(cartTotal)}</b></div>{serviceCharge !== null && serviceCharge > 0 && <div className="cart-service-charge"><span>{t("Mesob service charge")}</span><b>{price(serviceCharge)}</b></div>}{!serviceOnly && shippingRates !== null && (shippingRates.initialPrice > 0 || shippingRates.pricePerKm > 0) && <p className="cart-shipping-note">{shippingRates.pricePerKm > 0 ? t("Shipping is added at checkout: {initial} + {perKm} per km.", { initial: price(shippingRates.initialPrice), perKm: price(shippingRates.pricePerKm) }) : t("Shipping is added at checkout: {initial}.", { initial: price(shippingRates.initialPrice) })}</p>}<p>{customer ? booking ? serviceOnly ? t("Next: who it's for.") : t("Next: who it's for, and your message.") : t("Add their delivery details before placing your order.") : t("Create an account and verify your phone before checkout.")}</p><button type="button" className="button button-dark checkout-button" disabled={(bagEmpty && !booking) || misfits.length > 0} onClick={beginCheckout}>{customer ? booking ? t("Continue") : t("Add delivery details") : t("Sign in to checkout")} <span>↗</span></button><small>{pricing.onlinePayment ? (pricing.paymentMethods[0] === "payo" ? (pricing.paymentMethods.length > 1 ? t("Pay with Payo (telebirr or your bank) or Chapa") : t("Pay with Payo: telebirr or your bank")) : pricing.currency === "USD" ? t("Pay securely with Chapa in US dollars") : t("Pay securely with Chapa in birr")) : t("Online payment isn\u2019t connected yet")}</small></div>
               </>
             )}
           </aside>
@@ -1307,6 +1345,7 @@ export default function Home() {
                       city: (point && cities && cityAt(cities, point)?.name) || current.city,
                     }))}
                     onAddressFound={fillAddressFromMap}
+                    onPlaceChosen={fillAddressFromWords}
                   />
                   {placeProblem?.field === "pin" && <p className="field-error" role="alert">{t(placeProblem.error)}</p>}
                 </div>
@@ -1373,6 +1412,30 @@ export default function Home() {
                 <span>{t("Shipping")}{shipping?.km != null ? ` · ${t("{km} km", { km: shipping.km })}` : ""}</span>
                 <b>{shipping ? (shipping.fee > 0 ? price(shipping.fee) : t("Free")) : pinNeeded ? t("Pin the spot on the map") : t("Loading…")}</b>
               </div>
+              {pricing.paymentMethods.length > 1 && (
+                <fieldset className="pay-methods">
+                  <legend>{t("How do you want to pay?")}</legend>
+                  {pricing.paymentMethods.map((method) => (
+                    <label key={method} className={`pay-method${payMethod === method ? " chosen" : ""}`}>
+                      <input type="radio" name="pay-method" value={method} checked={payMethod === method} onChange={() => setPayWith(method)} />
+                      <span>
+                        <b>{paymentMethodNames[method]}{method === "payo" && <em className="pay-method-tag">{t("No extra fee")}</em>}</b>
+                        <small>{method === "payo"
+                          ? t("telebirr or a bank transfer (CBE, Abyssinia and other banks).")
+                          : pricing.chapaFeePercent > 0
+                            ? t("Other wallets (CBE Birr, M-Pesa…), banks or a card. Chapa adds a {percent}% transaction fee.", { percent: pricing.chapaFeePercent })
+                            : t("Other wallets (CBE Birr, M-Pesa…), banks or a card.")}</small>
+                      </span>
+                    </label>
+                  ))}
+                </fieldset>
+              )}
+              {payFee > 0 && (
+                <div className="checkout-order-total checkout-order-part">
+                  <span>{t("Chapa transaction fee")} · {pricing.chapaFeePercent}%</span>
+                  <b>{price(payFee)}</b>
+                </div>
+              )}
               <div className="checkout-order-total"><span>{pricing.onlinePayment ? t("Total to pay") : t("Total")}</span><b>{shipping && serviceCharge !== null ? price(orderTotal) : "—"}</b></div>
               {pricing.currency === "USD" && (
                 <p className="checkout-currency-note">
@@ -1383,9 +1446,11 @@ export default function Home() {
                 <p className="checkout-currency-note">{t("We couldn't load today's US dollar rate, so this order is priced in birr.")}</p>
               )}
               {checkoutError && <p className="form-error form-error-banner" role="alert">{checkoutError}</p>}
-              <SubmitButton busy={placingOrder} busyLabel={pricing.onlinePayment ? t("Opening secure payment…") : t("Placing your order…")} className="button button-dark place-order-button" arrow="↗">{pricing.onlinePayment ? (shipping && serviceCharge !== null ? t("Pay {amount} with Chapa", { amount: price(orderTotal) }) : t("Pay with Chapa")) : t("Place order")}</SubmitButton>
+              <SubmitButton busy={placingOrder} busyLabel={pricing.onlinePayment ? t("Opening secure payment…") : t("Placing your order…")} className="button button-dark place-order-button" arrow="↗">{pricing.onlinePayment ? (shipping && serviceCharge !== null ? t("Pay {amount} with {provider}", { amount: price(orderTotal), provider: payName }) : t("Pay with {provider}", { provider: payName })) : t("Place order")}</SubmitButton>
               <p className="privacy-note">{pricing.onlinePayment
-                ? pricing.currency === "USD"
+                ? payMethod === "payo"
+                  ? t("Payo opens in a new tab: send the money to Mesob by telebirr or your bank with the reference it shows. Your order is confirmed once Payo approves the payment.")
+                  : pricing.currency === "USD"
                   ? t("You'll finish paying on Chapa's secure page by card. Your order is confirmed once the payment goes through.")
                   : t("You'll finish paying on Chapa's secure page with telebirr, CBE Birr, M-Pesa, a bank or a card. Your order is confirmed once the payment goes through.")
                 : t("Your order, recipient details, and attached message are saved securely. No payment is taken online yet.")}</p>

@@ -1,14 +1,15 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "../../../lib/server/access";
 import { ensureSchema, getDb } from "../../../lib/server/db";
-import { loadBalance } from "../../../lib/server/withdrawals";
+import { loadBalance, type OwnerKind, withdrawalArea } from "../../../lib/server/withdrawals";
 
-// Admin → Withdrawals, shop owners' (?kind=shop) or service owners' (?kind=service): to send
+// Admin → Withdrawals, shop owners' (?kind=shop), service owners' (?kind=service) or dealers' (?kind=dealer): to send
 // (waiting first), and the latest ones answered.
 
 export async function GET(request: Request) {
-  const kind = new URL(request.url).searchParams.get("kind") === "service" ? "service" : "shop";
-  const access = await requireAdmin(kind === "shop" ? "shops" : "services");
+  const asked = new URL(request.url).searchParams.get("kind");
+  const kind: OwnerKind = asked === "service" || asked === "dealer" ? asked : "shop";
+  const access = await requireAdmin(withdrawalArea(kind));
   if (!access.ok) return access.response;
   try {
     await ensureSchema();
@@ -16,7 +17,7 @@ export async function GET(request: Request) {
       `SELECT withdrawals.owner_id::text AS "ownerId", withdrawals.id::text, withdrawals.amount::float8 AS amount, withdrawals.method, withdrawals.account, withdrawals.account_name AS "accountName", withdrawals.status,
               withdrawals.note, withdrawals.transaction_ref AS "transactionRef", (withdrawals.receipt_base64 IS NOT NULL OR withdrawals.receipt_storage_key IS NOT NULL) AS "hasReceipt",
               withdrawals.created_at AS "requestedAt", withdrawals.decided_at AS "decidedAt",
-              COALESCE(shops.business_name, services.business_name) AS "businessName", users.display_name AS "ownerName", profiles.phone_e164 AS "ownerPhone"
+              COALESCE(shops.business_name, services.business_name, users.display_name) AS "businessName", users.display_name AS "ownerName", profiles.phone_e164 AS "ownerPhone"
          FROM shop_withdrawals withdrawals
          LEFT JOIN shop_owner_profiles shops ON shops.user_id = withdrawals.owner_id AND withdrawals.kind = 'shop'
          LEFT JOIN service_owner_profiles services ON services.user_id = withdrawals.owner_id AND withdrawals.kind = 'service'
