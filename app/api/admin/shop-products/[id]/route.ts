@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { notifyUser } from "../../../../lib/server/notify";
 import { isUuid } from "../../../../lib/services";
 import { requireAdmin } from "../../../../lib/server/access";
+import { guardCity } from "../../../../lib/server/adminCities";
 import { getDb } from "../../../../lib/server/db";
 import { reviewShopProduct, syncShown } from "../../../../lib/server/shopOwners";
 
@@ -15,6 +16,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const access = await requireAdmin("shops");
   if (!access.ok) return access.response;
   const { id } = await context.params;
+  const outside = await guardCity(access.session, "product", id);
+  if (outside) return outside;
   const body = await request.json().catch(() => null) as Body | null;
   if (!isUuid(id) || !body) return notFound();
   try {

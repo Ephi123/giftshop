@@ -63,6 +63,8 @@ export async function saveOwnerSale(ownerId: string, kind: SellerKind, sale: Own
       && (["name", "nameAm", "percent", "startsOn", "endsOn"] as const).every((field) => other[field] === sale[field])
       && [...other.itemIds].sort().join() === [...sale.itemIds].sort().join();
     if (!same(before.rows[0])) {
+      // A new or changed sale is news for customers again (from its first day).
+      await client.query(`UPDATE ${sales} SET news_sent_at = NULL WHERE owner_id = $1`, [ownerId]);
       await client.query("DELETE FROM home_sales WHERE owner_id = $1 AND kind = $2", [ownerId, kind]);
       await client.query(
         `INSERT INTO user_notifications (recipient_role, event_type, message)

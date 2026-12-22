@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { notifyUser } from "../../../../lib/server/notify";
 import { isUuid } from "../../../../lib/services";
 import { requireAdmin } from "../../../../lib/server/access";
+import { guardCity } from "../../../../lib/server/adminCities";
 import { getDb } from "../../../../lib/server/db";
 
 /** Hides a rating (by its booking) from customers, or shows it again. A hidden one doesn't count. */
@@ -9,6 +10,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const access = await requireAdmin("services");
   if (!access.ok) return access.response;
   const { id } = await context.params;
+  const outside = await guardCity(access.session, "serviceReview", id);
+  if (outside) return outside;
   const body = await request.json().catch(() => null) as { hidden?: unknown } | null;
   if (!isUuid(id) || typeof body?.hidden !== "boolean") return NextResponse.json({ error: "Rating not found." }, { status: 404 });
   try {

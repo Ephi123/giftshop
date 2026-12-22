@@ -72,8 +72,16 @@ export function PreferencesProvider({ initialLang, children }: { initialLang: La
 
 export function usePreferences(): Preferences {
   const value = useContext(PreferencesContext);
+  const words = useContext(WordsContext);
   if (!value) throw new Error("usePreferences must be used inside PreferencesProvider.");
-  return value;
+  return words ? { ...value, t: words } : value;
+}
+
+// The home page's event look can change any of its fixed words: everything inside <LookWords>
+// translates with it.
+const WordsContext = createContext<Translate | null>(null);
+export function LookWords({ t, children }: { t: Translate; children: ReactNode }) {
+  return <WordsContext.Provider value={t}>{children}</WordsContext.Provider>;
 }
 
 /** Shorthand for the translate function. */

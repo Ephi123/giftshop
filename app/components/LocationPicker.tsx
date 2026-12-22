@@ -2,7 +2,7 @@
 
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef, useState } from "react";
-import type { Map as LeafletMap, Marker } from "leaflet";
+import type { Circle, Map as LeafletMap, Marker } from "leaflet";
 import { usePreferences } from "./Preferences";
 import { placeTextLimits, type PlaceGuess } from "../lib/placeHelp";
 
@@ -21,7 +21,28 @@ type Props = {
    * means, and the reading they choose is handed here (to fill the address) before its pin is placed.
    */
   onPlaceChosen?: (place: PlaceGuess) => void;
+  /** The delivery city chosen: the map goes there, shows how far it reaches, and searches inside it. */
+  area?: MapArea | null;
 };
+
+/** A delivery city's circle: its middle and how far deliveries go. */
+export type MapArea = MapPoint & { radiusKm: number };
+
+// Two free maps, both without a key: OpenStreetMap (street and place names in Amharic and English;
+// Ethiopia is mapped there best) and Esri's satellite photos with names on top, for finding the
+// exact house where streets have no names. The customer switches between them on the map.
+const STREET_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+const STREET_CREDIT = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>';
+const PHOTO_TILES = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+const PHOTO_NAMES = "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}";
+const PHOTO_CREDIT = 'Satellite &copy; <a href="https://www.esri.com" target="_blank" rel="noreferrer">Esri</a>, Maxar, Earthstar Geographics';
+
+/** Nominatim's viewbox (west, north, east, south) around a city's circle. */
+function viewbox(area: MapArea) {
+  const dLat = area.radiusKm / 111;
+  const dLng = area.radiusKm / (111 * Math.max(0.2, Math.cos((area.latitude * Math.PI) / 180)));
+  return [area.longitude - dLng, area.latitude + dLat, area.longitude + dLng, area.latitude - dLat].map((value) => value.toFixed(4)).join(",");
+}
 
 // Addis Ababa, where most deliveries go.
 const DEFAULT_CENTER: [number, number] = [9.0108, 38.7613];
@@ -58,8 +79,8 @@ async function lookUpAddress(point: MapPoint, lang: string, signal: AbortSignal)
 export type PlaceResult = MapPoint & { name: string; detail: string };
 
 /** Finds places by name (OpenStreetMap / Nominatim), in Ethiopia first, then anywhere. */
-async function searchPlaces(query: string, lang: string, signal: AbortSignal): Promise<PlaceResult[]> {
-  const run = async (inEthiopia: boolean) => {
+async function searchPlaces(query: string, lang: string, signal: AbortSignal, area?: MapArea | null): Promise<PlaceResult[]> {
+  const run = async (inEthiopia: boolean, inCity = false) => {
     const url = new URL("https://nominatim.openstreetmap.org/search");
     url.search = new URLSearchParams({
       q: query,
@@ -68,6 +89,7 @@ async function searchPlaces(query: string, lang: string, signal: AbortSignal): P
       addressdetails: "0",
       "accept-language": lang === "am" ? "am,en" : "en",
       ...(inEthiopia ? { countrycodes: "et" } : {}),
+      ...(inCity && area ? { viewbox: viewbox(area), bounded: "1" } : {}),
     }).toString();
     const response = await fetch(url, { signal });
     if (!response.ok) throw new Error("search failed");
@@ -90,15 +112,24 @@ async function searchPlaces(query: string, lang: string, signal: AbortSignal): P
       return true;
     });
   };
+  // In the chosen city first, then anywhere in Ethiopia, then anywhere.
+  if (area) {
+    const inCity = await run(true, true);
+    if (inCity.length) return inCity;
+  }
   const local = await run(true);
   return local.length ? local : run(false);
 }
 
-export default function LocationPicker({ value, onChange, onAddressFound, onPlaceChosen }: Props) {
+export default function LocationPicker({ value, onChange, onAddressFound, onPlaceChosen, area = null }: Props) {
   const { t, lang } = usePreferences();
   const element = useRef<HTMLDivElement>(null);
   const map = useRef<LeafletMap | null>(null);
   const marker = useRef<Marker | null>(null);
+  const circle = useRef<Circle | null>(null);
+  const leaflet = useRef<typeof import("leaflet") | null>(null);
+  const areaRef = useRef(area);
+  areaRef.current = area;
   const placePin = useRef<(point: MapPoint, zoom?: boolean) => void>(() => undefined);
   const lookup = useRef<AbortController | null>(null);
   const [ready, setReady] = useState(false);
@@ -125,12 +156,19 @@ export default function LocationPicker({ value, onChange, onAddressFound, onPlac
     (async () => {
       const L = (await import("leaflet")).default;
       if (cancelled || !element.current || map.current) return;
-      const start = value ? [value.latitude, value.longitude] as [number, number] : DEFAULT_CENTER;
-      const created = L.map(element.current, { center: start, zoom: value ? PIN_ZOOM : DEFAULT_ZOOM, scrollWheelZoom: false });
-      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        maxZoom: 19,
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>',
-      }).addTo(created);
+      const start = value ? [value.latitude, value.longitude] as [number, number]
+        : area ? [area.latitude, area.longitude] as [number, number] : DEFAULT_CENTER;
+      const created = L.map(element.current, { center: start, zoom: value ? PIN_ZOOM : DEFAULT_ZOOM, scrollWheelZoom: false, maxZoom: 19 });
+      leaflet.current = L;
+      const streets = L.tileLayer(STREET_TILES, { maxZoom: 19, attribution: STREET_CREDIT });
+      const photos = L.layerGroup([
+        L.tileLayer(PHOTO_TILES, { maxZoom: 19, maxNativeZoom: 18, attribution: PHOTO_CREDIT }),
+        L.tileLayer(PHOTO_NAMES, { maxZoom: 19, maxNativeZoom: 18 }),
+      ]);
+      streets.addTo(created);
+      // Dark mode darkens the street map; satellite photos stay as they are.
+      created.on("baselayerchange", (event) => created.getContainer().classList.toggle("satellite", event.layer === photos));
+      L.control.layers({ [callbacks.current.lang === "am" ? "ካርታ" : "Map"]: streets, [callbacks.current.lang === "am" ? "ሳተላይት" : "Satellite"]: photos }, undefined, { position: "topright", collapsed: false }).addTo(created);
       const icon = L.divIcon({ className: "location-pin", html: "<span></span>", iconSize: [30, 40], iconAnchor: [15, 38] });
 
       placePin.current = (point, zoom = false) => {
@@ -164,6 +202,25 @@ export default function LocationPicker({ value, onChange, onAddressFound, onPlac
     // The map is created once; later pins are placed through placePin.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // A city chosen: show how far it reaches, and go there unless the pin is already inside it.
+  const areaKey = area ? `${area.latitude},${area.longitude},${area.radiusKm}` : "";
+  useEffect(() => {
+    const L = leaflet.current;
+    const shown = map.current;
+    if (!ready || !L || !shown) return;
+    circle.current?.remove();
+    circle.current = null;
+    if (!area) return;
+    circle.current = L.circle([area.latitude, area.longitude], {
+      radius: area.radiusKm * 1000, color: "#1f6b43", weight: 1.5, opacity: 0.6, fillOpacity: 0.04, interactive: false,
+    }).addTo(shown);
+    const pin = marker.current?.getLatLng();
+    const inside = pin && shown.distance(pin, [area.latitude, area.longitude]) <= area.radiusKm * 1000;
+    if (!inside) shown.setView([area.latitude, area.longitude], area.radiusKm > 30 ? 11 : 12);
+    // areaKey stands for area.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, areaKey]);
 
   function choose(point: MapPoint, zoom = false) {
     placePin.current(point, zoom);
@@ -203,7 +260,7 @@ export default function LocationPicker({ value, onChange, onAddressFound, onPlac
         setMessage(t("No places found for \"{query}\". Try another name, or zoom in and tap the map.", { query: text }));
       }
     };
-    searchPlaces(text, lang, controller.signal)
+    searchPlaces(text, lang, controller.signal, areaRef.current)
       .then((places) => {
         if (controller.signal.aborted) return;
         mapPlaces = places;

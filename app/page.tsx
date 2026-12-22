@@ -3,6 +3,7 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { QRCodeSVG } from "qrcode.react";
+import { qrLogo } from "./components/qrLogo";
 import { translator } from "./lib/i18n";
 import HeroBestSellers from "./components/HeroBestSellers";
 import type { GiftRecord } from "./lib/gifts";
@@ -10,9 +11,11 @@ import HomeSales from "./components/HomeSales";
 import SaleSlides from "./components/SaleSlides";
 import SiteHeader from "./components/SiteHeader";
 import MessageRecorder from "./components/MessageRecorder";
-import { usePreferences } from "./components/Preferences";
+import { usePreferences, LookWords } from "./components/Preferences";
 import { usePricing } from "./lib/usePricing";
 import { isLocalBuyer, paymentFee, paymentMethodNames, type PaymentMethod } from "./lib/paymentMethods";
+import CheckoutCodes from "./components/CheckoutCodes";
+import { type BagLine, type DealerCheck, type PromoCheck, promoDiscount } from "./lib/dealers";
 import { DEFAULT_WORD_CARDS, isWordCard, type WordCard } from "./lib/wordCards";
 import { categoryName, isMusicCard, musicAudioUrl, plainLyrics, type MusicCard, type MusicCategory } from "./lib/musicCards";
 import ProductCard from "./components/ProductCard";
@@ -35,22 +38,26 @@ import {
   ProductStockLimitError,
   readCart,
   sortProductsByNewest,
+  priceFor,
+  roomInBag,
 } from "./lib/shop";
 import type { CartState, CustomerAccount, DeliveryAddress, DeliveryTextField, Product } from "./lib/shop";
 import LocationPicker, { type FoundAddress, type MapPoint } from "./components/LocationPicker";
 import type { PlaceGuess } from "./lib/placeHelp";
-import { formatQuantity, lineTotal, quantityStep, roundQuantity, soldByKg } from "./lib/units";
+import { formatQuantity, lineTotal, priceUnitLabel, quantityStep, roundQuantity, soldByAmount } from "./lib/units";
 import { describeSale, isPublicSale, type PublicSale } from "./lib/holidaySale";
 import { saleLook } from "./lib/saleTemplates";
-import { isShippingRates, quoteShipping, shippingNeedsPin, type ShippingRates } from "./lib/shipping";
+import { isShippingRates, parcelSizes, quoteShipping, rateFor, shippingNeedsPin, type ShippingItem, type ShippingRates } from "./lib/shipping";
 import { bagServiceCharge, type ShopFees } from "./lib/shopOwners";
 import GiftFinder from "./components/GiftFinder";
 import DateField from "./components/DateField";
 import PackagesSection from "./components/PackagesSection";
 import ServicesSection from "./components/ServicesSection";
-import { checkDeliveryPlace, cityAt, findCity, type DeliveryCity } from "./lib/deliveryCities";
+import { checkOrderPlace, cityAt, findCity, type DeliveryCity } from "./lib/deliveryCities";
 import { showMoment } from "./lib/ethiopianCalendar";
+import { checkLook, homeImageSlots, type HomeImageSlot, type HomeLook, lookCss, type LookPreviewMessage, lookTranslator } from "./lib/homeLook";
 import { bookingStorageKey, bookingTime, checkBookingTime, ethiopiaTime, readBookingDraft, type Service, type ServiceBookingDraft } from "./lib/services";
+import { NearMeBar, useNearMe } from "./components/NearMe";
 import { addToPackageCart, packageCartStorageKey, packageOrderRequest, readPackageCart, repricePackageCart, savePackageCart, type PackageCartEntry, type ShopPackage } from "./lib/packages";
 const emptyDelivery: DeliveryAddress = {
   recipientName: "",
@@ -76,6 +83,9 @@ function unlockPreset(kind: "soon" | "tomorrow" | "weekend"): string {
   date.setHours(10, 0, 0, 0);
   return localDateTimeValue(date);
 }
+
+/** The city list's choice for a town outside the delivery cities (customers abroad only). */
+const otherTownValue = "__other_town";
 
 const PRODUCTS_PER_PAGE = 12;
 
@@ -110,7 +120,38 @@ function localDateTimeValue(date: Date) {
 
 export default function Home() {
   const { data: session } = useSession();
-  const { t, lang, calendar } = usePreferences();
+  const { t: builtInT, lang, calendar } = usePreferences();
+  // The event look chosen in Admin → Home page (words, pictures, colours), or null for the built-in
+  // one. Inside Admin's preview frame, the look being edited is sent here instead (not saved).
+  const [look, setLook] = useState<HomeLook | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const t = useMemo(() => lookTranslator(builtInT, look?.texts, lang), [builtInT, look, lang]);
+  const lookImage = (slot: HomeImageSlot) => look?.images[slot]?.url || homeImageSlots.find((item) => item.id === slot)!.fallback;
+  const lookImageAlt = (slot: HomeImageSlot, builtIn: string) => {
+    const chosen = look?.images[slot];
+    return chosen ? (lang === "am" && chosen.alt.am) || chosen.alt.en : builtIn;
+  };
+  useEffect(() => {
+    const inPreview = window.parent !== window && new URL(window.location.href).searchParams.get("look-preview") === "1";
+    if (!inPreview) {
+      fetch("/api/home-look", { cache: "no-store" })
+        .then((response) => (response.ok ? response.json() : null))
+        .then((value: { look?: unknown } | null) => { if (value?.look) { const checked = checkLook(value.look); if ("look" in checked) setLook(checked.look); } })
+        .catch(() => undefined);
+      return;
+    }
+    setPreviewing(true);
+    const listen = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.source !== window.parent) return;
+      const message = event.data as Partial<LookPreviewMessage>;
+      if (message?.type !== "mesob-home-look") return;
+      const checked = checkLook(message.look);
+      if ("look" in checked) setLook(checked.look);
+    };
+    window.addEventListener("message", listen);
+    window.parent.postMessage({ type: "mesob-home-look-ready" }, window.location.origin);
+    return () => window.removeEventListener("message", listen);
+  }, []);
   const [products, setProducts] = useState<Product[]>([]);
   const [activeCategory, setActiveCategory] = useState("Everything");
   const [onlySale, setOnlySale] = useState(false);
@@ -150,6 +191,8 @@ export default function Home() {
   const [placingOrder, setPlacingOrder] = useState(false);
   // Payo or Chapa (in Ethiopia); null: the first way this customer can pay.
   const [payWith, setPayWith] = useState<PaymentMethod | null>(null);
+  const [promo, setPromo] = useState<PromoCheck | null>(null);
+  const [dealer, setDealer] = useState<DealerCheck | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [mediaPreview, setMediaPreview] = useState("");
   const [notifyRecipient, setNotifyRecipient] = useState(true);
@@ -166,13 +209,17 @@ export default function Home() {
   } : delivery), [delivery, booking]);
   // Where Mesob delivers now; null until loaded (the server checks again).
   const [cities, setCities] = useState<DeliveryCity[] | null>(null);
-  const place = !booking && cities?.length ? checkDeliveryPlace(cities, delivery.city, typeof delivery.latitude === "number" && typeof delivery.longitude === "number"
-    ? { latitude: delivery.latitude, longitude: delivery.longitude } : null) : null;
+  // Customers abroad may also send to a town outside the delivery cities, priced by the km.
+  const abroad = Boolean(pricing.country && pricing.country !== "ET");
+  const [otherTown, setOtherTown] = useState(false);
+  const elsewhere = abroad && otherTown && !(cities && findCity(cities, delivery.city));
+  const place = !booking && cities?.length ? checkOrderPlace(cities, delivery.city, typeof delivery.latitude === "number" && typeof delivery.longitude === "number"
+    ? { latitude: delivery.latitude, longitude: delivery.longitude } : null, abroad) : null;
   const placeProblem = place && "error" in place ? place : null;
   // The only city there is needs no choosing.
   useEffect(() => {
-    if (cities?.length === 1 && !findCity(cities, delivery.city)) setDelivery((current) => ({ ...current, city: cities[0].name }));
-  }, [cities, delivery.city]);
+    if (cities?.length === 1 && !otherTown && !findCity(cities, delivery.city)) setDelivery((current) => ({ ...current, city: cities[0].name }));
+  }, [cities, delivery.city, otherTown]);
   const deliveryForm = useFormValidation(orderDelivery, validateDelivery);
   // A song picked from the music cards; with one, the recording is optional.
   const [selectedSong, setSelectedSong] = useState<MusicCard | null>(null);
@@ -344,6 +391,8 @@ export default function Home() {
   const saleOnly = onlySale && anyOnSale;
   const searchWords = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const filtering = searchWords.length > 0 || priceBand !== "any" || saleOnly || activeCategory !== "Everything";
+  const near = useNearMe();
+  const nearRank = (product: Product) => !near || !product.sellerId ? 1 : product.sellerCityId === near.cityId ? 0 : 2;
   const visibleProducts = useMemo(
     () => {
       const band = PRICE_BANDS.find((option) => option.key === priceBand) ?? PRICE_BANDS[0];
@@ -356,11 +405,12 @@ export default function Home() {
       ));
       if (sortOrder === "price-asc") return matching.sort((a, b) => a.price - b.price);
       if (sortOrder === "price-desc") return matching.sort((a, b) => b.price - a.price);
-      return matching;
+      // Shops in the customer's city first; the rest still show after.
+      return near ? matching.sort((a, b) => nearRank(a) - nearRank(b)) : matching;
     },
-    // searchWords is derived from searchQuery.
+    // searchWords is derived from searchQuery; nearRank from near.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activeCategory, saleOnly, products, searchQuery, priceBand, sortOrder, searchText],
+    [activeCategory, saleOnly, products, searchQuery, priceBand, sortOrder, searchText, near],
   );
   const categories = [
     "Everything",
@@ -396,10 +446,10 @@ export default function Home() {
     return product ? [{ key, line, product }] : [];
   });
   // A kg line (e.g. 2.5 kg of tef) counts as one item in the bag badge.
-  const cartCount = cartItems.reduce((sum, item) => sum + (soldByKg(item.product) ? 1 : item.line.quantity), 0)
+  const cartCount = cartItems.reduce((sum, item) => sum + (soldByAmount(item.product) ? 1 : item.line.quantity), 0)
     + packageCart.reduce((sum, entry) => sum + entry.quantity, 0) + (booking ? 1 : 0);
   const cartTotal = Math.round((cartItems.reduce(
-    (sum, item) => sum + lineTotal(item.product.price, item.line.quantity),
+    (sum, item) => sum + lineTotal(priceFor(item.product, item.line.options), item.line.quantity),
     0,
   ) + packageCart.reduce((sum, entry) => sum + lineTotal(entry.price, entry.quantity), 0) + (booking?.service.price ?? 0)) * 100) / 100;
   const deliveryPin: MapPoint | null = typeof orderDelivery.latitude === "number" && typeof orderDelivery.longitude === "number"
@@ -408,20 +458,36 @@ export default function Home() {
   // null while the prices load or the delivery spot still has to be pinned.
   // Only a service: nothing to bring, so no shipping.
   const serviceOnly = Boolean(booking) && cartItems.length === 0 && packageCart.length === 0;
-  const shipping = serviceOnly ? { fee: 0, km: null } : shippingRates ? quoteShipping(shippingRates, deliveryPin) : null;
+  // Each thing's size, from its shop's city (Mesob's own: from the shop); the order pays the highest.
+  const cityPoint = (cityId: string | undefined) => {
+    const city = cityId && cities ? cities.find((item) => item.id === cityId) : undefined;
+    return city ? { latitude: city.latitude, longitude: city.longitude } : null;
+  };
+  const toBring: ShippingItem[] = [
+    ...cartItems.map((item) => item.product),
+    ...packageCart.flatMap((entry) => entry.items.flatMap((content) => products.filter((product) => product.id === content.productId))),
+  ].map((product) => ({ parcel: product.parcel ?? "small", from: cityPoint(product.sellerCityId) }));
+  const shipping = serviceOnly ? { fee: 0, km: null } : shippingRates ? quoteShipping(shippingRates, deliveryPin, toBring) : null;
   // With a service, only what its owner offers can be in the same order.
   const misfits = booking ? [
     ...cartItems.filter((item) => !booking.service.productIds.includes(item.product.id)).map((item) => t(item.product.name)),
     ...packageCart.map((entry) => t(entry.name)),
   ] : [];
-  const pinNeeded = shippingRates !== null && shippingNeedsPin(shippingRates);
+  const pinNeeded = (shippingRates !== null && shippingNeedsPin(shippingRates)) || elsewhere;
   // Mesob's service charge: the bag's products and packages added up and charged once on that
   // total, plus the booked service's charge on its price. null while the bands load.
   const serviceCharge = chargeBands
     ? Math.round((bagServiceCharge(Math.round((cartTotal - (booking?.service.price ?? 0)) * 100) / 100, chargeBands.products)
       + (booking ? bagServiceCharge(booking.service.price, chargeBands.services) : 0)) * 100) / 100
     : null;
-  const beforePaymentFee = Math.round((cartTotal + (serviceCharge ?? 0) + (shipping?.fee ?? 0)) * 100) / 100;
+  // Whose each thing is (a shop's or service's public page), for a promo code on their items only.
+  const bagLines: BagLine[] = [
+    ...cartItems.map((item) => ({ ownerKind: item.product.sellerId ? "shop" as const : null, owner: item.product.sellerId ?? null, amount: lineTotal(priceFor(item.product, item.line.options), item.line.quantity) })),
+    ...packageCart.map((entry) => ({ ownerKind: entry.kind === "package" && entry.sellerId ? "shop" as const : null, owner: entry.kind === "package" ? entry.sellerId ?? null : null, amount: lineTotal(entry.price, entry.quantity) })),
+    ...(booking ? [{ ownerKind: "service" as const, owner: booking.service.sellerId ?? null, amount: booking.service.price }] : []),
+  ];
+  const promoOff = promo ? promoDiscount({ percent: promo.percent, kind: promo.kind, owner: promo.ownerPageId ?? null }, bagLines) : 0;
+  const beforePaymentFee = Math.round((cartTotal - promoOff + (serviceCharge ?? 0) + (shipping?.fee ?? 0)) * 100) / 100;
   // In Ethiopia Payo is the default; choosing Chapa adds its fee. Abroad only Chapa, with no fee added.
   const payMethod: PaymentMethod | null = payWith && pricing.paymentMethods.includes(payWith) ? payWith : pricing.paymentMethods[0] ?? null;
   const payFee = paymentFee(beforePaymentFee, payMethod, isLocalBuyer(pricing), pricing.chapaFeePercent);
@@ -477,7 +543,7 @@ export default function Home() {
       changeBooking({ ...saved, service: {
         id: service.id, name: service.name, price: service.price, regularPrice: service.regularPrice, businessName: service.businessName,
         addressLine1: service.addressLine1, city: service.city, region: service.region, latitude: service.latitude, longitude: service.longitude,
-        productIds: service.productIds,
+        productIds: service.productIds, ...(service.sellerId ? { sellerId: service.sellerId } : {}),
       } });
     } catch {
       // The order checks the service again.
@@ -567,12 +633,8 @@ export default function Home() {
     // Pieces go up and down by 1; kg products by their step (e.g. 0.5 kg).
     const quantity = roundQuantity(line.quantity + change * quantityStep(product));
     if (change > 0 && product) {
-      const otherQuantity = Object.entries(cart).reduce(
-        (total, [key, entry]) =>
-          total + (key !== cartKey && entry.productId === product.id ? entry.quantity : 0),
-        0,
-      );
-      const maxLineQuantity = roundQuantity(getProductStock(product) - otherQuantity);
+      // The whole product's stock, and the size's own when it counts one.
+      const maxLineQuantity = roomInBag(cart, product, line.options, cartKey);
       if (quantity > maxLineQuantity + 1e-9) {
         setNotice(t("Only {count} {name} can be in your bag.", { count: formatQuantity(Math.max(0, maxLineQuantity), product.saleUnit), name: t(product.name) }));
         return;
@@ -731,6 +793,8 @@ export default function Home() {
           subtotal: cartTotal,
           ...(serviceCharge !== null ? { serviceCharge } : {}),
           ...(payMethod ? { paymentMethod: payMethod, paymentFee: payFee } : {}),
+          ...(promo && promoOff > 0 ? { promoCode: promo.code, promoDiscount: promoOff } : {}),
+          ...(dealer ? { dealerCode: dealer.code } : {}),
         }),
       });
       if (!response.ok) {
@@ -921,8 +985,12 @@ export default function Home() {
     ...deliveryForm.field(name, "delivery"),
   });
 
+  const saleProps = sale ? saleLook(sale) : null;
   return (
-    <main {...(sale ? saleLook(sale) : {})}>
+    <LookWords t={t}>
+    <main {...(saleProps ?? {})} className={`home-page${saleProps?.className ? ` ${saleProps.className}` : ""}`}>
+      {look && <style>{lookCss(look)}</style>}
+      {previewing && <p className="look-preview-banner" role="status">{t("Preview: not saved yet")}</p>}
       <div className="ethiopian-color-band home-ethiopian-band" aria-hidden="true" />
       {sale && !showSaleSlides ? (
         <a className="announcement sale-announcement" href="#shop" onClick={() => { clearFilters(); setOnlySale(sale.running); }}>
@@ -963,7 +1031,7 @@ export default function Home() {
           </div>
         </div>
         <div className="hero-visual">
-          <HeroBestSellers price={price} />
+          <HeroBestSellers price={price} fallback={{ src: lookImage("hero"), alt: lookImageAlt("hero", t("A carefully wrapped gift with flowers")) }} />
           <div className="hero-note">
             <span className="note-star">✳</span>
             <span>{t("A gift is nice.")}<br /><em>{t("A message is forever.")}</em></span>
@@ -1046,6 +1114,10 @@ export default function Home() {
           ))}
           <span className="product-count">{catalogLoading ? t("Loading…") : visibleProducts.length === 1 ? t("1 lovely thing") : t("{count} lovely things", { count: visibleProducts.length })}</span>
         </div>
+        <NearMeBar note={(() => {
+          const count = visibleProducts.filter((product) => nearRank(product) === 0).length;
+          return count ? t("{count} from shops near you come first", { count }) : t("No shops near you yet; everything still delivers to you");
+        })()} />
         {catalogLoading ? (
           <div className="product-grid" aria-busy="true" aria-label={t("Loading gifts")}>
             {Array.from({ length: 6 }, (_, index) => (
@@ -1068,7 +1140,7 @@ export default function Home() {
         ) : (
         <div className="product-grid">
           {shownProducts.map((product, index) => (
-            <ProductCard key={product.id} product={product} index={index} onAdd={(item, options) => void addToCart(item, options)} />
+            <ProductCard key={product.id} product={product} index={index} near={nearRank(product) === 0} onAdd={(item, options) => void addToCart(item, options)} />
           ))}
         </div>
         )}
@@ -1181,15 +1253,15 @@ export default function Home() {
 
       <section className="keepsake-section" id="story">
         <div className="keepsake-art">
-          {/* Photo: Unsplash (images.unsplash.com/photo-1523693916903-027d144a2b7d), Unsplash License. */}
+          {/* The picture chosen in Admin → Home page; built in: Unsplash photo-1523693916903-027d144a2b7d, Unsplash License. */}
           <img
-            src="https://images.unsplash.com/photo-1523693916903-027d144a2b7d?auto=format&fit=crop&w=1200&q=85"
-            alt={t("A bouquet of pink roses with a QR card")}
+            src={lookImage("story")}
+            alt={lookImageAlt("story", t("A bouquet of pink roses with a QR card"))}
             loading="lazy"
           />
           {siteOrigin && (
             <div className="keepsake-qr" aria-hidden="true">
-              <QRCodeSVG value={`${siteOrigin}/scan`} size={74} level="M" marginSize={1} bgColor="#ffffff" fgColor="#111111" />
+              <QRCodeSVG value={`${siteOrigin}/scan`} size={74} level="H" marginSize={1} bgColor="#ffffff" fgColor="#111111" imageSettings={qrLogo(74)} />
               <span>📱 {t("Scan to hear me")}</span>
             </div>
           )}
@@ -1256,7 +1328,7 @@ export default function Home() {
                   {cartItems.map(({ key, line, product }) => (
                     <div className="cart-item" key={key}>
                       <ProductMedia src={productImageForOptions(product, line.options)} alt="" />
-                      <div className="cart-item-info"><h3>{t(product.name)}</h3>{Object.entries(line.options).map(([name, value]) => <small className="cart-option" key={name}>{t(name)}: {t(value)}</small>)}<span>{price(product.price)} <RegularPrice item={product} price={price} />{soldByKg(product) && <> {t("per kg")} · <b>{price(lineTotal(product.price, line.quantity))}</b></>}</span><div className="quantity-control"><button aria-label={soldByKg(product) ? t("Less {name}", { name: t(product.name) }) : t("Remove one {name}", { name: t(product.name) })} onClick={() => updateQuantity(key, -1)}>−</button><span>{formatQuantity(line.quantity, product.saleUnit)}</span><button aria-label={soldByKg(product) ? t("More {name}", { name: t(product.name) }) : t("Add one {name}", { name: t(product.name) })} onClick={() => updateQuantity(key, 1)}>+</button></div></div>
+                      <div className="cart-item-info"><h3>{t(product.name)}</h3>{Object.entries(line.options).map(([name, value]) => <small className="cart-option" key={name}>{t(name)}: {t(value)}</small>)}<span>{price(priceFor(product, line.options))} <RegularPrice item={product} price={price} />{priceUnitLabel(product) && <> {t(priceUnitLabel(product))}</>}{soldByAmount(product) && <> · <b>{price(lineTotal(priceFor(product, line.options), line.quantity))}</b></>}</span><div className="quantity-control"><button aria-label={soldByAmount(product) ? t("Less {name}", { name: t(product.name) }) : t("Remove one {name}", { name: t(product.name) })} onClick={() => updateQuantity(key, -1)}>−</button><span>{formatQuantity(line.quantity, product.saleUnit)}</span><button aria-label={soldByAmount(product) ? t("More {name}", { name: t(product.name) }) : t("Add one {name}", { name: t(product.name) })} onClick={() => updateQuantity(key, 1)}>+</button></div></div>
                     </div>
                   ))}
                   {packageCart.map((entry) => (
@@ -1272,7 +1344,14 @@ export default function Home() {
                     </div>
                   ))}
                 </div>
-                <div className="cart-summary"><div><span>{t("Subtotal")}</span><b>{price(cartTotal)}</b></div>{serviceCharge !== null && serviceCharge > 0 && <div className="cart-service-charge"><span>{t("Mesob service charge")}</span><b>{price(serviceCharge)}</b></div>}{!serviceOnly && shippingRates !== null && (shippingRates.initialPrice > 0 || shippingRates.pricePerKm > 0) && <p className="cart-shipping-note">{shippingRates.pricePerKm > 0 ? t("Shipping is added at checkout: {initial} + {perKm} per km.", { initial: price(shippingRates.initialPrice), perKm: price(shippingRates.pricePerKm) }) : t("Shipping is added at checkout: {initial}.", { initial: price(shippingRates.initialPrice) })}</p>}<p>{customer ? booking ? serviceOnly ? t("Next: who it's for.") : t("Next: who it's for, and your message.") : t("Add their delivery details before placing your order.") : t("Create an account and verify your phone before checkout.")}</p><button type="button" className="button button-dark checkout-button" disabled={(bagEmpty && !booking) || misfits.length > 0} onClick={beginCheckout}>{customer ? booking ? t("Continue") : t("Add delivery details") : t("Sign in to checkout")} <span>↗</span></button><small>{pricing.onlinePayment ? (pricing.paymentMethods[0] === "payo" ? (pricing.paymentMethods.length > 1 ? t("Pay with Payo (telebirr or your bank) or Chapa") : t("Pay with Payo: telebirr or your bank")) : pricing.currency === "USD" ? t("Pay securely with Chapa in US dollars") : t("Pay securely with Chapa in birr")) : t("Online payment isn\u2019t connected yet")}</small></div>
+                <div className="cart-summary"><div><span>{t("Subtotal")}</span><b>{price(cartTotal)}</b></div>{serviceCharge !== null && serviceCharge > 0 && <div className="cart-service-charge"><span>{t("Mesob service charge")}</span><b>{price(serviceCharge)}</b></div>}{!serviceOnly && shippingRates !== null && (() => {
+                  const rates = parcelSizes.map((parcel) => rateFor(shippingRates, parcel));
+                  if (rates.every((rate) => rate.initialPrice === 0 && rate.pricePerKm === 0)) return null;
+                  const sameForAll = rates.every((rate) => rate.initialPrice === rates[0].initialPrice && rate.pricePerKm === rates[0].pricePerKm);
+                  return <p className="cart-shipping-note">{!sameForAll
+                    ? t("Shipping is added at checkout, by the size of the gifts and the distance.")
+                    : rates[0].pricePerKm > 0 ? t("Shipping is added at checkout: {initial} + {perKm} per km.", { initial: price(rates[0].initialPrice), perKm: price(rates[0].pricePerKm) }) : t("Shipping is added at checkout: {initial}.", { initial: price(rates[0].initialPrice) })}</p>;
+                })()}<p>{customer ? booking ? serviceOnly ? t("Next: who it's for.") : t("Next: who it's for, and your message.") : t("Add their delivery details before placing your order.") : t("Create an account and verify your phone before checkout.")}</p><button type="button" className="button button-dark checkout-button" disabled={(bagEmpty && !booking) || misfits.length > 0} onClick={beginCheckout}>{customer ? booking ? t("Continue") : t("Add delivery details") : t("Sign in to checkout")} <span>↗</span></button><small>{pricing.onlinePayment ? (pricing.paymentMethods[0] === "payo" ? (pricing.paymentMethods.length > 1 ? t("Pay with Payo (telebirr or your bank) or Chapa") : t("Pay with Payo: telebirr or your bank")) : pricing.currency === "USD" ? t("Pay securely with Chapa in US dollars") : t("Pay securely with Chapa in birr")) : t("Online payment isn\u2019t connected yet")}</small></div>
               </>
             )}
           </aside>
@@ -1334,6 +1413,32 @@ export default function Home() {
                   </label>
                 )}
                 {!booking && <>
+                <label className="field-label full-width delivery-city-first">{t("City")}
+                  <select id="delivery-city" value={cities ? findCity(cities, delivery.city)?.name ?? (elsewhere ? otherTownValue : "") : delivery.city} autoComplete="off"
+                    onChange={(event) => {
+                      const other = event.target.value === otherTownValue;
+                      setOtherTown(other);
+                      setDelivery({ ...delivery, city: other ? "" : event.target.value });
+                    }} {...deliveryForm.field("city", "delivery")}>
+                    {cities ? <>
+                      {!findCity(cities, delivery.city) && !elsewhere && <option value="" disabled>{t("Choose the city")}</option>}
+                      {cities.map((city) => <option key={city.id} value={city.name}>{lang === "am" && city.nameAm ? city.nameAm : city.name}</option>)}
+                      {abroad && <option value={otherTownValue}>{t("Another town in Ethiopia")}</option>}
+                    </> : <option value={delivery.city}>{t(delivery.city)}</option>}
+                  </select>
+                  <FieldError idPrefix="delivery" name="city" message={deliveryForm.errors.city} />
+                  {cities && <FieldHint>{t("Choose the city first: the map below goes there.")} {abroad
+                    ? t("We deliver anywhere in Ethiopia. Outside {cities} the fee is by the kilometre.", { cities: cities.map((city) => (lang === "am" && city.nameAm ? city.nameAm : city.name)).join(", ") })
+                    : t("We deliver only in {cities} for now.", { cities: cities.map((city) => (lang === "am" && city.nameAm ? city.nameAm : city.name)).join(", ") })}</FieldHint>}
+                </label>
+                {elsewhere && (
+                  <label className="field-label full-width">{t("Town or village")}
+                    <input value={delivery.city} maxLength={limits.city.max} autoComplete="shipping address-level2" placeholder={t("e.g. Debre Markos")}
+                      onChange={(event) => setDelivery({ ...delivery, city: event.target.value })} />
+                    <FieldHint>{t("Then pin where they live on the map below: the delivery fee is worked out from it.")}</FieldHint>
+                    {placeProblem?.field === "city" && <p className="field-error" role="alert">{t(placeProblem.error)}</p>}
+                  </label>
+                )}
                 <div className="field-label full-width location-field" id="delivery-pin">
                   <span className="location-label">{t("Pin their location on the map")}{!pinNeeded && <> <span>{t("OPTIONAL")}</span></>}</span>
                   <FieldHint>{pinNeeded ? t("We use it to work out the shipping fee and to find the exact door. We'll fill in the address below where we can.") : t("Helps the delivery person find the exact door. We'll fill in the address below where we can.")}</FieldHint>
@@ -1346,6 +1451,7 @@ export default function Home() {
                     }))}
                     onAddressFound={fillAddressFromMap}
                     onPlaceChosen={fillAddressFromWords}
+                    area={(() => { const chosen = cities ? findCity(cities, delivery.city) : undefined; return chosen ? { latitude: chosen.latitude, longitude: chosen.longitude, radiusKm: chosen.radiusKm } : null; })()}
                   />
                   {placeProblem?.field === "pin" && <p className="field-error" role="alert">{t(placeProblem.error)}</p>}
                 </div>
@@ -1356,17 +1462,6 @@ export default function Home() {
                 <label className="field-label full-width">{t("House, apartment, floor")} <span>{t("OPTIONAL")}</span>
                   <input {...deliveryField("addressLine2")} autoComplete="shipping address-line2" maxLength={limits.addressLine2.max} placeholder={t("e.g. House no. 214, 3rd floor")} />
                   <FieldError idPrefix="delivery" name="addressLine2" message={deliveryForm.errors.addressLine2} />
-                </label>
-                <label className="field-label">{t("City")}
-                  <select id="delivery-city" value={cities ? findCity(cities, delivery.city)?.name ?? "" : delivery.city} autoComplete="off"
-                    onChange={(event) => setDelivery({ ...delivery, city: event.target.value })} {...deliveryForm.field("city", "delivery")}>
-                    {cities ? <>
-                      {!findCity(cities, delivery.city) && <option value="" disabled>{t("Choose the city")}</option>}
-                      {cities.map((city) => <option key={city.id} value={city.name}>{lang === "am" && city.nameAm ? city.nameAm : city.name}</option>)}
-                    </> : <option value={delivery.city}>{t(delivery.city)}</option>}
-                  </select>
-                  <FieldError idPrefix="delivery" name="city" message={deliveryForm.errors.city} />
-                  {cities && <FieldHint>{t("We deliver only in {cities} for now.", { cities: cities.map((city) => (lang === "am" && city.nameAm ? city.nameAm : city.name)).join(", ") })}</FieldHint>}
                 </label>
                 <label className="field-label">{t("Sub-city / region")}
                   <input {...deliveryField("region")} autoComplete="shipping address-level1" maxLength={limits.region.max} placeholder={t("e.g. Bole")} />
@@ -1412,6 +1507,7 @@ export default function Home() {
                 <span>{t("Shipping")}{shipping?.km != null ? ` · ${t("{km} km", { km: shipping.km })}` : ""}</span>
                 <b>{shipping ? (shipping.fee > 0 ? price(shipping.fee) : t("Free")) : pinNeeded ? t("Pin the spot on the map") : t("Loading…")}</b>
               </div>
+              <CheckoutCodes promo={promo} onPromo={setPromo} discount={promoOff} dealer={dealer} onDealer={setDealer} price={price} />
               {pricing.paymentMethods.length > 1 && (
                 <fieldset className="pay-methods">
                   <legend>{t("How do you want to pay?")}</legend>
@@ -1639,5 +1735,6 @@ export default function Home() {
         </div>
       )}
     </main>
+    </LookWords>
   );
 }

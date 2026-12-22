@@ -59,7 +59,8 @@ export async function GET(request: Request) {
                   SELECT array_agg(user_roles.role::text ORDER BY user_roles.role::text)
                     FROM user_roles WHERE user_roles.user_id = users.id
                 ), ARRAY[]::text[]) AS roles,
-                (SELECT areas FROM admin_permissions WHERE admin_permissions.user_id = users.id) AS "adminAreas"
+                (SELECT areas FROM admin_permissions WHERE admin_permissions.user_id = users.id) AS "adminAreas",
+                COALESCE((SELECT city_ids::text[] FROM admin_permissions WHERE admin_permissions.user_id = users.id), ARRAY[]::text[]) AS "adminCities"
            FROM app_users users
            LEFT JOIN customer_profiles profiles ON profiles.user_id = users.id
            LEFT JOIN delivery_profiles delivery ON delivery.user_id = users.id
@@ -109,6 +110,11 @@ export async function PATCH(request: Request) {
   if ("adminAreas" in body && askedAreas === undefined) {
     return NextResponse.json({ error: "Choose full admin, or at least one part of Admin." }, { status: 400 });
   }
+  // The delivery cities a limited admin works in; an empty list means every city.
+  const askedCities = "adminCities" in body ? body.adminCities : undefined;
+  if (askedCities !== undefined && (!Array.isArray(askedCities) || askedCities.length > 50 || askedCities.some((id) => typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)))) {
+    return NextResponse.json({ error: "Choose the admin's cities again." }, { status: 400 });
+  }
   const fullAdmin = isFullAdmin(access.session.user);
   if (validatePersonName(name) || requestedRoles.length === 0) {
     return NextResponse.json({ error: "A user needs a name and at least one access role." }, { status: 400 });
@@ -141,7 +147,7 @@ export async function PATCH(request: Request) {
 
     const hasAdminRole = requestedRoles.includes("admin");
     // Only a full admin gives admin access, changes it, or edits another admin.
-    if (!fullAdmin && (target.rows[0].isAdmin || hasAdminRole || askedAreas !== undefined)) {
+    if (!fullAdmin && (target.rows[0].isAdmin || hasAdminRole || askedAreas !== undefined || askedCities !== undefined)) {
       await client.query("ROLLBACK");
       return NextResponse.json({ error: "Only a full admin can give or change admin access." }, { status: 403 });
     }
@@ -215,9 +221,12 @@ export async function PATCH(request: Request) {
 
     // What they could do before, to tell them what changed.
     const accessOf = async () => {
-      const result = await client.query<{ roles: string[]; areas: string[] | null }>(
+      const result = await client.query<{ roles: string[]; areas: string[] | null; cities: string[] }>(
         `SELECT ARRAY(SELECT role::text FROM user_roles WHERE user_id = $1 ORDER BY role) AS roles,
-                (SELECT areas FROM admin_permissions WHERE user_id = $1) AS areas`, [body.userId],
+                (SELECT areas FROM admin_permissions WHERE user_id = $1) AS areas,
+                COALESCE((SELECT array_agg(cities.name ORDER BY cities.name) FROM admin_permissions
+                            JOIN delivery_cities cities ON cities.id = ANY(admin_permissions.city_ids)
+                           WHERE admin_permissions.user_id = $1), ARRAY[]::text[]) AS cities`, [body.userId],
       );
       return result.rows[0];
     };
@@ -232,21 +241,31 @@ export async function PATCH(request: Request) {
     if (!hasAdminRole || (askedAreas !== undefined && nextAreas === null) || (askedAreas === undefined && !target.rows[0].isAdmin)) {
       await client.query("DELETE FROM admin_permissions WHERE user_id = $1", [body.userId]);
     } else if (Array.isArray(nextAreas)) {
+      // Cities only ever narrow a limited admin; those no longer in the list are dropped.
+      const cities = askedCities === undefined ? null : (await client.query<{ id: string }>(
+        "SELECT id::text FROM delivery_cities WHERE id = ANY($1::uuid[]) ORDER BY created_at, name", [[...new Set(askedCities as string[])]],
+      )).rows.map((row) => row.id);
+      if (cities && cities.length < new Set(askedCities as string[]).size) {
+        await client.query("ROLLBACK");
+        return NextResponse.json({ error: "One of those delivery cities no longer exists. Choose again." }, { status: 400 });
+      }
       await client.query(
-        `INSERT INTO admin_permissions (user_id, areas, updated_by) VALUES ($1, $2, $3)
-         ON CONFLICT (user_id) DO UPDATE SET areas = EXCLUDED.areas, updated_by = EXCLUDED.updated_by, updated_at = now()`,
-        [body.userId, nextAreas, access.session.user.id],
+        `INSERT INTO admin_permissions (user_id, areas, city_ids, updated_by) VALUES ($1, $2, COALESCE($4::uuid[], '{}'), $3)
+         ON CONFLICT (user_id) DO UPDATE SET areas = EXCLUDED.areas, city_ids = COALESCE($4::uuid[], admin_permissions.city_ids),
+           updated_by = EXCLUDED.updated_by, updated_at = now()`,
+        [body.userId, nextAreas, access.session.user.id, cities],
       );
     }
     const after = await accessOf();
     const wasAdmin = before.roles.includes("admin"), isAdmin = after.roles.includes("admin");
     const areaNames = (areas: string[]) => adminAreas.filter((area) => areas.includes(area.id)).map((area) => area.label).join(", ");
-    if (wasAdmin !== isAdmin || JSON.stringify(before.areas) !== JSON.stringify(after.areas)) {
+    const where = after.cities.length ? ` Only for ${after.cities.join(", ")}.` : "";
+    if (wasAdmin !== isAdmin || JSON.stringify(before.areas) !== JSON.stringify(after.areas) || JSON.stringify(before.cities) !== JSON.stringify(after.cities)) {
       await notifyUser(body.userId, "admin_access", !isAdmin
         ? "Your Mesob admin access was removed."
         : after.areas === null
           ? `Mesob gave you full admin access. Open Admin from your menu.`
-          : `${wasAdmin ? "Your Mesob admin access changed" : "Mesob gave you admin access"}: ${areaNames(after.areas)}. Open Admin from your menu.`, client);
+          : `${wasAdmin ? "Your Mesob admin access changed" : "Mesob gave you admin access"}: ${areaNames(after.areas)}.${where} Open Admin from your menu.`, client);
     }
     if (before.roles.includes("delivery") !== after.roles.includes("delivery")) {
       await notifyUser(body.userId, "delivery_access", after.roles.includes("delivery")

@@ -4,24 +4,26 @@ import { productMediaLimits } from "../../lib/productMedia";
 import { requireAdmin, requireRoles } from "../../lib/server/access";
 import { ensureSchema, getDb } from "../../lib/server/db";
 import { checkProductMedia, productMediaTypes } from "../../lib/server/productMedia";
+import { requireServiceOwner } from "../../lib/server/serviceOwnerAccess";
 import { requireShopOwner } from "../../lib/server/shopOwners";
 import { deleteFile, newKey, putFile, storageEnabled } from "../../lib/server/storage";
 
-// POST: upload a GIF or short video for a product (admins and shop owners). The body is the file
-// itself; the answer is the address to put in the product's pictures.
+// POST: upload a GIF or short video (up to 45 seconds) for a product (admins and shop owners) or a
+// service (service owners). The body is the file itself; the answer is the address to put in its pictures.
 
 export async function POST(request: Request) {
-  const signedIn = await requireRoles("admin", "shop_owner");
+  const signedIn = await requireRoles("admin", "shop_owner", "service_owner");
   if (!signedIn.ok) return signedIn.response;
   const isAdmin = signedIn.session.user.roles.includes("admin");
-  // Someone who is both may upload as either.
+  // Someone who is several of these may upload as any.
   const owner = signedIn.session.user.roles.includes("shop_owner") ? await requireShopOwner() : null;
-  if (!owner?.ok) {
-    const access = isAdmin || !owner ? await requireAdmin("catalog") : owner;
+  const serviceOwner = !owner?.ok && signedIn.session.user.roles.includes("service_owner") ? await requireServiceOwner() : null;
+  if (!owner?.ok && !serviceOwner?.ok) {
+    const access = isAdmin || (!owner && !serviceOwner) ? await requireAdmin("catalog") : (owner ?? serviceOwner)!;
     if (!access.ok) return access.response;
   }
   if (Number(request.headers.get("content-length") || 0) > productMediaLimits.videoBytes) {
-    return NextResponse.json({ error: "Videos can be up to 15 MB. Choose a shorter one." }, { status: 413 });
+    return NextResponse.json({ error: `Videos can be up to ${productMediaLimits.videoBytes / 1024 / 1024} MB. Choose a shorter one.` }, { status: 413 });
   }
   try {
     const data = Buffer.from(await request.arrayBuffer());
@@ -38,6 +40,7 @@ export async function POST(request: Request) {
           AND NOT EXISTS (SELECT 1 FROM products WHERE animation = media.path)
           AND NOT EXISTS (SELECT 1 FROM order_items WHERE image_reference = media.path)
           AND NOT EXISTS (SELECT 1 FROM packages WHERE image_url = media.path)
+          AND NOT EXISTS (SELECT 1 FROM services WHERE media.path = ANY (services.images))
         RETURNING media.storage_key`,
     );
     for (const row of removed.rows) if (row.storage_key) await deleteFile("public", row.storage_key).catch(() => undefined);

@@ -6,7 +6,7 @@ import { shopLimits, type ShopProductForReview } from "../lib/shopOwners";
 import ProductMedia from "../components/ProductMedia";
 import { describeGiftFit } from "../lib/giftFinder";
 import { formatPrice } from "../lib/shop";
-import { formatQuantity, quantityStep, soldByKg } from "../lib/units";
+import { formatQuantity, quantityStep, soldByAmount, priceUnitLabel } from "../lib/units";
 import { limits, validateDeliveryAccount } from "../lib/validation";
 import { OwnerPassword } from "./ServicesAdmin";
 import { Stars } from "../components/ServiceRating";
@@ -20,7 +20,7 @@ import { sellerPolicyVersion } from "../lib/sellerPolicy";
 // new shop owner accounts, and each owner's products and money.
 
 type Owner = {
-  id: string; businessName: string; pageId: string; pageFilled: boolean; category: string; active: boolean; name: string; phone: string | null; email: string | null;
+  id: string; cityId: string | null; businessName: string; pageId: string; pageFilled: boolean; category: string; active: boolean; name: string; phone: string | null; email: string | null;
   earned: number; mesboEarned: number; available: number; withdrawn: number;
   offReason: string | null; documentsStatus: DocumentsStatus; documentsNote: string | null; policyVersion: string | null; policyAgreedAt: string | null; documents: OwnerDocument[];
   reports: number; openReports: number; rating: { average: number; count: number } | null;
@@ -81,14 +81,14 @@ function ReviewCard({ product, onDone }: { product: ShopProductForReview; onDone
         <dl>
           <div><dt>Owner</dt><dd>{product.ownerName} · {product.ownerPhone}</dd></div>
           {!product.papersOk && <div><dt>Papers</dt><dd>Not accepted yet: it goes on sale once you accept the owner's papers.</dd></div>}
-          <div><dt>In stock</dt><dd>{formatQuantity(product.stock, details.saleUnit)}{soldByKg(details) && `, sold in steps of ${formatQuantity(quantityStep(details), "kg")}`}</dd></div>
+          <div><dt>In stock</dt><dd>{formatQuantity(product.stock, details.saleUnit)}{soldByAmount(details) && `, sold in steps of ${formatQuantity(quantityStep(details), details.saleUnit)}`}</dd></div>
           {details.colors && <div><dt>Colours</dt><dd className="owner-product-colors">{details.colors.map((color) => <span key={color.name}><i style={{ backgroundColor: color.hex }} aria-hidden="true" />{color.name}</span>)}</dd></div>}
           {details.sizes && <div><dt>Sizes</dt><dd>{details.sizes.join(", ")}</dd></div>}
           {details.tag && <div><dt>Label</dt><dd>{details.tag}</dd></div>}
           {details.fit && <div><dt>Good for</dt><dd>{describeGiftFit(details.fit)}</dd></div>}
         </dl>
         <div className="service-review-price">
-          <span>Owner&apos;s price, as customers see it<b>{formatPrice(product.price)}{soldByKg(details) && " per kg"}</b></span>
+          <span>Owner&apos;s price, as customers see it<b>{formatPrice(product.price)}{priceUnitLabel(details) && ` ${priceUnitLabel(details)}`}</b></span>
           <span>Mesob&apos;s charge<b>added on the bag at checkout</b></span>
         </div>
         {refusing ? (
@@ -137,107 +137,6 @@ function ApproveAll({ products, onDone }: { products: ShopProductForReview[]; on
 
 
 /** The shop categories, or one typed by the admin. */
-type Kind = { id: string; name: string; owners: number; ownerProducts: number; shopProducts: number; unused: boolean };
-
-const plural = (count: number, one: string, many: string) => `${count.toLocaleString()} ${count === 1 ? one : many}`;
-
-/** The kinds of product (shop categories) shop owners are made for: add, rename, or delete an unused one. */
-function ShopKinds({ onChanged }: { onChanged: () => void }) {
-  const [kinds, setKinds] = useState<Kind[] | null>(null);
-  const [name, setName] = useState("");
-  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-
-  async function load() {
-    const response = await fetch("/api/admin/shop-categories", { cache: "no-store" });
-    if (!response.ok) throw new Error(await readApiError(response, "The kinds of product could not be loaded."));
-    setKinds(await response.json() as Kind[]);
-  }
-  useEffect(() => { void load().catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "The kinds of product could not be loaded.")); }, []);
-
-  async function send(method: string, body: unknown, done: string) {
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      const response = await fetch("/api/admin/shop-categories", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      if (!response.ok) throw new Error(await readApiError(response, "The change could not be saved."));
-      setNotice(done);
-      await load();
-      onChanged();
-      return true;
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The change could not be saved.");
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function add(event: FormEvent) {
-    event.preventDefault();
-    const clean = name.replace(/\s+/g, " ").trim();
-    if (clean.length < 2) return setError("Enter the kind of product (2–40 characters).");
-    if (await send("POST", { name: clean }, `"${clean}" added. Choose it when you create a shop owner.`)) setName("");
-  }
-
-  return (
-    <section className="service-fee-box shop-kinds" aria-label="Kinds of product">
-      <div>
-        <p className="eyebrow">Kinds of product{kinds ? ` · ${kinds.length}` : ""}</p>
-        <h2>What shop owners can sell</h2>
-        <small>Each shop owner sells one kind. Add a new kind here, then choose it when you create their account. Customers see it as a category in the shop.</small>
-      </div>
-      <form className="shop-kind-add" onSubmit={(event) => void add(event)} noValidate>
-        <label className="field-label">New kind of product
-          <input value={name} onChange={(event) => { setName(event.target.value); setError(""); setNotice(""); }} maxLength={40} placeholder="e.g. Handmade baskets" />
-        </label>
-        <button type="submit" className="button button-dark" disabled={busy || name.trim().length < 2}>Add kind</button>
-      </form>
-      {error && <p className="form-error" role="alert">{error}</p>}
-      {notice && <p className="admin-notice" role="status">{notice}</p>}
-      {kinds === null ? !error && <p>Loading…</p> : kinds.length === 0 ? <p className="service-hint">No kinds yet.</p> : (
-        <ul className="shop-kinds-list">
-          {kinds.map((kind) => (
-            <li key={kind.id}>
-              {renaming?.id === kind.id ? (
-                <form className="shop-kind-rename" onSubmit={(event) => {
-                  event.preventDefault();
-                  void send("PATCH", renaming, "Renamed.").then((saved) => { if (saved) setRenaming(null); });
-                }}>
-                  <input value={renaming.name} onChange={(event) => setRenaming({ ...renaming, name: event.target.value })} maxLength={40} aria-label={`New name for ${kind.name}`} autoFocus />
-                  <button type="submit" className="button button-dark" disabled={busy}>Save</button>
-                  <button type="button" className="text-button" onClick={() => setRenaming(null)}>Cancel</button>
-                </form>
-              ) : (
-                <>
-                  <span>
-                    <b>{kind.name}</b>
-                    <small>{kind.unused ? "Not used yet" : [
-                      kind.owners ? plural(kind.owners, "shop owner", "shop owners") : "",
-                      kind.ownerProducts ? plural(kind.ownerProducts, "owner product", "owner products") : "",
-                      kind.shopProducts ? plural(kind.shopProducts, "Mesob product", "Mesob products") : "",
-                    ].filter(Boolean).join(" · ") || "Used by past products"}</small>
-                  </span>
-                  <span className="shop-kind-actions">
-                    <button type="button" className="text-button" onClick={() => { setRenaming({ id: kind.id, name: kind.name }); setError(""); setNotice(""); }}>Rename</button>
-                    {kind.unused && (
-                      <button type="button" className="text-button" disabled={busy} onClick={() => {
-                        if (window.confirm(`Delete "${kind.name}"?`)) void send("DELETE", { id: kind.id }, `"${kind.name}" deleted.`);
-                      }}>Delete</button>
-                    )}
-                  </span>
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
 
 /** What buyers gave an owner's products; a rude or off-topic one can be hidden. */
 function OwnerRatings({ owner, onDone }: { owner: Owner; onDone: (message: string) => void }) {
@@ -295,10 +194,13 @@ export default function ShopOwnersAdmin({ onChange }: { onChange?: () => void } 
     if (!response.ok) throw new Error(await readApiError(response, "Shop owners could not be loaded."));
     const data = await response.json() as { owners: Owner[]; categories: string[] };
     setOwners(data.owners);
+    const cityList = await fetch("/api/delivery-cities", { cache: "no-store" }).catch(() => null);
+    if (cityList?.ok) setCityNames(new Map((await cityList.json() as { id: string; name: string }[]).map((city) => [city.id, city.name])));
     setCategories(data.categories);
     const reviews = await fetch("/api/admin/shop-products", { cache: "no-store" });
     if (reviews.ok) setWaiting(await reviews.json() as ShopProductForReview[]);
   }
+  const [cityNames, setCityNames] = useState<Map<string, string>>(new Map());
   useEffect(() => {
     refresh().catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Shop owners could not be loaded."));
   }, []);
@@ -380,7 +282,7 @@ export default function ShopOwnersAdmin({ onChange }: { onChange?: () => void } 
 
       <ShopPackagesReview />
 
-      <ShopKinds onChanged={() => void refresh().catch(() => undefined)} />
+      <p className="service-hint">Each shop owner sells one category. Add, rename or delete categories in <a href="/admin?tab=categories">Admin → Categories</a>.</p>
 
       <form className="delivery-account-form" onSubmit={(event) => void create(event)} noValidate>
         <p className="eyebrow">Shop owners</p>
@@ -444,7 +346,7 @@ export default function ShopOwnersAdmin({ onChange }: { onChange?: () => void } 
               ) : (
                 <div className="service-owner-top">
                   <div>
-                    <p>{owner.active ? "ACTIVE" : "TURNED OFF · PRODUCTS HIDDEN"} · {owner.category.toUpperCase()}</p>
+                    <p>{owner.active ? "ACTIVE" : "TURNED OFF · PRODUCTS HIDDEN"} · {owner.category.toUpperCase()} · 📍 {(owner.cityId && cityNames.get(owner.cityId)?.toUpperCase()) || "NO CITY YET"}</p>
                     {!owner.active && owner.offReason && <span className="shop-owner-off">Why: {owner.offReason}</span>}
                     <h3>{owner.businessName}</h3>
                     <span>{owner.name} · {owner.phone}{owner.email ? ` · ${owner.email}` : ""}</span>

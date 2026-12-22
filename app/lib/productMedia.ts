@@ -1,11 +1,11 @@
-// Product pictures can be photos, GIFs or short videos. Photos are compressed and kept
+// Product (and service) pictures can be photos, GIFs or short videos (up to 45 seconds). Photos are compressed and kept
 // with the product. GIFs and videos are uploaded as files of their own (compressing
 // would stop a GIF moving), and the product only holds their address.
 
 export const productMediaLimits = {
   gifBytes: 8 * 1024 * 1024,
-  videoBytes: 15 * 1024 * 1024,
-  videoSeconds: 30,
+  videoBytes: 40 * 1024 * 1024,
+  videoSeconds: 45,
 };
 
 const uploadedFile = /^\/api\/product-media\/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.(gif|mp4|webm)$/;

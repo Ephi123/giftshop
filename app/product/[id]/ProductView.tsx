@@ -19,10 +19,10 @@ import {
 } from "../../lib/shop";
 import { sellerLink } from "../../lib/sellers";
 import { usePricing } from "../../lib/usePricing";
-import { ProductStockLimitError } from "../../lib/shop";
+import { ProductStockLimitError, priceFor, stockFor } from "../../lib/shop";
 import type { Product } from "../../lib/shop";
 import { useT } from "../../components/Preferences";
-import { formatQuantity, lineTotal, quantityStep, roundQuantity, soldByKg } from "../../lib/units";
+import { formatQuantity, lineTotal, quantityStep, roundQuantity, soldByAmount, presetsFor, priceUnitLabel } from "../../lib/units";
 
 // Bag badge: pieces count one each; a weighed line (e.g. 2.5 kg) counts as one.
 function bagItemCount(lines: { quantity: number }[]): number {
@@ -30,7 +30,6 @@ function bagItemCount(lines: { quantity: number }[]): number {
 }
 
 // Quick weights offered for products sold by the kg.
-const KG_PRESETS = [0.25, 0.5, 1, 2, 5, 10, 25];
 
 export default function ProductView() {
   const { price } = usePricing();
@@ -124,6 +123,8 @@ export default function ProductView() {
       setZoomOpen(false);
     }
     setSelectedOptions((current) => ({ ...current, [group]: value }));
+    // Another size may have less in stock: start again from one.
+    if (group === "Size") setQuantity(quantityStep(product));
   }
 
   async function addToBag() {
@@ -161,12 +162,15 @@ export default function ProductView() {
 
   const shownImage = images[activeImage] || product.image;
   const showsVideo = isVideoSource(shownImage);
-  const stockQuantity = getProductStock(product);
-  const byKg = soldByKg(product);
+  // The chosen size's own stock, when sizes count their own; else the product's.
+  const stockQuantity = stockFor(product, selectedOptions);
+  const byKg = soldByAmount(product);
+  // The chosen size's own price, or the product's.
+  const unitPrice = priceFor(product, selectedOptions);
   const step = quantityStep(product);
   // Most a customer can choose at once: 20 pieces, or 100 kg, and never more than the stock.
   const maxQuantity = Math.floor(roundQuantity(Math.min(byKg ? 100 : 20, stockQuantity) / step)) * step;
-  const kgPresets = byKg ? KG_PRESETS.filter((kg) => kg >= step && kg <= maxQuantity + 1e-9 && Math.abs(kg / step - Math.round(kg / step)) < 1e-9) : [];
+  const kgPresets = byKg ? presetsFor(product).filter((kg) => kg >= step && kg <= maxQuantity + 1e-9 && Math.abs(kg / step - Math.round(kg / step)) < 1e-9) : [];
 
   return (
     <main className="product-detail-page">
@@ -207,7 +211,7 @@ export default function ProductView() {
           <p className="detail-category">{t(product.category)}</p>
           <h1>{t(product.name)}</h1>
           {product.seller && <p className="detail-seller">{product.sellerId ? <a href={sellerLink(product.sellerId)}>{t("Sold by {name}", { name: product.seller })} →</a> : t("Sold by {name}", { name: product.seller })} <RatingMark rating={product.rating} /></p>}
-          <div className="detail-price-row"><span className="detail-price">{price(product.price)}{byKg && <small className="price-unit"> {t("per kg")}</small>}</span><RegularPrice item={product} price={price} /><SaleBadge item={product} /><span className={`detail-stock-status${stockQuantity <= 0 ? " sold-out" : ""}`}>{stockQuantity <= 0 ? t("Sold out") : t("{count} in stock", { count: formatQuantity(stockQuantity, product.saleUnit) })}</span><span className="detail-tax-note">{t("Taxes calculated at checkout")}</span></div>
+          <div className="detail-price-row"><span className="detail-price">{price(unitPrice)}{priceUnitLabel(product) && <small className="price-unit"> {t(priceUnitLabel(product))}</small>}</span><RegularPrice item={product} price={price} /><SaleBadge item={product} /><span className={`detail-stock-status${stockQuantity <= 0 ? " sold-out" : ""}`}>{stockQuantity <= 0 ? t("Sold out") : t("{count} in stock", { count: formatQuantity(stockQuantity, product.saleUnit) })}</span><span className="detail-tax-note">{t("Taxes calculated at checkout")}</span></div>
           <p className="detail-description">{t(product.description)} {t("Chosen with care, wrapped with intention, and ready to make somebody's day.")}</p>
 
           {product.colors && product.colors.length > 0 && (
@@ -238,11 +242,12 @@ export default function ProductView() {
                 {product.sizes.map((size) => (
                   <button
                     type="button"
-                    className={selectedOptions.Size === size ? "selected" : ""}
+                    className={[selectedOptions.Size === size ? "selected" : "", product.sizeStock?.[size] === 0 ? "sold-out" : ""].filter(Boolean).join(" ")}
+                    title={product.sizeStock?.[size] === 0 ? t("Sold out") : undefined}
                     key={size}
                     onClick={() => chooseOption("Size", size)}
                     aria-pressed={selectedOptions.Size === size}
-                  >{size}</button>
+                  >{size}{product.sizePrices?.[size] !== undefined && <small className="size-price"> · {price(priceFor(product, { Size: size }))}</small>}</button>
                 ))}
               </div>
             </fieldset>
@@ -250,26 +255,26 @@ export default function ProductView() {
 
           {byKg && stockQuantity > 0 && (
             <fieldset className="variant-group weight-group">
-              <legend>{t("How much?")} <span>{formatQuantity(quantity, "kg")} · {price(lineTotal(product.price, quantity))}</span></legend>
+              <legend>{t("How much?")} <span>{formatQuantity(quantity, product.saleUnit)} · {price(lineTotal(unitPrice, quantity))}</span></legend>
               <div className="size-options weight-options">
                 {kgPresets.map((kg) => (
                   <button type="button" key={kg} className={Math.abs(quantity - kg) < 1e-9 ? "selected" : ""} aria-pressed={Math.abs(quantity - kg) < 1e-9} onClick={() => setQuantity(kg)}>
-                    {formatQuantity(kg, "kg")}
+                    {formatQuantity(kg, product.saleUnit)}
                   </button>
                 ))}
               </div>
-              <small className="weight-hint">{t("{price} per kg × {weight} = {total}", { price: price(product.price), weight: formatQuantity(quantity, "kg"), total: price(lineTotal(product.price, quantity)) })}</small>
+              <small className="weight-hint">{t("{price} {per} × {weight} = {total}", { price: price(unitPrice), per: t(priceUnitLabel(product)), weight: formatQuantity(quantity, product.saleUnit), total: price(lineTotal(unitPrice, quantity)) })}</small>
             </fieldset>
           )}
 
           <div className="detail-purchase-row">
-            <div className={`detail-quantity${byKg ? " detail-quantity-kg" : ""}`} aria-label={byKg ? t("Choose the weight") : t("Choose quantity")}>
+            <div className={`detail-quantity${byKg ? " detail-quantity-kg" : ""}`} aria-label={byKg ? t("Choose how much") : t("Choose quantity")}>
               <button type="button" aria-label={byKg ? t("Less") : t("Decrease quantity")} disabled={quantity <= step + 1e-9} onClick={() => setQuantity((current) => roundQuantity(Math.max(step, current - step)))}>−</button>
-              <span>{byKg ? formatQuantity(quantity, "kg") : quantity}</span>
+              <span>{byKg ? formatQuantity(quantity, product.saleUnit) : quantity}</span>
               <button type="button" aria-label={byKg ? t("More") : t("Increase quantity")} disabled={stockQuantity <= 0 || quantity >= maxQuantity - 1e-9} onClick={() => setQuantity((current) => roundQuantity(Math.min(maxQuantity, current + step)))}>+</button>
             </div>
             <button type="button" className="button button-dark detail-add-button" disabled={stockQuantity <= 0} onClick={addToBag}>{stockQuantity <= 0 ? t("Sold out") : t("Add to bag")} <span>↗</span></button>
-            <ShareButton kind="product" id={product.id} name={t(product.name)} price={`${price(product.price)}${byKg ? ` ${t("per kg")}` : ""}`} color={selectedOptions.Color} />
+            <ShareButton kind="product" id={product.id} name={t(product.name)} price={`${price(unitPrice)}${priceUnitLabel(product) ? ` ${t(priceUnitLabel(product))}` : ""}`} color={selectedOptions.Color} />
           </div>
           {notice && <div className="detail-notice" role="status">{notice}<a href="/?bag=1">{t("View bag")} →</a></div>}
           {error && <p className="form-error" role="alert">{error}</p>}
@@ -303,7 +308,7 @@ export default function ProductView() {
               <div style={{ backgroundColor: related.color }}><ProductMedia src={related.image} alt={t(related.name)} loading="lazy" video="loop" /></div>
               <span>{t(related.category)}</span>
               <h3>{t(related.name)}</h3>
-              <b>{price(related.price)}{soldByKg(related) && <small className="price-unit"> {t("per kg")}</small>} <RegularPrice item={related} price={price} /></b>
+              <b>{price(related.price)}{priceUnitLabel(related) && <small className="price-unit"> {t(priceUnitLabel(related))}</small>} <RegularPrice item={related} price={price} /></b>
             </a>
           ))}
         </div>

@@ -1,4 +1,6 @@
 import { showMoment, type CalendarKind } from "./ethiopianCalendar";
+import { type SaleUnit } from "./units";
+import { isUploadedFile, isVideoSource } from "./productMedia";
 import { limits } from "./validation";
 import { isDate, saleLimits } from "./holidaySale";
 import { tKey } from "./i18n";
@@ -145,7 +147,7 @@ export type OwnerBooking = {
   status: BookingStatus;
   completedAt: string | null;
   /** The products that come with it (maybe none), and whether they have reached the owner. */
-  products: { name: string; quantity: number; unit: "piece" | "kg"; image: string }[];
+  products: { name: string; quantity: number; unit: SaleUnit; image: string }[];
   productsArrived: boolean;
   hasMessage: boolean;
   stars: number | null;
@@ -154,7 +156,7 @@ export type OwnerBooking = {
 
 /** The chosen service, kept in the browser until the order is placed. */
 export type ServiceBookingDraft = {
-  service: Pick<Service, "id" | "name" | "price" | "regularPrice" | "businessName" | "addressLine1" | "city" | "region" | "latitude" | "longitude" | "productIds">;
+  service: Pick<Service, "id" | "name" | "price" | "regularPrice" | "businessName" | "addressLine1" | "city" | "region" | "latitude" | "longitude" | "productIds" | "sellerId">;
   date: string;
   time: string;
   forSelf: boolean;
@@ -232,9 +234,11 @@ export const mapsLink = (point: ServicePoint) => `https://www.google.com/maps/se
 const words = (value: unknown) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "");
 // A new photo (JPEG data), or one already saved in cloud storage (its https address; the server
 // checks it is one of ours).
-const isPicture = (value: unknown): value is string =>
+const isPhoto = (value: unknown): value is string =>
   typeof value === "string" && value.length <= 700_000
   && (/^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(value) || /^https:\/\/[^\s"'<>]+\.(jpe?g|png|webp|gif)$/i.test(value));
+// …or a video or GIF uploaded to Mesob (/api/product-media/…, up to 45 seconds).
+const isPicture = (value: unknown): value is string => isPhoto(value) || (typeof value === "string" && isUploadedFile(value));
 
 export function checkReview(value: unknown): { stars: number; text: string } | { error: string } {
   const raw = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
@@ -259,6 +263,7 @@ export function checkService(value: unknown): { service: ServiceInput } | { erro
   if (!Array.isArray(raw.images) || !raw.images.length) return { error: "Add at least one photo." };
   if (raw.images.length > serviceLimits.images) return { error: `Add up to ${serviceLimits.images} photos.` };
   if (!raw.images.every(isPicture)) return { error: "One of the photos can't be used. Add it again." };
+  if (isVideoSource(raw.images[0] as string)) return { error: "The main picture must be a photo. Make a photo the main one." };
   const ids = Array.isArray(raw.includedServiceIds) ? raw.includedServiceIds : [];
   if (!ids.every(isUuid) || new Set(ids).size !== ids.length || ids.length > serviceLimits.packageItems) return { error: "Choose the services in this package again." };
   if (raw.isPackage === true && ids.length < 2) return { error: "A package needs at least two of your services." };

@@ -1229,3 +1229,111 @@ ALTER TABLE shop_withdrawals DROP CONSTRAINT IF EXISTS shop_withdrawals_kind_che
 ALTER TABLE shop_withdrawals ADD CONSTRAINT shop_withdrawals_kind_check CHECK (kind IN ('shop', 'service', 'dealer'));
 ALTER TABLE withdrawal_codes DROP CONSTRAINT IF EXISTS withdrawal_codes_kind_check;
 ALTER TABLE withdrawal_codes ADD CONSTRAINT withdrawal_codes_kind_check CHECK (kind IN ('shop', 'service', 'dealer'));
+
+-- Looks for the home page (one per event: Genna, Valentine's…), made in Admin → Home page: any of
+-- its fixed words (English and Amharic), its pictures and its colours. At most one is live; with
+-- none live the home page shows its built-in look.
+CREATE TABLE IF NOT EXISTS home_looks (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 60),
+  content jsonb NOT NULL DEFAULT '{}',
+  live boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  updated_by uuid REFERENCES app_users(id) ON DELETE SET NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS home_looks_one_live ON home_looks (live) WHERE live;
+-- Replaced by home_looks before it was ever used.
+DROP TABLE IF EXISTS home_story;
+
+-- Migration 046
+-- Cities: admins limited to some delivery cities, and the city of each shop and delivery person.
+-- An admin limited to cities sees only orders whose recipient is in those cities, and only the
+-- delivery people, support messages and shop and service owners there. Empty means every city.
+ALTER TABLE admin_permissions ADD COLUMN IF NOT EXISTS city_ids uuid[] NOT NULL DEFAULT '{}';
+-- The delivery city a shop is in (the owner chooses it); its products come first for customers there.
+ALTER TABLE shop_owner_profiles ADD COLUMN IF NOT EXISTS city_id uuid REFERENCES delivery_cities(id) ON DELETE SET NULL;
+-- The delivery city a delivery person works in.
+ALTER TABLE delivery_profiles ADD COLUMN IF NOT EXISTS city_id uuid REFERENCES delivery_cities(id) ON DELETE SET NULL;
+-- Shops and delivery people from before cities count as being in the first city (Addis Ababa).
+UPDATE shop_owner_profiles SET city_id = (SELECT id FROM delivery_cities ORDER BY created_at, name LIMIT 1) WHERE city_id IS NULL;
+UPDATE delivery_profiles SET city_id = (SELECT id FROM delivery_cities ORDER BY created_at, name LIMIT 1) WHERE city_id IS NULL;
+
+-- Migration 047
+-- Delivery by size: each product has a parcel size (small, medium, large, xl), and Admin → Charges &
+-- shipping sets a starting price and a price per km for each. Small uses initial_price and
+-- price_per_km as before; sizes holds the others, e.g. {"large": {"initialPrice": 150, "pricePerKm": 20}}.
+ALTER TABLE products ADD COLUMN IF NOT EXISTS parcel text NOT NULL DEFAULT 'small';
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'products_parcel_check') THEN
+    ALTER TABLE products ADD CONSTRAINT products_parcel_check CHECK (parcel IN ('small', 'medium', 'large', 'xl'));
+  END IF;
+END $$;
+ALTER TABLE shipping_settings ADD COLUMN IF NOT EXISTS sizes jsonb NOT NULL DEFAULT '{}';
+
+-- Migration 048
+-- More ways to sell (migration 048): counted units (piece, pair, box, dozen, bunch, set) in whole
+-- numbers, and measured ones in steps: kg (0.25, 0.5, 1), g counted in 100 g (0.5, 1), litre
+-- (0.25, 0.5, 1) and metre (0.5, 1). A product's choices (sizes such as Small, Big or 1 L, 2 L)
+-- may each have their own price; NULL: the product's price.
+ALTER TABLE products DROP CONSTRAINT IF EXISTS products_sale_unit_check;
+ALTER TABLE products ADD CONSTRAINT products_sale_unit_check CHECK (
+  (sale_unit IN ('piece', 'pair', 'box', 'dozen', 'bunch', 'set') AND unit_step = 1)
+  OR (sale_unit IN ('kg', 'l') AND unit_step IN (0.25, 0.5, 1))
+  OR (sale_unit IN ('g', 'm') AND unit_step IN (0.5, 1)));
+ALTER TABLE order_items DROP CONSTRAINT IF EXISTS order_items_sale_unit_check;
+ALTER TABLE order_items ADD CONSTRAINT order_items_sale_unit_check
+  CHECK (sale_unit IN ('piece', 'pair', 'box', 'dozen', 'bunch', 'set', 'kg', 'g', 'l', 'm'));
+ALTER TABLE product_size_options ADD COLUMN IF NOT EXISTS price numeric(12, 2) CHECK (price IS NULL OR price > 0);
+
+-- Migration 049
+-- Stock for each choice (migration 049): a product's choices (shoe sizes 38, 39…, S, M, L) may each
+-- count their own stock; the product's stock is then their total. NULL: the choice uses the product's stock.
+ALTER TABLE product_size_options ADD COLUMN IF NOT EXISTS stock numeric(12, 3) CHECK (stock IS NULL OR stock >= 0);
+
+-- Migration 050
+-- Messages from Mesob (migration 050): a super admin writes to everyone, or to customers, the team,
+-- delivery people, shop owners, service owners or dealers. Each person gets it as a notification
+-- (in the bell, and by email or Telegram when they turned those on); the message is kept here.
+CREATE TABLE IF NOT EXISTS admin_broadcasts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  sent_by uuid REFERENCES app_users(id) ON DELETE SET NULL,
+  audiences text[] NOT NULL CHECK (cardinality(audiences) > 0),
+  message text NOT NULL CHECK (char_length(message) BETWEEN 1 AND 1000),
+  message_am text CHECK (message_am IS NULL OR char_length(message_am) BETWEEN 1 AND 1000),
+  recipients integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS admin_broadcasts_created_idx ON admin_broadcasts (created_at DESC);
+ALTER TABLE user_notifications DROP CONSTRAINT IF EXISTS user_notifications_event_type_check;
+ALTER TABLE user_notifications ADD CONSTRAINT user_notifications_event_type_check CHECK (event_type IN ('order_placed', 'order_status_updated', 'delivery_completed', 'gift_opened', 'gift_replied', 'delivery_location_confirmed', 'delivery_assigned', 'driver_nearby', 'driver_arrived', 'holiday_sale', 'service_booked', 'service_gift_arrived', 'service_done', 'service_rated', 'service_submitted', 'service_reviewed', 'product_submitted', 'product_reviewed', 'shop_sale', 'withdrawal_requested', 'withdrawal_decided', 'documents_submitted', 'documents_reviewed', 'shop_rated', 'owner_reported', 'report_decided', 'owner_warned', 'shop_documents_submitted', 'service_documents_submitted', 'shop_withdrawal_requested', 'service_withdrawal_requested', 'shop_policy_agreed', 'service_policy_agreed', 'shop_id_flagged', 'service_id_flagged', 'shop_rating_low', 'service_rating_low', 'shop_sold_out', 'product_sold_out', 'account_status', 'owner_updated', 'product_hidden', 'service_hidden', 'password_reset', 'fees_changed', 'rating_hidden', 'admin_access', 'delivery_access', 'shop_page_cleared', 'service_page_cleared', 'package_submitted', 'package_reviewed', 'owner_sale_saved', 'support_message', 'support_reply', 'dealer_applied', 'dealer_decided', 'dealer_sale', 'dealer_withdrawal_requested', 'mesob_message'));
+
+-- Migration 051
+-- News for customers (migration 051): a new product in a category they bought from, or a shop's or
+-- service's sale, near where they send gifts. Each customer gets at most one news notification in 12
+-- hours (bell, and email or Telegram if they turned those on); what waits goes in the next one.
+-- Products and sales that exist now count as told already (news_sent_at: the moment they were told).
+ALTER TABLE products ADD COLUMN IF NOT EXISTS news_sent_at timestamptz DEFAULT now();
+ALTER TABLE products ALTER COLUMN news_sent_at DROP DEFAULT;
+ALTER TABLE shop_owner_sales ADD COLUMN IF NOT EXISTS news_sent_at timestamptz DEFAULT now();
+ALTER TABLE shop_owner_sales ALTER COLUMN news_sent_at DROP DEFAULT;
+ALTER TABLE service_sales ADD COLUMN IF NOT EXISTS news_sent_at timestamptz DEFAULT now();
+ALTER TABLE service_sales ALTER COLUMN news_sent_at DROP DEFAULT;
+CREATE TABLE IF NOT EXISTS customer_news (
+  user_id uuid NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  kind text NOT NULL CHECK (kind IN ('product', 'shop_sale', 'service_sale')),
+  ref uuid NOT NULL,
+  line text NOT NULL,
+  line_am text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  sent_at timestamptz,
+  PRIMARY KEY (user_id, kind, ref)
+);
+CREATE INDEX IF NOT EXISTS customer_news_waiting_idx ON customer_news (user_id) WHERE sent_at IS NULL;
+ALTER TABLE user_notifications DROP CONSTRAINT IF EXISTS user_notifications_event_type_check;
+ALTER TABLE user_notifications ADD CONSTRAINT user_notifications_event_type_check CHECK (event_type IN ('order_placed', 'order_status_updated', 'delivery_completed', 'gift_opened', 'gift_replied', 'delivery_location_confirmed', 'delivery_assigned', 'driver_nearby', 'driver_arrived', 'holiday_sale', 'service_booked', 'service_gift_arrived', 'service_done', 'service_rated', 'service_submitted', 'service_reviewed', 'product_submitted', 'product_reviewed', 'shop_sale', 'withdrawal_requested', 'withdrawal_decided', 'documents_submitted', 'documents_reviewed', 'shop_rated', 'owner_reported', 'report_decided', 'owner_warned', 'shop_documents_submitted', 'service_documents_submitted', 'shop_withdrawal_requested', 'service_withdrawal_requested', 'shop_policy_agreed', 'service_policy_agreed', 'shop_id_flagged', 'service_id_flagged', 'shop_rating_low', 'service_rating_low', 'shop_sold_out', 'product_sold_out', 'account_status', 'owner_updated', 'product_hidden', 'service_hidden', 'password_reset', 'fees_changed', 'rating_hidden', 'admin_access', 'delivery_access', 'shop_page_cleared', 'service_page_cleared', 'package_submitted', 'package_reviewed', 'owner_sale_saved', 'support_message', 'support_reply', 'dealer_applied', 'dealer_decided', 'dealer_sale', 'dealer_withdrawal_requested', 'mesob_message', 'shop_news'));
+
+-- Migration 052
+-- Messages from Mesob to particular people (migration 052): a super admin can also write to chosen
+-- accounts. Their ids are kept with the message, so the history shows who got it.
+ALTER TABLE admin_broadcasts ADD COLUMN IF NOT EXISTS people uuid[];

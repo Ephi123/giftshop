@@ -10,7 +10,7 @@ import { readApiError } from "../components/form";
 import { clockLabel, weekDays } from "../lib/services";
 import { chargeInWords, checkStock, type OwnerProduct, type ShopDashboard, type ShopFees } from "../lib/shopOwners";
 import { formatPrice } from "../lib/shop";
-import { formatQuantity, soldByKg } from "../lib/units";
+import { formatQuantity, soldByAmount, priceUnitLabel, stockUnitLabels } from "../lib/units";
 import type { OwnerPackage } from "../lib/packages";
 import type { OwnerSaleState } from "../lib/ownSale";
 import OwnerSaleForm from "../components/OwnerSaleForm";
@@ -18,20 +18,22 @@ import PackagesView from "./PackagesView";
 import ShopProductForm from "./ShopProductForm";
 import SellerPageForm from "../components/SellerPageForm";
 import MoneyView, { type Money } from "../components/MoneyView";
+import OwnerCodes from "../components/OwnerCodes";
 import PapersView, { papersMessage } from "../components/PapersView";
 import { AgreeToPolicy, PolicyAgreed, type Policy } from "../components/SellerPolicy";
 import { Stars } from "../components/ServiceRating";
 import type { OwnerDocuments } from "../lib/trust";
 import { notificationLink, notificationPlace } from "../lib/notificationLinks";
 import MesobLoader from "../components/MesobLoader";
+import ShopCity from "./ShopCity";
 
 // The shop owner's page: how their products sell, their products and stock, their money, and
 // their papers (business licence and national ID), which Mesob checks before anything is for sale.
 
 type Products = { businessName: string; category: string; fees: ShopFees; products: OwnerProduct[] };
 type Notice = { id: string; message: string; eventType?: string; orderId?: string | null; forRole?: string | null; createdAt: string; readAt: string | null };
-type Tab = "dashboard" | "products" | "packages" | "sale" | "page" | "money" | "papers";
-const tabs: readonly Tab[] = ["dashboard", "products", "packages", "sale", "page", "money", "papers"];
+type Tab = "dashboard" | "products" | "packages" | "sale" | "codes" | "page" | "money" | "papers";
+const tabs: readonly Tab[] = ["dashboard", "products", "packages", "sale", "codes", "page", "money", "papers"];
 
 async function load<T>(address: string, fallback: string): Promise<T> {
   const response = await fetch(address, { cache: "no-store" });
@@ -192,12 +194,13 @@ export default function ShopOwnerPage() {
             <button type="button" className={tab === "products" ? "selected" : ""} aria-pressed={tab === "products"} onClick={() => setTab("products")}>{t("Products")} <span>{products.products.length}</span></button>
             <button type="button" className={tab === "packages" ? "selected" : ""} aria-pressed={tab === "packages"} onClick={() => { setNotice(""); setTab("packages"); }}>{t("Packages")} <span>{packages.length}</span></button>
             <button type="button" className={tab === "sale" ? "selected" : ""} aria-pressed={tab === "sale"} onClick={() => { setNotice(""); setTab("sale"); }}>{t("Sale")}</button>
+            <button type="button" className={tab === "codes" ? "selected" : ""} aria-pressed={tab === "codes"} onClick={() => { setNotice(""); setTab("codes"); }}>{t("Dealers & promo codes")}</button>
             <button type="button" className={tab === "page" ? "selected" : ""} aria-pressed={tab === "page"} onClick={() => { setNotice(""); setTab("page"); }}>{t("My page")}</button>
             <button type="button" className={tab === "money" ? "selected" : ""} aria-pressed={tab === "money"} onClick={() => { setNotice(""); setTab("money"); }}>{t("Money")} <span>{formatPrice(money.balance.balance)}</span></button>
             <button type="button" className={tab === "papers" ? "selected" : ""} aria-pressed={tab === "papers"} onClick={() => { setNotice(""); setTab("papers"); }}>{t("Papers")} <span>{papers.status === "approved" ? "✓" : papers.status === "waiting" ? "⏳" : "!"}</span></button>
           </div>
 
-          {tab === "dashboard" ? <SalesView dashboard={dashboard} />
+          {tab === "dashboard" ? <><ShopCity onlyIfMissing /><SalesView dashboard={dashboard} /></>
             : tab === "packages" ? (
               <PackagesView
                 packages={packages}
@@ -218,7 +221,8 @@ export default function ShopOwnerPage() {
                 onSaved={done}
               />
             )
-            : tab === "page" ? <SellerPageForm kind="shop" open={papers.status === "approved"} />
+            : tab === "codes" ? <OwnerCodes kind="shop" />
+            : tab === "page" ? <><ShopCity /><SellerPageForm kind="shop" open={papers.status === "approved"} /></>
             : tab === "money" ? <MoneyView money={money} kind="shop" onDone={done} />
             : tab === "papers" ? <>
               <PapersView papers={papers} onSaved={(next, message) => { setPapers(next); done(message); }} />
@@ -253,7 +257,7 @@ function ProductRow({ product, papersOk, onEdit, onDone }: { product: OwnerProdu
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const count = Number(stock);
-  const byKg = soldByKg(product.details);
+  const byKg = soldByAmount(product.details);
   const stockOk = stock.trim() !== "" && checkStock(count, byKg) !== null;
 
   async function change(body: Record<string, unknown>, message: string, method = "PATCH") {
@@ -278,7 +282,7 @@ function ProductRow({ product, papersOk, onEdit, onDone }: { product: OwnerProdu
       <ProductMedia src={product.images[0]} alt="" loading="lazy" />
       <div>
         <h3>{product.name}</h3>
-        <p>{t("You get")} <b>{formatPrice(product.price)}</b>{byKg && ` ${t("per kg")}`} · {t("{count} sold", { count: formatQuantity(product.sold, product.details.saleUnit) })}</p>
+        <p>{t("You get")} <b>{formatPrice(product.price)}</b>{priceUnitLabel(product.details) && ` ${t(priceUnitLabel(product.details))}`} · {t("{count} sold", { count: formatQuantity(product.sold, product.details.saleUnit) })}</p>
         {product.details.colors && (
           <p className="owner-product-colors">{product.details.colors.map((color) => <span key={color.name}><i style={{ backgroundColor: color.hex }} aria-hidden="true" />{t(color.name)}</span>)}</p>
         )}
@@ -291,10 +295,15 @@ function ProductRow({ product, papersOk, onEdit, onDone }: { product: OwnerProdu
             : product.stock <= 0 ? t("Sold out: add stock so customers can buy it")
             : t("Customers can buy it")}
         </small>
-        <form className="shop-stock" onSubmit={(event: FormEvent) => { event.preventDefault(); if (stockOk) void change({ stock: count }, t("{name}: {count} in stock.", { name: product.name, count: formatQuantity(count, product.details.saleUnit) })); }}>
-          <label>{byKg ? t("Kilograms in stock") : t("In stock")}<input type="number" inputMode={byKg ? "decimal" : "numeric"} min="0" step={byKg ? "0.001" : "1"} value={stock} onChange={(event) => setStock(event.target.value)} aria-label={t("In stock")} /></label>
+        {product.details.sizeStock && Object.keys(product.details.sizeStock).length ? (
+          <p className="shop-stock shop-stock-sizes">
+            {t("In stock")}: {(product.details.sizes || []).map((size) => `${size}: ${formatQuantity(product.details.sizeStock?.[size] ?? 0, product.details.saleUnit)}`).join(" · ")}
+            <small>{t("Change each choice's stock with Edit.")}</small>
+          </p>
+        ) : <form className="shop-stock" onSubmit={(event: FormEvent) => { event.preventDefault(); if (stockOk) void change({ stock: count }, t("{name}: {count} in stock.", { name: product.name, count: formatQuantity(count, product.details.saleUnit) })); }}>
+          <label>{product.details.saleUnit && product.details.saleUnit !== "piece" ? t("In stock ({unit})", { unit: t(stockUnitLabels[product.details.saleUnit]) }) : t("In stock")}<input type="number" inputMode={byKg ? "decimal" : "numeric"} min="0" step={byKg ? "0.001" : "1"} value={stock} onChange={(event) => setStock(event.target.value)} aria-label={t("In stock")} /></label>
           <button type="submit" className="button button-outline" disabled={busy || !stockOk || count === product.stock}>{t("Save stock")}</button>
-        </form>
+        </form>}
         {error && <p className="form-error" role="alert">{t(error)}</p>}
       </div>
       <span className="owner-service-actions">

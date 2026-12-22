@@ -4,9 +4,9 @@ import { useEffect, useId, useRef, useState } from "react";
 import { celebrate, prefersReducedMotion } from "./celebrate";
 import ProductMedia from "./ProductMedia";
 import { useT } from "./Preferences";
-import { formatQuantity } from "../lib/units";
+import { formatQuantity, type SaleUnit, soldByAmount } from "../lib/units";
 
-export type RevealItem = { name: string; image: string; quantity: number; unit?: "kg"; options?: Record<string, string> };
+export type RevealItem = { name: string; image: string; quantity: number; unit?: SaleUnit; options?: Record<string, string> };
 
 /**
  * The opening moment: a woven mesob (መሶብ) sways in, its pointed lid lifts away
@@ -159,7 +159,7 @@ export function GiftPhotos({ items }: { items: RevealItem[] }) {
           <ProductMedia src={current.image} alt={t(current.name)} key={current.image} video="loop" />
           <span className="gift-photo-caption">
             <small>{t("YOUR GIFT")}</small>
-            <b>{t(current.name)}{current.unit === "kg" ? ` · ${formatQuantity(current.quantity, "kg")}` : current.quantity > 1 ? ` × ${current.quantity}` : ""}</b>
+            <b>{t(current.name)}{soldByAmount({ saleUnit: current.unit }) ? ` · ${formatQuantity(current.quantity, current.unit)}` : current.quantity > 1 ? ` × ${current.quantity}` : ""}</b>
             {options && <em>{options}</em>}
           </span>
           <span className="gift-photo-sparkle s1" aria-hidden="true">✦</span>

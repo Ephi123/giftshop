@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "../../../lib/server/access";
+import { cityLimitOf, serviceOwnerInCities, shopOwnerInCities } from "../../../lib/server/adminCities";
 import { ensureSchema, getDb } from "../../../lib/server/db";
 import { loadBalance, type OwnerKind, withdrawalArea } from "../../../lib/server/withdrawals";
 
@@ -11,6 +12,9 @@ export async function GET(request: Request) {
   const kind: OwnerKind = asked === "service" || asked === "dealer" ? asked : "shop";
   const access = await requireAdmin(withdrawalArea(kind));
   if (!access.ok) return access.response;
+  // An admin limited to cities sees the payouts of owners there (dealers aren't in a city).
+  const cities = kind === "dealer" ? null : cityLimitOf(access.session);
+  const inCities = !cities ? "" : `AND ${kind === "shop" ? shopOwnerInCities("withdrawals.owner_id", "$2") : serviceOwnerInCities("withdrawals.owner_id", "$2")}`;
   try {
     await ensureSchema();
     const result = await getDb().query<{ ownerId: string; status: string; balance?: number }>(
@@ -23,10 +27,10 @@ export async function GET(request: Request) {
          LEFT JOIN service_owner_profiles services ON services.user_id = withdrawals.owner_id AND withdrawals.kind = 'service'
          JOIN app_users users ON users.id = withdrawals.owner_id
          LEFT JOIN customer_profiles profiles ON profiles.user_id = withdrawals.owner_id
-        WHERE withdrawals.kind = $1
+        WHERE withdrawals.kind = $1 ${inCities}
         ORDER BY withdrawals.status = 'requested' DESC, withdrawals.created_at DESC
         LIMIT 60`,
-      [kind],
+      cities ? [kind, cities] : [kind],
     );
     // Waiting ones show the owner's balance now, so the admin sees what sending leaves.
     const balances = new Map<string, number>();

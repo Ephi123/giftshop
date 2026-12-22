@@ -5,7 +5,7 @@ import GiftFitFields from "../admin/GiftFitFields";
 import { checkGiftFit, everyone, type GiftFit } from "../lib/giftFinder";
 import { itemsTotal, packageLimits, type ShopPackage } from "../lib/packages";
 import { formatPrice, type Product } from "../lib/shop";
-import { formatQuantity, quantityStep, roundQuantity, soldByKg } from "../lib/units";
+import { formatQuantity, quantityStep, roundQuantity, soldByAmount, priceUnitLabel } from "../lib/units";
 import PictureField from "./PictureField";
 import { SubmitButton, readApiError } from "./form";
 import { usePreferences } from "./Preferences";
@@ -62,7 +62,7 @@ export default function PackageForm({ address, editing, shown = true, products, 
 
   function addProduct(productId: string) {
     const product = byId.get(productId);
-    if (product) set({ items: [...draft.items, { productId, quantity: String(soldByKg(product) ? Math.max(1, quantityStep(product)) : 1) }] });
+    if (product) set({ items: [...draft.items, { productId, quantity: String(soldByAmount(product) ? Math.max(1, quantityStep(product)) : 1) }] });
   }
 
   function step(product: Product, direction: 1 | -1) {
@@ -114,7 +114,7 @@ export default function PackageForm({ address, editing, shown = true, products, 
         {gone > 0 && <p className="form-error">{t("Products that are no longer on sale were left out. Save to keep the package without them.")}</p>}
         {lines.map(({ product, quantity }) => (
           <div className="package-item-row" key={product.id}>
-            <span className="package-item-name"><b>{t(product.name)}</b><small>{formatPrice(product.price)} {soldByKg(product) ? t("per kg") : t("each")}</small></span>
+            <span className="package-item-name"><b>{t(product.name)}</b><small>{formatPrice(product.price)} {t(priceUnitLabel(product) || "each")}</small></span>
             <div className="quantity-control">
               <button type="button" onClick={() => step(product, -1)} aria-label={t("Less {name}", { name: t(product.name) })}>−</button>
               <span>{formatQuantity(quantity || 0, product.saleUnit)}</span>
@@ -129,7 +129,7 @@ export default function PackageForm({ address, editing, shown = true, products, 
               <option value="">{t("Choose a product…")}</option>
               {addable.map((product) => (
                 <option key={product.id} value={product.id}>
-                  {t(product.category)} · {t(product.name)} · {formatPrice(product.price)}{soldByKg(product) ? ` ${t("per kg")}` : ""}
+                  {t(product.category)} · {t(product.name)} · {formatPrice(product.price)}{priceUnitLabel(product) ? ` ${t(priceUnitLabel(product))}` : ""}
                 </option>
               ))}
             </select>

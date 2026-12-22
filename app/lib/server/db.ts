@@ -49,6 +49,128 @@ CREATE INDEX IF NOT EXISTS user_notifications_email_waiting_idx
 ALTER TABLE customer_profiles ADD COLUMN IF NOT EXISTS notification_emails boolean NOT NULL DEFAULT true;
 `;
 
+const CUSTOMER_NEWS_SQL = `-- News for customers (migration 051): a new product in a category they bought from, or a shop's or
+-- service's sale, near where they send gifts. Each customer gets at most one news notification in 12
+-- hours (bell, and email or Telegram if they turned those on); what waits goes in the next one.
+-- Products and sales that exist now count as told already (news_sent_at: the moment they were told).
+ALTER TABLE products ADD COLUMN IF NOT EXISTS news_sent_at timestamptz DEFAULT now();
+ALTER TABLE products ALTER COLUMN news_sent_at DROP DEFAULT;
+ALTER TABLE shop_owner_sales ADD COLUMN IF NOT EXISTS news_sent_at timestamptz DEFAULT now();
+ALTER TABLE shop_owner_sales ALTER COLUMN news_sent_at DROP DEFAULT;
+ALTER TABLE service_sales ADD COLUMN IF NOT EXISTS news_sent_at timestamptz DEFAULT now();
+ALTER TABLE service_sales ALTER COLUMN news_sent_at DROP DEFAULT;
+CREATE TABLE IF NOT EXISTS customer_news (
+  user_id uuid NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  kind text NOT NULL CHECK (kind IN ('product', 'shop_sale', 'service_sale')),
+  ref uuid NOT NULL,
+  line text NOT NULL,
+  line_am text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  sent_at timestamptz,
+  PRIMARY KEY (user_id, kind, ref)
+);
+CREATE INDEX IF NOT EXISTS customer_news_waiting_idx ON customer_news (user_id) WHERE sent_at IS NULL;
+`;
+
+/**
+ * Every kind of notification. Older steps above set shorter lists, so this runs again as the last
+ * step: add a new kind here (and in a migration), never only in a step.
+ */
+const NOTIFICATION_KINDS_SQL = `ALTER TABLE user_notifications ADD CONSTRAINT user_notifications_event_type_check
+             CHECK (event_type IN ('order_placed', 'order_status_updated', 'delivery_completed', 'gift_opened', 'gift_replied',
+                                   'delivery_location_confirmed', 'delivery_assigned', 'driver_nearby', 'driver_arrived', 'holiday_sale',
+                        'service_booked', 'service_gift_arrived', 'service_done', 'service_rated', 'service_submitted', 'service_reviewed',
+                        'product_submitted', 'product_reviewed', 'shop_sale', 'withdrawal_requested', 'withdrawal_decided',
+                        'documents_submitted', 'documents_reviewed', 'shop_rated', 'owner_reported', 'report_decided', 'owner_warned',
+                        'shop_documents_submitted', 'service_documents_submitted', 'shop_withdrawal_requested',
+                        'service_withdrawal_requested', 'shop_policy_agreed', 'service_policy_agreed', 'shop_id_flagged',
+                        'service_id_flagged', 'shop_rating_low', 'service_rating_low', 'shop_sold_out', 'product_sold_out',
+                        'account_status', 'owner_updated', 'product_hidden', 'service_hidden', 'password_reset',
+                        'fees_changed', 'rating_hidden', 'admin_access', 'delivery_access', 'shop_page_cleared', 'service_page_cleared',
+                        'package_submitted', 'package_reviewed', 'owner_sale_saved',
+                        'support_message', 'support_reply', 'dealer_applied', 'dealer_decided', 'dealer_sale', 'dealer_withdrawal_requested', 'mesob_message', 'shop_news'))`;
+
+const PEOPLE_MESSAGES_SQL = `-- Messages from Mesob to particular people (migration 052).
+ALTER TABLE admin_broadcasts ADD COLUMN IF NOT EXISTS people uuid[];
+`;
+
+const BROADCASTS_SQL = `-- Messages from Mesob (migration 050): a super admin writes to everyone, or to customers, the team,
+-- delivery people, shop owners, service owners or dealers. Each person gets it as a notification
+-- (in the bell, and by email or Telegram when they turned those on); the message is kept here.
+CREATE TABLE IF NOT EXISTS admin_broadcasts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  sent_by uuid REFERENCES app_users(id) ON DELETE SET NULL,
+  audiences text[] NOT NULL CHECK (cardinality(audiences) > 0),
+  message text NOT NULL CHECK (char_length(message) BETWEEN 1 AND 1000),
+  message_am text CHECK (message_am IS NULL OR char_length(message_am) BETWEEN 1 AND 1000),
+  recipients integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS admin_broadcasts_created_idx ON admin_broadcasts (created_at DESC);
+`;
+
+const CHOICE_STOCK_SQL = `-- Stock for each choice (migration 049): a product's choices (shoe sizes 38, 39…, S, M, L) may each
+-- count their own stock; the product's stock is then their total. NULL: the choice uses the product's stock.
+ALTER TABLE product_size_options ADD COLUMN IF NOT EXISTS stock numeric(12, 3) CHECK (stock IS NULL OR stock >= 0);
+`;
+
+const SALE_UNITS_SQL = `-- More ways to sell (migration 048): counted units (piece, pair, box, dozen, bunch, set) in whole
+-- numbers, and measured ones in steps: kg (0.25, 0.5, 1), g counted in 100 g (0.5, 1), litre
+-- (0.25, 0.5, 1) and metre (0.5, 1). A product's choices (sizes such as Small, Big or 1 L, 2 L)
+-- may each have their own price; NULL: the product's price.
+ALTER TABLE products DROP CONSTRAINT IF EXISTS products_sale_unit_check;
+ALTER TABLE products ADD CONSTRAINT products_sale_unit_check CHECK (
+  (sale_unit IN ('piece', 'pair', 'box', 'dozen', 'bunch', 'set') AND unit_step = 1)
+  OR (sale_unit IN ('kg', 'l') AND unit_step IN (0.25, 0.5, 1))
+  OR (sale_unit IN ('g', 'm') AND unit_step IN (0.5, 1)));
+ALTER TABLE order_items DROP CONSTRAINT IF EXISTS order_items_sale_unit_check;
+ALTER TABLE order_items ADD CONSTRAINT order_items_sale_unit_check
+  CHECK (sale_unit IN ('piece', 'pair', 'box', 'dozen', 'bunch', 'set', 'kg', 'g', 'l', 'm'));
+ALTER TABLE product_size_options ADD COLUMN IF NOT EXISTS price numeric(12, 2) CHECK (price IS NULL OR price > 0);
+`;
+
+const PARCEL_SIZES_SQL = `-- Delivery by size: each product has a parcel size (small, medium, large, xl), and Admin → Charges &
+-- shipping sets a starting price and a price per km for each. Small uses initial_price and
+-- price_per_km as before; sizes holds the others, e.g. {"large": {"initialPrice": 150, "pricePerKm": 20}}.
+ALTER TABLE products ADD COLUMN IF NOT EXISTS parcel text NOT NULL DEFAULT 'small';
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'products_parcel_check') THEN
+    ALTER TABLE products ADD CONSTRAINT products_parcel_check CHECK (parcel IN ('small', 'medium', 'large', 'xl'));
+  END IF;
+END $$;
+ALTER TABLE shipping_settings ADD COLUMN IF NOT EXISTS sizes jsonb NOT NULL DEFAULT '{}';
+`;
+
+const CITY_ADMINS_SQL = `-- Cities: admins limited to some delivery cities, and the city of each shop and delivery person.
+-- An admin limited to cities sees only orders whose recipient is in those cities, and only the
+-- delivery people, support messages and shop and service owners there. Empty means every city.
+ALTER TABLE admin_permissions ADD COLUMN IF NOT EXISTS city_ids uuid[] NOT NULL DEFAULT '{}';
+-- The delivery city a shop is in (the owner chooses it); its products come first for customers there.
+ALTER TABLE shop_owner_profiles ADD COLUMN IF NOT EXISTS city_id uuid REFERENCES delivery_cities(id) ON DELETE SET NULL;
+-- The delivery city a delivery person works in.
+ALTER TABLE delivery_profiles ADD COLUMN IF NOT EXISTS city_id uuid REFERENCES delivery_cities(id) ON DELETE SET NULL;
+-- Shops and delivery people from before cities count as being in the first city (Addis Ababa).
+UPDATE shop_owner_profiles SET city_id = (SELECT id FROM delivery_cities ORDER BY created_at, name LIMIT 1) WHERE city_id IS NULL;
+UPDATE delivery_profiles SET city_id = (SELECT id FROM delivery_cities ORDER BY created_at, name LIMIT 1) WHERE city_id IS NULL;
+`;
+
+const HOME_LOOKS_SQL = `-- Looks for the home page (one per event: Genna, Valentine's…), made in Admin → Home page: any of
+-- its fixed words (English and Amharic), its pictures and its colours. At most one is live; with
+-- none live the home page shows its built-in look.
+CREATE TABLE IF NOT EXISTS home_looks (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 60),
+  content jsonb NOT NULL DEFAULT '{}',
+  live boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  updated_by uuid REFERENCES app_users(id) ON DELETE SET NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS home_looks_one_live ON home_looks (live) WHERE live;
+-- Replaced by home_looks before it was ever used.
+DROP TABLE IF EXISTS home_story;
+`;
+
 const DEALERS_SQL = `-- A dealer (approved by the admin) shares products with their code; an order bought with it gives
 -- the dealer part of Mesob's service charge, part of the price of Mesob's own products (both
 -- percents set by the admin), and part of each owner's products (the percent that owner chose,
@@ -416,10 +538,13 @@ ALTER TABLE products ADD COLUMN IF NOT EXISTS sale_unit text NOT NULL DEFAULT 'p
 ALTER TABLE products ADD COLUMN IF NOT EXISTS unit_step numeric(6, 3) NOT NULL DEFAULT 1;
 ALTER TABLE products DROP CONSTRAINT IF EXISTS products_sale_unit_check;
 ALTER TABLE products ADD CONSTRAINT products_sale_unit_check CHECK (
-  (sale_unit = 'piece' AND unit_step = 1) OR (sale_unit = 'kg' AND unit_step IN (0.25, 0.5, 1)));
+  (sale_unit IN ('piece', 'pair', 'box', 'dozen', 'bunch', 'set') AND unit_step = 1)
+  OR (sale_unit IN ('kg', 'l') AND unit_step IN (0.25, 0.5, 1))
+  OR (sale_unit IN ('g', 'm') AND unit_step IN (0.5, 1)));
 ALTER TABLE order_items ADD COLUMN IF NOT EXISTS sale_unit text NOT NULL DEFAULT 'piece';
 ALTER TABLE order_items DROP CONSTRAINT IF EXISTS order_items_sale_unit_check;
-ALTER TABLE order_items ADD CONSTRAINT order_items_sale_unit_check CHECK (sale_unit IN ('piece', 'kg'));
+ALTER TABLE order_items ADD CONSTRAINT order_items_sale_unit_check
+  CHECK (sale_unit IN ('piece', 'pair', 'box', 'dozen', 'bunch', 'set', 'kg', 'g', 'l', 'm'));
 DO $kg$ BEGIN
   IF (SELECT data_type FROM information_schema.columns WHERE table_name = 'products' AND column_name = 'stock_quantity') = 'integer' THEN
     ALTER TABLE products ALTER COLUMN stock_quantity TYPE numeric(12, 3);
@@ -777,7 +902,7 @@ INSERT INTO delivery_cities (name, name_am, latitude, longitude, radius_km)
 `;
 
 // Raise this with every schema change, so a dev server that is already running applies it too.
-const SCHEMA_VERSION = 52;
+const SCHEMA_VERSION = 61;
 
 const globalForPool = globalThis as typeof globalThis & {
   mesboPool?: Pool;
@@ -810,6 +935,11 @@ export function ensureSchema(): Promise<void> {
     globalForPool.mesboSchemaReady = (async () => {
       const client = await getDb().connect();
       try {
+        // The database remembers the newest upgrade it got. Older code still running somewhere (a dev
+        // server's old copy, or an old server during a deploy) must not undo a newer upgrade.
+        await client.query("CREATE TABLE IF NOT EXISTS mesob_schema_version (id boolean PRIMARY KEY DEFAULT true CHECK (id), version integer NOT NULL)");
+        const applied = (await client.query<{ version: number }>("SELECT version FROM mesob_schema_version")).rows[0]?.version ?? 0;
+        if (applied > SCHEMA_VERSION) return;
         // Service owners' accounts (migration 026). A new role can't be used in the transaction that adds it.
         await client.query("ALTER TYPE account_role ADD VALUE IF NOT EXISTS 'service_owner'");
         // Shop owners' accounts (migration 030).
@@ -822,19 +952,7 @@ export function ensureSchema(): Promise<void> {
           "ALTER TABLE user_notifications DROP CONSTRAINT IF EXISTS user_notifications_event_type_check",
         );
         await client.query(
-          `ALTER TABLE user_notifications ADD CONSTRAINT user_notifications_event_type_check
-             CHECK (event_type IN ('order_placed', 'order_status_updated', 'delivery_completed', 'gift_opened', 'gift_replied',
-                                   'delivery_location_confirmed', 'delivery_assigned', 'driver_nearby', 'driver_arrived', 'holiday_sale',
-                        'service_booked', 'service_gift_arrived', 'service_done', 'service_rated', 'service_submitted', 'service_reviewed',
-                        'product_submitted', 'product_reviewed', 'shop_sale', 'withdrawal_requested', 'withdrawal_decided',
-                        'documents_submitted', 'documents_reviewed', 'shop_rated', 'owner_reported', 'report_decided', 'owner_warned',
-                        'shop_documents_submitted', 'service_documents_submitted', 'shop_withdrawal_requested',
-                        'service_withdrawal_requested', 'shop_policy_agreed', 'service_policy_agreed', 'shop_id_flagged',
-                        'service_id_flagged', 'shop_rating_low', 'service_rating_low', 'shop_sold_out', 'product_sold_out',
-                        'account_status', 'owner_updated', 'product_hidden', 'service_hidden', 'password_reset',
-                        'fees_changed', 'rating_hidden', 'admin_access', 'delivery_access', 'shop_page_cleared', 'service_page_cleared',
-                        'package_submitted', 'package_reviewed', 'owner_sale_saved',
-                        'support_message', 'support_reply', 'dealer_applied', 'dealer_decided', 'dealer_sale', 'dealer_withdrawal_requested'))`,
+          NOTIFICATION_KINDS_SQL,
         );
         await client.query(
           `CREATE TABLE IF NOT EXISTS gift_access_attempts (
@@ -1045,8 +1163,32 @@ export function ensureSchema(): Promise<void> {
       await client.query(SUPPORT_SQL);
       // Dealers and promo codes (migration 044).
       await client.query(DEALERS_SQL);
+      // Looks for the home page, made in Admin → Home page (migration 045).
+      await client.query(HOME_LOOKS_SQL);
+      // Admins limited to cities, and the city of each shop and delivery person (migration 046).
+      await client.query(CITY_ADMINS_SQL);
+      // Delivery prices by parcel size (migration 047).
+      await client.query(PARCEL_SIZES_SQL);
+      // More sale units, and prices for a product's choices (migration 048).
+      await client.query(SALE_UNITS_SQL);
+      // Stock for each choice of a product (migration 049).
+      await client.query(CHOICE_STOCK_SQL);
+      // Messages from Mesob to everyone or a group (migration 050).
+      await client.query(BROADCASTS_SQL);
+      // News for customers: new products and sales near them (migration 051).
+      await client.query(CUSTOMER_NEWS_SQL);
+      // Messages from Mesob to particular people (migration 052).
+      await client.query(PEOPLE_MESSAGES_SQL);
+      // Last: the full list of notification kinds, after the older steps that set shorter ones.
+      await client.query("ALTER TABLE user_notifications DROP CONSTRAINT IF EXISTS user_notifications_event_type_check");
+      await client.query(NOTIFICATION_KINDS_SQL);
       // The GIF made from a product's photos (migration 022).
       await client.query("ALTER TABLE products ADD COLUMN IF NOT EXISTS animation text;");
+        await client.query(
+          `INSERT INTO mesob_schema_version (id, version) VALUES (true, $1)
+           ON CONFLICT (id) DO UPDATE SET version = GREATEST(mesob_schema_version.version, EXCLUDED.version)`,
+          [SCHEMA_VERSION],
+        );
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK").catch(() => undefined);

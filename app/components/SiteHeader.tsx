@@ -144,7 +144,7 @@ export default function SiteHeader({ active, bagCount, onOpenBag, onAddMessage }
           <PreferenceToggles tabIndex={menuOpen ? 0 : -1} />
           <div className="nav-drawer-footer">
             {session?.user?.id
-              ? <><a href="/account/profile" tabIndex={menuOpen ? 0 : -1}>{t("My profile")}</a><a href="/account/security" tabIndex={menuOpen ? 0 : -1}>{t("Security")}</a></>
+              ? <><a href="/account/profile" tabIndex={menuOpen ? 0 : -1}>{t("My profile")}</a><a href="/account/security" tabIndex={menuOpen ? 0 : -1}>{t("Security")}</a><a href="/dealer" tabIndex={menuOpen ? 0 : -1}>{t("Earn as a dealer")}</a></>
               : <a href="/account" tabIndex={menuOpen ? 0 : -1}>{t("Sign in or create an account")}</a>}
           </div>
         </nav>

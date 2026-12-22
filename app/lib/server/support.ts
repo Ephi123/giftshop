@@ -12,6 +12,7 @@ import {
 } from "../support";
 import { getDb } from "./db";
 import { notifyAdmins } from "./notify";
+import { conversationInCities } from "./adminCities";
 
 // Customer support conversations (see lib/support.ts). Customers see only their own; the team
 // sees them all. The team is told when a customer writes (once per turn, not per message), and
@@ -247,27 +248,30 @@ const viewFilter: Record<SupportView, string> = {
   closed: "conversations.status = 'closed' AND $1::uuid IS NOT NULL",
 };
 
-export async function listStaffConversations(staffId: string, view: SupportView, search: string): Promise<StaffConversation[]> {
+/** cities: an admin limited to cities sees conversations about them (see conversationInCities). */
+export async function listStaffConversations(staffId: string, view: SupportView, search: string, cities: string[] | null = null): Promise<StaffConversation[]> {
   const words = search.trim().toLowerCase();
   const result = await getDb().query<StaffRow>(
     `SELECT ${staffColumns} ${staffFrom}
       WHERE ${viewFilter[view]}
         AND ($2 = '' OR lower(conversations.subject || ' ' || customers.display_name || ' ' || COALESCE(profiles.email, '') || ' '
                               || COALESCE(profiles.phone_e164, '') || ' ' || COALESCE(orders.order_number, '')) LIKE '%' || $2 || '%')
+        ${cities ? `AND ${conversationInCities("conversations", "$3")}` : ""}
       ORDER BY ${view === "closed" ? "conversations.updated_at DESC" : "conversations.waiting_on = 'support' DESC, conversations.updated_at"}
       LIMIT 200`,
-    [staffId, words.replace(/[%_\\]/g, "")],
+    cities ? [staffId, words.replace(/[%_\\]/g, ""), cities] : [staffId, words.replace(/[%_\\]/g, "")],
   );
   return result.rows.map(mapStaff);
 }
 
-export async function supportCounts(staffId: string): Promise<SupportCounts> {
+export async function supportCounts(staffId: string, cities: string[] | null = null): Promise<SupportCounts> {
   const result = await getDb().query<SupportCounts>(
     `SELECT count(*) FILTER (WHERE status = 'open' AND waiting_on = 'support' AND (assigned_to IS NULL OR assigned_to = $1))::int AS waiting,
             count(*) FILTER (WHERE status = 'open' AND assigned_to = $1)::int AS mine,
             count(*) FILTER (WHERE status = 'open')::int AS open
-       FROM support_conversations`,
-    [staffId],
+       FROM support_conversations
+      ${cities ? `WHERE ${conversationInCities("support_conversations", "$2")}` : ""}`,
+    cities ? [staffId, cities] : [staffId],
   );
   return result.rows[0];
 }

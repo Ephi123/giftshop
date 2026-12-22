@@ -1,6 +1,7 @@
 "use client";
 
 import { type FormEvent, useEffect, useState } from "react";
+import ProductMedia from "../components/ProductMedia";
 import { FieldError, PasswordInput, PasswordStrengthMeter, SubmitButton, readApiError, useFormValidation } from "../components/form";
 import { clockLabel, mapsLink, serviceLimits, serviceTypes, weekDays, type ServiceForReview } from "../lib/services";
 import { Stars } from "../components/ServiceRating";
@@ -56,9 +57,9 @@ function ReviewCard({ service, onDone }: { service: ServiceForReview; onDone: (m
   return (
     <article className="service-review-card">
       <div className="service-review-photos">
-        <img src={service.images[photo] || service.images[0]} alt={service.name} />
+        <ProductMedia src={service.images[photo] || service.images[0]} alt={service.name} video="controls" />
         {service.images.length > 1 && <div>{service.images.map((image, index) => (
-          <button type="button" key={index} className={photo === index ? "selected" : ""} onClick={() => setPhoto(index)} aria-label={`Photo ${index + 1}`}><img src={image} alt="" /></button>
+          <button type="button" key={index} className={photo === index ? "selected" : ""} onClick={() => setPhoto(index)} aria-label={`Photo ${index + 1}`}><ProductMedia src={image} alt="" /></button>
         ))}</div>}
       </div>
       <div className="service-review-body">

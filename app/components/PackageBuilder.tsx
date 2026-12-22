@@ -7,7 +7,7 @@ import { usePreferences } from "./Preferences";
 import { usePricing } from "../lib/usePricing";
 import { itemsTotal, packageLimits, type PackageCartEntry } from "../lib/packages";
 import { getProductStock, type Product } from "../lib/shop";
-import { formatQuantity, quantityStep, roundQuantity, soldByKg } from "../lib/units";
+import { formatQuantity, quantityStep, roundQuantity, soldByAmount, unitField, priceUnitLabel } from "../lib/units";
 
 // "Make your own package": the customer mixes products (e.g. tef, shiro, berbere, or
 // roses and a candle), names it ("For Mom"), and it goes in the bag as one package.
@@ -84,7 +84,7 @@ export default function PackageBuilder({ products, onAdd, onClose }: Props) {
       name: packageName,
       image: lines[0].product.image,
       price: total,
-      items: lines.map(({ product, quantity }) => ({ productId: product.id, name: product.name, quantity, ...(soldByKg(product) ? { unit: "kg" as const } : {}) })),
+      items: lines.map(({ product, quantity }) => ({ productId: product.id, name: product.name, quantity, ...unitField(product.saleUnit) })),
       quantity: 1,
     });
   }
@@ -108,7 +108,7 @@ export default function PackageBuilder({ products, onAdd, onClose }: Props) {
           ) : lines.map(({ product, quantity }) => (
             <div className="package-item-row" key={product.id}>
               <ProductMedia src={product.image} alt="" />
-              <span className="package-item-name"><b>{t(product.name)}</b><small>{price(product.price)}{soldByKg(product) ? ` ${t("per kg")}` : ""} <RegularPrice item={product} price={price} /></small></span>
+              <span className="package-item-name"><b>{t(product.name)}</b><small>{price(product.price)}{priceUnitLabel(product) ? ` ${t(priceUnitLabel(product))}` : ""} <RegularPrice item={product} price={price} /></small></span>
               <div className="quantity-control">
                 <button type="button" onClick={() => change(product.id, -1)} aria-label={t("Less {name}", { name: t(product.name) })}>−</button>
                 <span>{formatQuantity(quantity, product.saleUnit)}</span>
@@ -127,7 +127,7 @@ export default function PackageBuilder({ products, onAdd, onClose }: Props) {
           {found.map((product) => (
             <li key={product.id}>
               <ProductMedia src={product.image} alt="" loading="lazy" />
-              <span><b>{t(product.name)}</b><small>{price(product.price)}{soldByKg(product) ? ` ${t("per kg")}` : ""} <RegularPrice item={product} price={price} /></small></span>
+              <span><b>{t(product.name)}</b><small>{price(product.price)}{priceUnitLabel(product) ? ` ${t(priceUnitLabel(product))}` : ""} <RegularPrice item={product} price={price} /></small></span>
               <button type="button" className="text-button" onClick={() => add(product)}>+ {t("Add")}</button>
             </li>
           ))}

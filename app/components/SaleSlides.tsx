@@ -2,7 +2,7 @@
 
 import { describeSale, wishOf, type PublicSale } from "../lib/holidaySale";
 import { sortProductsByNewest, type Product } from "../lib/shop";
-import { soldByKg } from "../lib/units";
+import { soldByAmount, priceUnitLabel } from "../lib/units";
 import ProductMedia from "./ProductMedia";
 import { usePreferences } from "./Preferences";
 import { RegularPrice } from "./SalePrice";
@@ -36,7 +36,7 @@ export default function SaleSlides({ sale, products, price, onShow }: Props) {
   const wish = wishOf(sale, lang);
   const { title, dates } = describeSale(sale, lang, t);
   const badge = <span className="sale-badge">{t("{percent}% off", { percent: sale.percent })}</span>;
-  const perKg = (product: Product) => (soldByKg(product) ? ` ${t("per kg")}` : "");
+  const perKg = (product: Product) => (priceUnitLabel(product) ? ` ${t(priceUnitLabel(product))}` : "");
 
   return (
     <SlideShow

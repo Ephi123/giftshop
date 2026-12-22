@@ -30,7 +30,7 @@ export default function PackageCard({ pkg, showSeller = true, onAdd }: { pkg: Sh
   // Stock for a budget package is checked again when the order is placed.
   const add = () => onAdd({
     key: `package:${pkg.id}:${fitted ? budgetEtb : ""}`,
-    kind: "package", packageId: pkg.id, ...(fitted ? { budget: budgetEtb } : {}),
+    kind: "package", packageId: pkg.id, ...(fitted ? { budget: budgetEtb } : {}), ...(pkg.sellerId ? { sellerId: pkg.sellerId } : {}),
     name: pkg.name, image: pkg.image, price: shownPrice, items: shown, quantity: 1,
   });
   return (

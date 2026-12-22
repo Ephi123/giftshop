@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "../../../../../lib/server/access";
+import { guardCity } from "../../../../../lib/server/adminCities";
 import { ensureSchema } from "../../../../../lib/server/db";
 import { clearSellerPage } from "../../../../../lib/server/sellers";
 import { isUuid } from "../../../../../lib/services";
@@ -9,6 +10,8 @@ export async function DELETE(_request: Request, context: { params: Promise<{ id:
   const access = await requireAdmin("shops");
   if (!access.ok) return access.response;
   const { id } = await context.params;
+  const outside = await guardCity(access.session, "shopOwner", id);
+  if (outside) return outside;
   await ensureSchema();
   return isUuid(id) && await clearSellerPage(id, "shop")
     ? NextResponse.json({ cleared: true })

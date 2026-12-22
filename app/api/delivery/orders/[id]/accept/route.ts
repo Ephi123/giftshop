@@ -73,12 +73,12 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     await client.query(
       `INSERT INTO user_notifications (recipient_user_id, order_id, event_type, message)
        VALUES ($1, $2, 'order_status_updated', $3)`,
-      [order.customer_id, id, `Order ${order.order_number} is on its way: a delivery person accepted it.`],
+      [order.customer_id, id, `Order ${order.order_number} is on its way: the delivery person has it.`],
     );
     await client.query(
       `INSERT INTO user_notifications (recipient_role, order_id, event_type, message)
        VALUES ('admin', $1, 'order_status_updated', $2)`,
-      [id, `${session.user.name || "A delivery person"} accepted order ${order.order_number}.`],
+      [id, `${session.user.name || "A delivery person"} received the items for order ${order.order_number}: it's shipped. Track them live on the order.`],
     );
     await client.query("COMMIT");
   } catch (error) {

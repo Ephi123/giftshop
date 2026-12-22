@@ -5,6 +5,7 @@ import { loadDeliveryCities } from "./deliveryCities";
 import { askGemini } from "./gemini";
 import { paymentOptions } from "./payments";
 import { loadShippingRates } from "./shipping";
+import { parcelNames, parcelSizes, rateFor } from "../shipping";
 
 // Gemini answers the customer's question on the Help page from what Mesob knows: the shop's
 // rules below, today's delivery cities, prices and payment choices, and the customer's last
@@ -42,9 +43,9 @@ const shopFacts = [
   "When a delivery person accepts the order, the recipient gets a text message so they can confirm the delivery location on a map.",
   "Customers see all their orders, payment state and live delivery tracking under Account > Orders (\"Track an order\" in the menu). They also get notifications, and emails and Telegram messages if they set those up.",
   "Order steps: placed → processing → shipped → delivered. \"processing\" means the shop is preparing it; \"shipped\" means it is on its way.",
-  "The delivery fee depends on the distance from the shop to the delivery pin on the map. The delivery fee and any service charge are shown in the bag before paying.",
+  "The delivery fee depends on the size of the gifts (small, medium, large, very large: set on each product) and the distance from the shop that sells them to the delivery pin on the map; an order pays the fee of its biggest item. The delivery fee and any service charge are shown at checkout before paying.",
   "An order paid online that is not paid within 2 hours is cancelled by itself, and its items go back on sale. An unpaid order can be paid again from Account > Orders while it is still waiting.",
-  "Delivery addresses must be inside one of the delivery cities; customers put a pin on the map at checkout and can describe the place in their own words.",
+  "Customers in Ethiopia can send only inside the delivery cities. Customers abroad can send to any town in Ethiopia: at checkout they choose \"Another town in Ethiopia\", write the town and pin the spot; the fee is by the kilometre. Customers put a pin on the map at checkout and can describe the place in their own words.",
   "Payment states: unpaid = not paid yet; pending = the customer started paying online but it isn't confirmed yet (it can take a few minutes; if it isn't paid within 2 hours the order is cancelled); paid = paid; cancelled = it wasn't paid in time, so it was cancelled and nothing was charged.",
   "Customers in Ethiopia pay in birr; customers abroad see prices in US dollars at the National Bank of Ethiopia's rate and pay with Chapa.",
   "Refunds, cancelling a paid order, changing a paid order and problems with a delivered gift are handled by the support team, case by case.",
@@ -101,9 +102,10 @@ export async function answerHelperQuestion(
     rules: shopFacts,
     today: new Date().toISOString().slice(0, 10),
     deliveryCities: cities.map((city) => (city.nameAm ? `${city.name} (${city.nameAm})` : city.name)),
-    deliveryFee: rates.initialPrice || rates.pricePerKm
-      ? `${rates.initialPrice} birr to start, plus ${rates.pricePerKm} birr per km`
-      : "free at the moment",
+    deliveryFee: parcelSizes.every((parcel) => !rateFor(rates, parcel).initialPrice && !rateFor(rates, parcel).pricePerKm)
+      ? "free at the moment"
+      : parcelSizes.map((parcel) => `${parcelNames[parcel]}: ${rateFor(rates, parcel).initialPrice} birr to start, plus ${rateFor(rates, parcel).pricePerKm} birr per km`).join("; "),
+    thisCustomerIsAbroad: Boolean(pricing.country && pricing.country !== "ET"),
     howThisCustomerCanPay: payment.methods.length === 0 ? "Online payment is not available right now."
       : payment.methods.map((method) => method === "payo"
         ? "Payo: telebirr or a bank transfer into Mesob's account, with no extra fee."

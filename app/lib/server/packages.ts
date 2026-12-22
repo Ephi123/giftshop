@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from "pg";
 import { checkGiftFit, readGiftFit, type GiftFit } from "../giftFinder";
 import { packagePercentOff, percentOff, putOnSale, type ActiveSale } from "../holidaySale";
 import { packageLimits, type ShopPackage } from "../packages";
-import { isValidQuantity } from "../units";
+import { isValidQuantity, unitField, soldByAmount, asSaleUnit, formatQuantity, quantityStep } from "../units";
 import { isPublicFileUrl } from "./storage";
 
 // Loads packages with their products' current names, prices, steps and stock.
@@ -36,8 +36,8 @@ function mapPackage(row: Record<string, unknown>, sale: ActiveSale | null): Shop
     name: line.name,
     image: line.image || "",
     quantity: Number(line.quantity),
-    ...(line.unit === "kg" ? { unit: "kg" as const } : {}),
-    unitStep: line.unit === "kg" ? Number(line.unitStep) : 1,
+    ...unitField(line.unit),
+    unitStep: soldByAmount({ saleUnit: line.unit }) ? Number(line.unitStep) : 1,
     price: Number(line.price),
     available: Boolean(line.active) && Number(line.stock) >= Number(line.quantity) - 1e-9,
   }, percentOff(sale, line.productId, line.categoryId)));
@@ -129,9 +129,9 @@ export async function parsePackageInput(db: Db, value: unknown, ownerId: string 
   for (const item of items) {
     const product = byId.get(item.productId);
     if (!product) return { error: "A product in the package is no longer on sale." };
-    const sold = { saleUnit: product.sale_unit === "kg" ? "kg" as const : "piece" as const, unitStep: product.unit_step };
+    const sold = { saleUnit: asSaleUnit(product.sale_unit), unitStep: product.unit_step };
     if (!isValidQuantity(item.quantity, sold) || item.quantity > 10_000) {
-      return { error: sold.saleUnit === "kg" ? `Set ${product.name} in steps of ${product.unit_step} kg.` : `Set a whole number of ${product.name}.` };
+      return { error: soldByAmount(sold) ? `Set ${product.name} in steps of ${formatQuantity(quantityStep(sold), sold.saleUnit)}.` : `Set a whole number of ${product.name}.` };
     }
   }
   return { input: { name, description, image, tag, price: Math.round(price * 100) / 100, allowBudget: body.allowBudget === true, active: body.active !== false, items, fit: fit?.fit ?? null } };

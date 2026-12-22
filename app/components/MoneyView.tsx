@@ -14,7 +14,7 @@ export type Money = { balance: ShopBalance; withdrawals: ShopWithdrawal[]; confi
 
 const banks = ["telebirr", "CBE", "Awash Bank", "Dashen Bank", "Bank of Abyssinia"];
 
-export default function MoneyView({ money, kind, onDone }: { money: Money; kind: "shop" | "service"; onDone: (message: string) => void }) {
+export default function MoneyView({ money, kind, onDone }: { money: Money; kind: "shop" | "service" | "dealer"; onDone: (message: string) => void }) {
   const { t, lang } = usePreferences();
   const [amount, setAmount] = useState("");
   // Filled in from last time.
@@ -36,8 +36,8 @@ export default function MoneyView({ money, kind, onDone }: { money: Money; kind:
     const timer = window.setTimeout(() => setResendIn(resendIn - 1), 1000);
     return () => window.clearTimeout(timer);
   }, [resendIn]);
-  const base = kind === "shop" ? "/api/shop-owner" : "/api/service-owner";
-  const minimum = kind === "shop"
+  const base = kind === "shop" ? "/api/shop-owner" : kind === "dealer" ? "/api/dealer" : "/api/service-owner";
+  const minimum = kind !== "service"
     ? t("You can withdraw once you have at least 50 birr from delivered orders.")
     : t("You can withdraw once you have at least 50 birr from finished bookings.");
 
@@ -93,8 +93,8 @@ export default function MoneyView({ money, kind, onDone }: { money: Money; kind:
   return (
     <div className="viz-root shop-money">
       <div className="viz-tiles">
-        <div className="viz-tile"><span>{t("Your balance")}</span><b>{formatPrice(balance.balance)}</b><small>{balance.requested > 0 ? t("You can still ask for {amount}", { amount: formatPrice(balance.available) }) : kind === "shop" ? t("From delivered orders") : t("From finished bookings")}</small></div>
-        <div className="viz-tile"><span>{t("On the way")}</span><b>{formatPrice(balance.pending)}</b><small>{kind === "shop" ? t("Yours once delivered") : t("Yours once you finish the booking")}</small></div>
+        <div className="viz-tile"><span>{t("Your balance")}</span><b>{formatPrice(balance.balance)}</b><small>{balance.requested > 0 ? t("You can still ask for {amount}", { amount: formatPrice(balance.available) }) : kind !== "service" ? t("From delivered orders") : t("From finished bookings")}</small></div>
+        <div className="viz-tile"><span>{t("On the way")}</span><b>{formatPrice(balance.pending)}</b><small>{kind !== "service" ? t("Yours once delivered") : t("Yours once you finish the booking")}</small></div>
         <div className="viz-tile"><span>{t("Being sent")}</span><b>{formatPrice(balance.requested)}</b><small>{t("Asked for: leaves your balance once sent")}</small></div>
         <div className="viz-tile"><span>{t("Withdrawn")}</span><b>{formatPrice(balance.withdrawn)}</b><small>{t("Earned in all: {amount}", { amount: formatPrice(balance.earned) })}</small></div>
       </div>

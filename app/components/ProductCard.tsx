@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { defaultProductOptions, productImageForOptions, type Product } from "../lib/shop";
+import { defaultProductOptions, lowestPrice, productImageForOptions, type Product } from "../lib/shop";
 import { sellerLink } from "../lib/sellers";
-import { soldByKg } from "../lib/units";
+import { soldByAmount, priceUnitLabel } from "../lib/units";
 import { usePricing } from "../lib/usePricing";
 import { usePreferences } from "./Preferences";
 import ProductMedia from "./ProductMedia";
@@ -11,12 +11,14 @@ import { RegularPrice, SaleBadge } from "./SalePrice";
 import ShareButton from "./ShareButton";
 
 /** A product on the shop and on its seller's page: its colours, its price, and + to add it to the bag. */
-export default function ProductCard({ product, index, showSeller = true, onAdd }: {
+export default function ProductCard({ product, index, showSeller = true, near = false, onAdd }: {
   product: Product;
   /** Its place in the list, shown on the picture. */
   index: number;
   /** Who sells it, with a link to their page; not needed on that page itself. */
   showSeller?: boolean;
+  /** From a shop in the customer's city. */
+  near?: boolean;
   onAdd: (product: Product, options: Record<string, string>) => void;
 }) {
   const { t } = usePreferences();
@@ -35,12 +37,12 @@ export default function ProductCard({ product, index, showSeller = true, onAdd }
         {product.tag && <span className="product-tag">{t(product.tag)}</span>}
         <SaleBadge item={product} />
         <button type="button" className="quick-add" onClick={() => onAdd(product, options)} aria-label={t("Add {name} to bag", { name: t(product.name) })}>+</button>
-        <ShareButton compact kind="product" id={product.id} name={t(product.name)} price={`${price(product.price)}${soldByKg(product) ? ` ${t("per kg")}` : ""}`} color={color || undefined} />
+        <ShareButton compact kind="product" id={product.id} name={t(product.name)} price={`${price(product.price)}${priceUnitLabel(product) ? ` ${t(priceUnitLabel(product))}` : ""}`} color={color || undefined} />
         <span className="image-index">{String(index + 1).padStart(2, "0")}</span>
       </div>
       <div className="product-details">
-        <div><a className="product-title-link" href={link}><h3>{t(product.name)}</h3></a><span className="product-price">{price(product.price)}{soldByKg(product) && <small className="price-unit"> {t("per kg")}</small>} <RegularPrice item={product} price={price} /></span></div>
-        {showSeller && product.seller && product.sellerId && <a className="card-seller" href={sellerLink(product.sellerId)}>{product.seller}</a>}
+        <div><a className="product-title-link" href={link}><h3>{t(product.name)}</h3></a><span className="product-price">{product.sizePrices && lowestPrice(product) < product.price ? t("From {price}", { price: price(lowestPrice(product)) }) : price(product.price)}{priceUnitLabel(product) && <small className="price-unit"> {t(priceUnitLabel(product))}</small>} <RegularPrice item={product} price={price} /></span></div>
+        {showSeller && product.seller && product.sellerId && <a className="card-seller" href={sellerLink(product.sellerId)}>{product.seller}{near && <span className="near-tag"> · 📍 {t("Near you")}</span>}</a>}
         {product.colors?.some((option) => option.images?.length) && (
           <div className="card-colors" role="group" aria-label={t("Color")}>
             {product.colors.map((option) => (

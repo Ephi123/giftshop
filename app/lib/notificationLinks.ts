@@ -38,6 +38,10 @@ const adminTabs: Record<string, string> = {
 export function notificationLink(item: NotificationTarget, place: NotificationPlace): string {
   const event = item.eventType || "";
   const order = item.orderId ? `order=${encodeURIComponent(item.orderId)}` : "";
+  // A message from Mesob is read in full on the notifications page, whoever got it.
+  if (event === "mesob_message") return "/account/notifications";
+  // New products and sales: the shop.
+  if (event === "shop_news") return "/";
   switch (place) {
     case "customer":
       if (event === "gift_replied") return "/account/messages";

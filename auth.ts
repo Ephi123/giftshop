@@ -102,6 +102,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (!session.user) return session;
       session.user.roles = [];
       session.user.adminAreas = null;
+      session.user.adminCities = [];
       session.user.accountStatus = "deleted";
       if (!token.sub) return session;
       const result = await getDb().query<{
@@ -163,9 +164,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         if (session.user.roles.includes("admin")) {
           // No row means a full admin. Before the table exists, nobody has limits yet.
           const limits = await getDb()
-            .query<{ areas: string[] }>("SELECT areas FROM admin_permissions WHERE user_id = $1", [token.sub])
-            .catch(() => null);
+            .query<{ areas: string[]; cities: string[] | null }>("SELECT areas, city_ids::text[] AS cities FROM admin_permissions WHERE user_id = $1", [token.sub])
+            .catch(() => getDb()
+              .query<{ areas: string[]; cities: string[] | null }>("SELECT areas, NULL::text[] AS cities FROM admin_permissions WHERE user_id = $1", [token.sub])
+              .catch(() => null));
           session.user.adminAreas = limits?.rows[0]?.areas ?? null;
+          // Only a limited admin can be limited to cities.
+          session.user.adminCities = limits?.rows[0] ? limits.rows[0].cities ?? [] : [];
         }
       }
       return session;

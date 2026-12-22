@@ -9,8 +9,9 @@ import { checkGiftFit, everyone, type GiftFit } from "../lib/giftFinder";
 import { tKey } from "../lib/i18n";
 import { isUploadedMedia, isVideoSource } from "../lib/productMedia";
 import { getProductStock, type Product, type ProductColor } from "../lib/shop";
-import { quantityStep, roundQuantity, soldByKg } from "../lib/units";
+import { asSaleUnit, countedUnits, formatQuantity, measuredUnits, priceUnitLabel, quantityStep, roundQuantity, soldByAmount, stockUnitLabels, unitExamples, unitNames, unitSteps, type SaleUnit } from "../lib/units";
 import { limits, validateProduct } from "../lib/validation";
+import { parcelHints, parcelNames, parcelSizes, type ParcelSize } from "../lib/shipping";
 import { CharacterCount, FieldError, FieldHint, SubmitButton, useFormValidation } from "./form";
 import { usePreferences } from "./Preferences";
 import ProductMedia from "./ProductMedia";
@@ -24,8 +25,8 @@ type Draft = {
   category: string;
   price: string;
   stockQuantity: string;
-  /** "kg": price is per kg and stock is in kg. */
-  saleUnit: "piece" | "kg";
+  /** How it is sold; the price is per one (per kg, per pair…). */
+  saleUnit: SaleUnit;
   /** Step customers buy in, for kg products: "0.25", "0.5" or "1". */
   unitStep: string;
   description: string;
@@ -38,11 +39,17 @@ type Draft = {
   fit: GiftFit;
   colors: ProductColor[];
   sizes: string;
+  /** Each choice's own price, typed; empty: the product's price. */
+  sizePrices: Record<string, string>;
+  /** Whether each choice counts its own stock (shoe sizes, S/M/L…); the product's is then their total. */
+  sizeStockOn: boolean;
+  sizeStock: Record<string, string>;
+  parcel: ParcelSize;
 };
 
 const emptyDraft: Draft = {
   name: "", category: "", price: "", stockQuantity: "", saleUnit: "piece", unitStep: "1", description: "",
-  image: "", views: [], color: "#e8e9df", tag: "", fit: everyone, colors: [], sizes: "",
+  image: "", views: [], color: "#e8e9df", tag: "", fit: everyone, colors: [], sizes: "", sizePrices: {}, sizeStockOn: false, sizeStock: {}, parcel: "small",
 };
 
 /** Colours to add with one tap. */
@@ -62,7 +69,7 @@ function draftFrom(product: Product): Draft {
     category: product.category,
     price: String(product.price),
     stockQuantity: String(getProductStock(product)),
-    saleUnit: soldByKg(product) ? "kg" : "piece",
+    saleUnit: asSaleUnit(product.saleUnit),
     unitStep: String(quantityStep(product)),
     description: product.description,
     image: product.image,
@@ -72,8 +79,20 @@ function draftFrom(product: Product): Draft {
     fit: product.fit ?? everyone,
     colors: (product.colors || []).map((option) => ({ ...option, images: [...(option.images || [])] })),
     sizes: product.sizes?.join(", ") || "",
+    sizePrices: Object.fromEntries(Object.entries(product.sizePrices || {}).map(([size, price]) => [size, String(price)])),
+    sizeStockOn: Boolean(product.sizeStock && Object.keys(product.sizeStock).length),
+    sizeStock: Object.fromEntries(Object.entries(product.sizeStock || {}).map(([size, stock]) => [size, String(stock)])),
+    parcel: product.parcel ?? "small",
   };
 }
+
+/** Ready-made lists of choices, filled in with one tap. */
+const choicePresets: { label: string; sizes: string; ownStock: boolean }[] = [
+  { label: tKey("Shoes 36–45"), sizes: "36, 37, 38, 39, 40, 41, 42, 43, 44, 45", ownStock: true },
+  { label: tKey("Kids' shoes 24–35"), sizes: "24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35", ownStock: true },
+  { label: tKey("Clothes XS–XXL"), sizes: "XS, S, M, L, XL, XXL", ownStock: true },
+  { label: tKey("Small, Medium, Large"), sizes: "Small, Medium, Large", ownStock: false },
+];
 
 const listOf = (text: string) => Array.from(new Set(text.split(",").map((item) => item.trim()).filter(Boolean)));
 
@@ -105,11 +124,20 @@ export default function ProductForm({ editing, fixedCategory, categories = [], l
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  // Sizes or other choices: only for products that have them (shoes, clothes, cakes in two sizes…).
+  const [showChoices, setShowChoices] = useState(() => Boolean(editing?.sizes?.length));
   const turnGif = useTurnGif(
     [draft.image, ...draft.views],
     editing ? { pictures: [editing.image, ...(editing.gallery || [])], animation: editing.animation } : null,
   );
-  const byKg = draft.saleUnit === "kg";
+  const byKg = soldByAmount({ saleUnit: draft.saleUnit });
+  const perUnit = priceUnitLabel({ saleUnit: draft.saleUnit });
+  // With stock for each choice, the product's stock is their total.
+  const choiceList = listOf(draft.sizes);
+  const countsBySize = draft.sizeStockOn && choiceList.length > 0;
+  const stockText = countsBySize
+    ? String(roundQuantity(choiceList.reduce((sum, size) => sum + (Number(draft.sizeStock[size]) || 0), 0)))
+    : draft.stockQuantity;
   const busy = uploading || saving;
   const set = (changes: Partial<Draft>) => setDraft((current) => ({ ...current, ...changes }));
 
@@ -118,7 +146,7 @@ export default function ProductForm({ editing, fixedCategory, categories = [], l
       name: draft.name,
       category: draft.category,
       price: draft.price,
-      stockQuantity: draft.stockQuantity,
+      stockQuantity: stockText,
       saleUnit: draft.saleUnit,
       description: draft.description,
       image: draft.image,
@@ -180,6 +208,27 @@ export default function ProductForm({ editing, fixedCategory, categories = [], l
       return setError("These photos are too large together. Remove some, or save now and add the rest with Edit.");
     }
     const sizes = listOf(draft.sizes);
+    // A choice's own price: a positive amount, to the cent; left empty, it costs the product's price.
+    const sizePrices: Record<string, number> = {};
+    for (const size of sizes) {
+      const text = (draft.sizePrices[size] ?? "").trim();
+      if (!text) continue;
+      const amount = Number(text);
+      if (!(amount > 0) || !/^\d+(\.\d{1,2})?$/.test(text)) return setError(t("Enter a price above 0 for {size}, or leave it empty.", { size }));
+      sizePrices[size] = amount;
+    }
+    // Each choice's own stock: needed for every choice once it is turned on.
+    const sizeStock: Record<string, number> = {};
+    if (countsBySize) {
+      for (const size of sizes) {
+        const text = (draft.sizeStock[size] ?? "").trim();
+        const amount = Number(text);
+        if (!text || !Number.isFinite(amount) || amount < 0 || (byKg ? !/^\d+(\.\d{1,3})?$/.test(text) : !Number.isInteger(amount))) {
+          return setError(t("Enter how many of {size} are in stock (0 or more).", { size }));
+        }
+        sizeStock[size] = byKg ? roundQuantity(amount) : amount;
+      }
+    }
     setSaving(true);
     try {
       const animation = await turnGif.save();
@@ -189,16 +238,19 @@ export default function ProductForm({ editing, fixedCategory, categories = [], l
         name: draft.name.trim(),
         category: draft.category.trim(),
         price: Number(draft.price),
-        stockQuantity: byKg ? roundQuantity(Number(draft.stockQuantity)) : Number(draft.stockQuantity),
-        ...(byKg ? { saleUnit: "kg" as const, unitStep: Number(draft.unitStep) } : {}),
+        stockQuantity: byKg ? roundQuantity(Number(stockText)) : Number(stockText),
+        ...(draft.saleUnit !== "piece" ? { saleUnit: draft.saleUnit, ...(byKg ? { unitStep: Number(draft.unitStep) } : {}) } : {}),
         description: draft.description.trim(),
         image: draft.image,
         color: draft.color,
         ...(draft.tag.trim() ? { tag: draft.tag.trim() } : {}),
         fit: checkedFit.fit,
+        ...(draft.parcel !== "small" ? { parcel: draft.parcel } : {}),
         ...(gallery.length ? { gallery } : {}),
         ...(colors.length ? { colors } : {}),
         ...(sizes.length ? { sizes } : {}),
+        ...(Object.keys(sizePrices).length ? { sizePrices } : {}),
+        ...(countsBySize ? { sizeStock } : {}),
         ...(animation ? { animation } : {}),
       });
     } catch (cause) {
@@ -224,7 +276,7 @@ export default function ProductForm({ editing, fixedCategory, categories = [], l
           <FieldError idPrefix="product" name="category" message={form.errors.category} />
           {!fixedCategory && <datalist id="product-categories">{categories.map((category) => <option value={category} key={category} />)}</datalist>}
         </label>
-        <label className="field-label">{byKg ? t("Price per kg (ETB, birr)") : t("Price (ETB, birr)")}
+        <label className="field-label">{perUnit ? t("Price {per} (ETB, birr)", { per: t(perUnit) }) : t("Price (ETB, birr)")}
           <input type="number" inputMode="decimal" min="0.01" step="0.01" value={draft.price} onChange={(event) => set({ price: event.target.value })} {...form.field("price", "product")} />
           <FieldError idPrefix="product" name="price" message={form.errors.price} />
           {priceHint && <FieldHint>{priceHint(Number(draft.price))}</FieldHint>}
@@ -232,24 +284,35 @@ export default function ProductForm({ editing, fixedCategory, categories = [], l
       </div>
       <fieldset className="sold-by-field">
         <legend>{t("Sold by")}</legend>
-        <div className="sold-by-options">
-          <label><input type="radio" name="sale-unit" checked={!byKg} onChange={() => set({ saleUnit: "piece", unitStep: "1" })} /> {t("The piece")}</label>
-          <label><input type="radio" name="sale-unit" checked={byKg} onChange={() => set({ saleUnit: "kg" })} /> {t("The kilogram")} <small>{t("(tef, shiro, berbere…)")}</small></label>
-        </div>
+        <label className="field-label sold-by-unit">
+          <span className="visually-hidden">{t("Sold by")}</span>
+          <select value={draft.saleUnit} onChange={(event) => {
+            const saleUnit = asSaleUnit(event.target.value);
+            const steps = soldByAmount({ saleUnit }) ? unitSteps[saleUnit as keyof typeof unitSteps] : [1];
+            set({ saleUnit, unitStep: String(steps.includes(Number(draft.unitStep)) ? Number(draft.unitStep) : steps[steps.length - 1]) });
+          }}>
+            <optgroup label={t("Counted")}>
+              {countedUnits.map((unit) => <option key={unit} value={unit}>{t(unitNames[unit])}</option>)}
+            </optgroup>
+            <optgroup label={t("Measured")}>
+              {measuredUnits.map((unit) => <option key={unit} value={unit}>{t(unitNames[unit])}</option>)}
+            </optgroup>
+          </select>
+          <FieldHint>{t("For example: {examples}", { examples: t(unitExamples[draft.saleUnit]) })}</FieldHint>
+        </label>
         {byKg && (
           <label className="field-label">{t("Customers buy in steps of")}
             <select value={draft.unitStep} onChange={(event) => set({ unitStep: event.target.value })}>
-              <option value="0.25">250 g (0.25 kg)</option>
-              <option value="0.5">500 g (0.5 kg)</option>
-              <option value="1">1 kg</option>
+              {unitSteps[draft.saleUnit as keyof typeof unitSteps].map((step) => <option key={step} value={String(step)}>{formatQuantity(step, draft.saleUnit)}</option>)}
             </select>
-            <FieldHint>{t("The price above is per kg. A customer buying 2.5 kg pays 2.5 × that price.")}</FieldHint>
+            <FieldHint>{t("The price above is {per}. A customer buying {amount} pays {times} × that price.", { per: t(perUnit), amount: formatQuantity(2.5, draft.saleUnit), times: "2.5" })}</FieldHint>
           </label>
         )}
       </fieldset>
-      <label className="field-label">{byKg ? t("Kilograms in stock") : t("Quantity in stock")}
-        <input type="number" inputMode={byKg ? "decimal" : "numeric"} min="0" step={byKg ? "0.001" : "1"} value={draft.stockQuantity} onChange={(event) => set({ stockQuantity: event.target.value })} {...form.field("stockQuantity", "product")} />
+      <label className="field-label">{draft.saleUnit === "piece" ? t("Quantity in stock") : t("In stock ({unit})", { unit: t(stockUnitLabels[draft.saleUnit]) })}
+        <input type="number" inputMode={byKg ? "decimal" : "numeric"} min="0" step={byKg ? "0.001" : "1"} value={stockText} readOnly={countsBySize} onChange={(event) => set({ stockQuantity: event.target.value })} {...form.field("stockQuantity", "product")} />
         <FieldError idPrefix="product" name="stockQuantity" message={form.errors.stockQuantity} />
+        {countsBySize && <FieldHint>{t("The total of each choice's stock below.")}</FieldHint>}
         {stockHint && <FieldHint>{stockHint}</FieldHint>}
       </label>
       <label className="field-label">{t("Description")}
@@ -294,10 +357,47 @@ export default function ProductForm({ editing, fixedCategory, categories = [], l
         <FieldError idPrefix="product" name="colors" message={form.errors.colors} />
       </fieldset>
 
-      <label className="field-label">{t("Sizes")} <span>{t("With commas between them")}</span>
-        <input value={draft.sizes} onChange={(event) => set({ sizes: event.target.value })} placeholder={t("Small, Medium, Large")} {...form.field("sizes", "product")} />
-        <FieldError idPrefix="product" name="sizes" message={form.errors.sizes} />
-      </label>
+      {showChoices ? (
+        <div className="choices-section">
+          <label className="field-label">{t("Choices: sizes or amounts")} <span>{t("With commas between them")}</span>
+            <input value={draft.sizes} onChange={(event) => set({ sizes: event.target.value })} placeholder={t("e.g. Small, Big or 1 L, 2 L")} {...form.field("sizes", "product")} />
+            <FieldError idPrefix="product" name="sizes" message={form.errors.sizes} />
+          </label>
+          <div className="choice-presets" aria-label={t("Ready-made lists")}>
+            {choicePresets.map((preset) => (
+              <button type="button" key={preset.label} className="choice-preset" onClick={() => set({ sizes: preset.sizes, sizeStockOn: preset.ownStock || draft.sizeStockOn })}>{t(preset.label)}</button>
+            ))}
+          </div>
+          {choiceList.length > 0 && (
+            <fieldset className={`choice-prices${countsBySize ? " with-stock" : ""}`}>
+              <legend>{countsBySize ? t("Price and stock of each choice") : t("Price of each choice")}</legend>
+              <p className="field-hint">{t("Give a choice its own price, or leave it empty to use the product's price ({price}).", { price: draft.price ? `${draft.price} ETB` : "—" })}</p>
+              <label className="choice-stock-toggle">
+                <input type="checkbox" checked={draft.sizeStockOn} onChange={(event) => set({ sizeStockOn: event.target.checked })} />
+                {t("Count stock for each choice (e.g. how many pairs of size 41)")}
+              </label>
+              {choiceList.map((size) => (
+                <div key={size} className="choice-row">
+                  <b>{size}</b>
+                  <label className="field-label"><span>{t("Price")}</span>
+                    <input type="number" inputMode="decimal" min="0.01" step="0.01" value={draft.sizePrices[size] ?? ""} placeholder={draft.price}
+                      onChange={(event) => set({ sizePrices: { ...draft.sizePrices, [size]: event.target.value } })} />
+                  </label>
+                  {countsBySize && (
+                    <label className="field-label"><span>{t("In stock")}</span>
+                      <input type="number" inputMode={byKg ? "decimal" : "numeric"} min="0" step={byKg ? "0.001" : "1"} value={draft.sizeStock[size] ?? ""} placeholder="0"
+                        onChange={(event) => set({ sizeStock: { ...draft.sizeStock, [size]: event.target.value } })} />
+                    </label>
+                  )}
+                </div>
+              ))}
+            </fieldset>
+          )}
+          <button type="button" className="text-button choices-remove" onClick={() => { setShowChoices(false); set({ sizes: "", sizePrices: {}, sizeStock: {}, sizeStockOn: false }); }}>{t("Remove the choices")}</button>
+        </div>
+      ) : (
+        <button type="button" className="choice-preset choices-add" onClick={() => setShowChoices(true)}>+ {t("Add sizes or choices")}</button>
+      )}
       <div className="form-pair">
         <label className="field-label">{t("Colour behind the picture")}
           <input type="color" value={draft.color} onChange={(event) => set({ color: event.target.value })} />
@@ -308,6 +408,17 @@ export default function ProductForm({ editing, fixedCategory, categories = [], l
         </label>
       </div>
       <GiftFitFields fit={draft.fit} onChange={(fit) => set({ fit })} />
+      <fieldset className="parcel-choice">
+        <legend>{t("Size for delivery")}</legend>
+        <p className="field-hint">{t("Bigger things cost more to deliver. Choose the size of the wrapped gift.")}</p>
+        {parcelSizes.map((parcel) => (
+          <label key={parcel} className={draft.parcel === parcel ? "chosen" : ""}>
+            <input type="radio" name="parcel" value={parcel} checked={draft.parcel === parcel} onChange={() => set({ parcel })} />
+            <b>{t(parcelNames[parcel])}</b>
+            <small>{t(parcelHints[parcel])}</small>
+          </label>
+        ))}
+      </fieldset>
       {children}
       {error && <p className="form-error" role="alert">{t(error)}</p>}
       <SubmitButton busy={busy} busyLabel={uploading ? t("Uploading…") : t("Saving…")} arrow="↗">{saveLabel}</SubmitButton>

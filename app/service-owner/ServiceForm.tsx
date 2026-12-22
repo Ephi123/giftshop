@@ -1,13 +1,15 @@
 "use client";
 
 import { type ChangeEvent, type FormEvent, useEffect, useState } from "react";
-import { compressImage } from "../admin/uploadPicture";
+import { uploadPicture } from "../admin/uploadPicture";
+import { pictureFileTypes } from "../admin/ProductPictures";
 import LocationPicker, { type FoundAddress } from "../components/LocationPicker";
 import { usePreferences } from "../components/Preferences";
 import ProductMedia from "../components/ProductMedia";
 import { CharacterCount, SubmitButton, readApiError } from "../components/form";
 import { checkService, serviceLimits, weekDays, type OwnerService } from "../lib/services";
 import { formatPrice, type Product } from "../lib/shop";
+import { isVideoSource, productMediaLimits } from "../lib/productMedia";
 import { limits } from "../lib/validation";
 
 type Props = {
@@ -70,9 +72,11 @@ export default function ServiceForm({ editing, isPackage, services, onSaved, onC
     }
     setUploading(true);
     try {
+      // Photos are made smaller here; videos (up to 45 seconds) and GIFs are uploaded as they are.
       for (const file of files) {
-        const image = await compressImage(file);
-        setImages((current) => [...current, image]);
+        const image = await uploadPicture(file);
+        // The main picture stays a photo: lists show it as one.
+        setImages((current) => current.length === 0 && isVideoSource(image) ? [image] : [...current, image]);
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The photo could not be added.");
@@ -91,7 +95,8 @@ export default function ServiceForm({ editing, isPackage, services, onSaved, onC
     event.preventDefault();
     setError("");
     const draft = {
-      name, description, price: Number(price), images, isPackage, includedServiceIds: isPackage ? included : [],
+      // A video added first steps back for the first photo: the main picture is a photo.
+      name, description, price: Number(price), images: isVideoSource(images[0] ?? "") ? [...images.filter((image) => !isVideoSource(image)), ...images.filter(isVideoSource)] : images, isPackage, includedServiceIds: isPackage ? included : [],
       addressLine1, city, region, latitude: pin?.latitude, longitude: pin?.longitude,
       openDays, openFrom, openTo, durationMinutes: duration.trim() ? Number(duration) : null, isActive,
       // A product taken out of the shop since is left out.
@@ -155,21 +160,21 @@ export default function ServiceForm({ editing, isPackage, services, onSaved, onC
 
       <fieldset>
         <legend>{t("Photos")}</legend>
-        <p className="service-hint">{t("Up to {count}. The first one is the main photo.", { count: serviceLimits.images })}</p>
+        <p className="service-hint">{t("Up to {count}. The first one is the main photo. You can also add videos of up to {seconds} seconds.", { count: serviceLimits.images, seconds: productMediaLimits.videoSeconds })}</p>
         <div className="service-form-photos">
           {images.map((image, index) => (
             <div key={image.slice(-40) + index} className={index === 0 ? "main" : ""}>
-              <img src={image} alt={t("Photo {number}", { number: index + 1 })} />
+              <ProductMedia src={image} alt={t("Photo {number}", { number: index + 1 })} video="loop" />
               <span>
-                {index > 0 && <button type="button" onClick={() => setImages([image, ...images.filter((_, at) => at !== index)])}>{t("Make main")}</button>}
+                {index > 0 && !isVideoSource(image) && <button type="button" onClick={() => setImages([image, ...images.filter((_, at) => at !== index)])}>{t("Make main")}</button>}
                 <button type="button" onClick={() => setImages(images.filter((_, at) => at !== index))}>{t("Remove")}</button>
               </span>
             </div>
           ))}
           {images.length < serviceLimits.images && (
             <label className="product-picture-add">
-              <input type="file" accept="image/*" multiple onChange={(event) => void addPhotos(event)} disabled={uploading} />
-              <i aria-hidden="true">+</i><b>{uploading ? t("Adding…") : t("Add photos")}</b>
+              <input type="file" accept={pictureFileTypes} multiple onChange={(event) => void addPhotos(event)} disabled={uploading} />
+              <i aria-hidden="true">+</i><b>{uploading ? t("Adding…") : t("Add photos or a video")}</b>
             </label>
           )}
         </div>

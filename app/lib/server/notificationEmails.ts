@@ -4,6 +4,7 @@ import { notificationLink, notificationPlace } from "../notificationLinks";
 import { ensureSchema, getDb } from "./db";
 import { MailNotDelivered, mailConfigured, openMailer, type Mail } from "./mail";
 import { sendNotificationTelegrams, telegramConfigured } from "./notificationTelegram";
+import { runShopNews } from "./shopNews";
 
 // Every notification for one person (a customer, a shop or service owner, a driver) is also
 // emailed to them through Gmail (see mail.ts), unless they turned these emails off. Admins'
@@ -165,6 +166,8 @@ export function startNotificationEmails(): void {
   globalForEmails.mesboNotificationEmailTimer = setInterval(() => {
     void sendNotificationEmails();
     void sendNotificationTelegrams();
+    // New products and sales for customers become notifications here, then go out like the rest.
+    void runShopNews();
   }, INTERVAL_MS);
   globalForEmails.mesboNotificationEmailTimer.unref?.();
 }

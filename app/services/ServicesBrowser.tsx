@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { usePreferences } from "../components/Preferences";
-import { ServiceCard } from "../components/ServicesSection";
+import { ServiceCard, nearestFirst } from "../components/ServicesSection";
+import { NearMeBar, useDeliveryCities, useNearMe } from "../components/NearMe";
 import SiteHeader from "../components/SiteHeader";
 import { readApiError } from "../components/form";
 import { translator } from "../lib/i18n";
@@ -85,14 +86,17 @@ export default function ServicesBrowser() {
   const words = filters.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const filtering = Boolean(kind || place || band || saleOnly || goodOnly || words.length);
 
-  const shown = all.filter((service) =>
+  const near = useNearMe();
+  const cities = useDeliveryCities();
+  const unsorted = all.filter((service) =>
     (!kind || (kind === "packages" ? service.includes.length > 0 : service.serviceType === kind)) &&
     (!place || placeOf(service) === place) &&
     (!band || (service.price >= band.min && service.price < band.max)) &&
     (!saleOnly || service.regularPrice !== undefined) &&
     (!goodOnly || (service.rating?.average ?? 0) >= 4) &&
     words.every((word) => searchText.get(service.id)?.includes(word)));
-  // They come newest first.
+  // They come newest first; with the customer's place known, nearest first.
+  const shown = filters.sort ? unsorted : nearestFirst(unsorted, near, cities);
   if (filters.sort === "price-asc") shown.sort((a, b) => a.price - b.price);
   if (filters.sort === "price-desc") shown.sort((a, b) => b.price - a.price);
   if (filters.sort === "rating") {
@@ -119,6 +123,7 @@ export default function ServicesBrowser() {
         <div className="orders-empty"><span>♡</span><h3>{t("No services yet.")}</h3><p>{t("Our first services are on their way. Meanwhile, the shop is open.")}</p><a className="button button-dark" href="/">{t("Go to the shop")} <span>↗</span></a></div>
       ) : (
         <section className="services-browser">
+          <NearMeBar note={t("Nearest first")} />
           <div className="category-row service-kinds" role="group" aria-label={t("Kinds of services")}>
             {chip("", "✳", t("All services"), all.length)}
             {kinds.map((type) => chip(type, serviceTypeIcon(type), t(type), all.filter((service) => service.serviceType === type).length))}

@@ -1,5 +1,126 @@
 # Changes — Music cards: songs with lyrics to send with a gift
 
+- **Pickup confirmed by the delivery person:** the delivery card says "I received the items" (or "📷 Scan the
+  parcel to confirm", which accepts only that order's QR; scanning an unconfirmed parcel from the page's
+  scanner asks to confirm too). The order becomes Shipped, Admin is told and can follow the driver live
+  (🛰 Track live), and the order leaves the QR sheet, print and PDF.
+- **QR codes only for parcels still to ship:** the QR sheet (print and PDF) takes only orders in "To ship";
+  shipped, delivered, cancelled and unpaid orders can't be added, and drop off the sheet if they change.
+  On those orders' cards the QR still shows, but its Download PNG, Print card and Print QR buttons are gone.
+- **Order groups, download and print:** Admin → Orders groups orders as Open, To ship (paid or cash on delivery,
+  not shipped yet), Placed, Processing, Shipped, Delivered, Waiting for payment, Cancelled and All, each with
+  its count. "Download (Excel)" saves the orders shown as a CSV (one row per product, Amharic kept, formulas
+  blocked); "Print or save as PDF" prints a packing list: each product and choice to prepare with its picture,
+  total and a tick box, then each order with where it goes (app/admin/orderExport.ts).
+- **One parcel QR for everyone:** the gift QR (/g/…) now sends the delivery person of that order (signed in)
+  to their delivery page with that order's map open full screen (address, route, Navigate), an admin who
+  handles orders to the order in Admin (opened in full), and everyone else, the recipient included, to the
+  gift page with the video or voice message and the song. ?gift=1 always opens the gift page. The tracking QR
+  does the same for delivery people after sign-in. The delivery page has its own "📷 Scan a parcel"
+  (only their own deliveries).
+- **Orders in full, and Admin's parcel scanner:** customers and Admin open an order in a window with big
+  pictures of each item (tap one to see it larger), the choices, who it goes to with the map pin, the gift
+  message, the service, and every charge and the total (app/components/OrderDetails.tsx). Customers open it
+  with "Details" or a picture; the tracking QR (/account?order=…) opens it by itself. Admin order lines now show
+  pictures and a "Details" button. Admin → Orders → "📷 Scan a parcel" reads the QR on a parcel or gift card
+  (gift link, message code, tracking link) or a typed order or tracking number, and opens that order
+  (app/admin/OrderScanner.tsx, app/lib/orderLookup.ts); a city admin finds only their own orders. The camera
+  code moved to app/components/useQrCamera.ts, shared with the gift scanner.
+- **Messages to particular people (migration 052):** Admin → Send a message has a "Particular people" choice:
+  find someone by name, email or phone and send to up to 20 people at once (100 such messages a day, apart
+  from the 20 to groups). Every message, to people or groups, now shows as "📣 Mesob: …" (Amharic "📣 መሶብ፦ …"),
+  not from the admin; the history and Activity still say which admin sent it and name the people.
+- **Fix:** two older schema steps (dealers, holiday sale) put back an old list of notification kinds on every
+  start, so Mesob messages and customer news were refused. The full list (NOTIFICATION_KINDS_SQL in db.ts) now
+  runs as the last step.
+- **News for customers (migration 051):** when a new product goes on sale (Mesob's, or a shop owner's once
+  approved), customers who bought from that category before are told; a shop with a city only tells those who
+  sent gifts to that city. When a shop's or a service's sale starts, its past buyers and customers who send gifts
+  to its city are told. Each customer gets at most one such message in 12 hours with everything new (bell, and
+  email or Telegram if they turned those on); it opens the shop. Customers who stopped sale emails get none.
+  Products and sales that existed before count as told. Runs every 5 minutes on the notification timer
+  (app/lib/server/shopNews.ts).
+- **Send a message (migration 050):** Admin → Send a message, for super admins: write to everyone, or to customers,
+  the admins and support team, delivery people, shop owners, service owners or dealers (any mix; someone in two
+  groups gets it once). It can have an Amharic version. Each person gets it as a notification (bell, and email or
+  Telegram if they turned those on) that opens their notifications page. Counts show who it reaches; it asks before
+  sending; at most 20 a day; suspended accounts and the sender don't get it. Sent messages are listed there and in
+  Activity.
+- **Stock for each size, and ready-made size lists (migration 049):** a product's choices can each count their
+  own stock (e.g. how many pairs of size 41); the product's stock is then their total. The product page crosses
+  out sold-out sizes and limits the amount to the size's stock, the bag and the order check it, a paid order
+  lowers it and a cancelled unpaid one gives it back. Shop owners change it in Edit. The form fills common lists
+  with one tap: Shoes 36–45, Kids' shoes 24–35, Clothes XS–XXL, Small/Medium/Large. Also: the shop owner's quick
+  stock box now accepts decimals for litre, metre and 100 g too; the database remembers its newest upgrade
+  (mesob_schema_version), so older code still running can't undo a newer one.
+- **Ways to sell and choices with prices (migration 048):** sellers pick how a product is sold: by the piece,
+  pair, box, dozen, bunch or set (whole numbers), or by kg, 100 g, litre or metre, in steps they choose
+  (e.g. 250 ml, 0.5 m). Prices show "per litre", "per dozen"… everywhere. A product's choices (Small, Big or
+  1 L, 2 L) may each have their own price: the product page shows it on each choice, cards say "From …", and the
+  bag, the order and the shop owner's earnings use it (a sale takes the same percent off). Changing either sends a
+  shop owner's product back for approval.
+- **Delivery by size, anywhere in Ethiopia from abroad (migration 047):** each product has a size for delivery
+  (small, medium, large, very large), chosen in the admin's and shop owners' product forms (changing it sends an
+  owner's product back for approval). Admin → Charges & shipping sets a starting price and a price per km for each
+  size. Each item is measured from where it is sold (Mesob's shop pin, or the shop owner's city); the order pays
+  the highest. Customers abroad may also choose "Another town in Ethiopia", write the town and pin it (checked to
+  be inside Ethiopia); customers in Ethiopia keep the delivery cities. A recipient of such a gift may move the pin
+  only within 15 km. The Gemini support helper knows the new rules.
+- **Visitors abroad:** the near-me bar reads "🎁 Sending to: [city]" for visitors outside Ethiopia (they send gifts
+  to someone there), without "Use my location", and says they pay from anywhere while Mesob delivers in Ethiopia.
+- **Categories, delivery cities and the map:** Admin → Categories (for admins of products or shop
+  owners) adds, renames and deletes categories; deleting a used one moves its products and shop owners to
+  another category first. Admin → Delivery cities is its own page now (it was in Charges & shipping). At
+  checkout and on the recipient's address page the city comes first; the map then goes there, shows how far
+  deliveries reach, and searches inside that city first. The map is OpenStreetMap (free, Amharic and English
+  names) with a Satellite switch (Esri World Imagery with place names), true colours in dark mode too.
+- **Cities (migration 046):** a super admin can limit an admin to some delivery cities (Admin → Users,
+  under "Only these parts"). They then see and change only orders whose recipient (or booked service) is
+  in those cities, and only the delivery people, support conversations, shop and service owners, products,
+  services, packages and payouts there; their counts and order notifications follow (app/lib/server/adminCities.ts:
+  a place is in a city by its name or its pin inside the city's circle). Delivery people have a city (set
+  in Admin → Delivery people); shop owners choose theirs in My shop → My page (shops and drivers from
+  before got the first city). Customers choose their city or "Use my location" above the products and
+  on Services: shop products from their city come first with "📍 Near you", and services nearest first with
+  how far away; everything else still shows after (app/components/NearMe.tsx). Admin → Activity names each
+  city admin's city, shows each order's city, and now records who gave an order to which delivery person.
+- **QR codes with the Mesob logo:** every QR code (gift cards, the QR sheet, order tracking, the home page)
+  has the logo in the middle, with the strongest error correction ("H") so phones still read it.
+- **QR sheet:** Admin → Orders has "Add to QR sheet" on each order's QR (and "Add the orders shown"). The
+  sheet puts 1, 2, 4, 6, 8 or 12 QR cards on one A4 page, and can be printed or saved as a PDF. Each card
+  has the Mesob logo and name, the website, the recipient's full name, the QR code and the order number.
+  The pages are drawn on a canvas (app/admin/QrSheet.tsx), so Amharic names print with the computer's
+  own fonts and the print matches the PDF; the PDF is written by hand, with no new package.
+- **Home page looks for events (migration 045):** Admin → Home page keeps looks (Genna, Valentine's…). A
+  look changes any fixed word on the home page (English and Amharic; the list is made by
+  scripts/extract-home-texts.mjs), its pictures (the "better heard" photo and the opening picture) and
+  its colours (whole page, and each section's background and text; dark mode too if chosen). A live
+  preview shows the home page with the look while it is edited; nothing changes for customers until it
+  is saved and put on the home page. One look is live at a time; "Put back on the home page" restores
+  the built-in look. /api/home-look (anyone), /api/admin/home-looks (the shipping and holiday sale part).
+- **Videos up to 45 seconds:** admins and shop owners could add videos of up to 30 seconds to a product's
+  pictures; now up to 45 seconds (and 40 MB), and the server reads the length from the MP4 or WebM
+  itself instead of trusting the phone. Service owners can add videos to their services too (the main
+  picture stays a photo); the service page plays them with sound, and Admin → Services shows them.
+- **Admin side menu and Activity:** Admin's long row of tabs is now a grouped side menu (Overview,
+  Every day, Sellers, Catalog, People & settings) with waiting counts; on phones it is one row that
+  scrolls sideways. The site header makes room for eight links, so nothing runs off the screen. New
+  **Activity** (super admin only; "Full admin" is now called "Super admin"): everything admins and
+  support, delivery people, shop and service owners, dealers and customers did, newest first, read
+  from what the database already records; filter by group or press a name. /api/admin/activity.
+- **Dealers work by link only:** no dealer code to type at checkout ("Recommended by …" shows when
+  their link brought the customer). The dealer page opens with sales from their link, earnings,
+  balance and a Withdraw button, and shows their link to copy instead of a code.
+- **Dealers and promo codes (migration 044):** anyone signed in can apply at /dealer ("Earn as a
+  dealer"); Admin → Dealers approves, refuses or stops them (a new admin area, "Dealers and promo
+  codes"). An approved dealer's Share links carry `?ref=CODE`, remembered for 30 days, or the buyer
+  types the code at checkout. On orders with their code a dealer earns the admin's percent of the
+  service charge (default 10%) and of Mesob's own products' price (default 3%), plus the percent each
+  shop or service owner gives dealers (0–50%, default 0), taken from that owner's earnings. Their own
+  orders don't count; earnings are ready once the order is delivered or its bookings are done, and
+  dealers withdraw like owners do. Promo codes (percent off, optional use limit and last day): Mesob's
+  take off everything in the bag and Mesob pays; a shop or service owner's (their "Dealers & promo
+  codes" tab) take off only their items and come from their earnings. One promo code per order.
 - **Tilet instead of the flag stripe:** the green-yellow-red stripes (under the active menu item, the
   band at the top of the home and product pages, and the small marks on product pages) are now Mesob's
   woven tilet border, the same pattern as the holiday sale banner. A sale's own look doesn't change them.

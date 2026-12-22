@@ -1,8 +1,9 @@
 import { checkGiftFit, type GiftFit } from "./giftFinder";
 import { formatMoney } from "./money";
+import { isParcelSize, type ParcelSize } from "./shipping";
 import type { OrderService } from "./services";
 import type { OrderSeller } from "./trust";
-import { formatQuantity, isStoredQuantity, isValidQuantity, roundQuantity, kgSteps, type SaleUnit } from "./units";
+import { formatQuantity, isStoredQuantity, isValidQuantity, roundQuantity, kgSteps, type SaleUnit, isSaleUnit, isUnitStep, asSaleUnit, soldByAmount } from "./units";
 export type Product = {
   /** During a holiday sale: the usual price (price is then the sale price). */
   regularPrice?: number;
@@ -17,7 +18,7 @@ export type Product = {
   tag?: string;
   /** Pieces, or kilograms for products sold by weight. */
   stockQuantity?: number;
-  /** "kg": sold by weight, price is per kg. Absent: sold by the piece. */
+  /** How it is sold (kg, litre, pair…); the price is per one. Absent: by the piece. */
   saleUnit?: SaleUnit;
   /** For kg products: the step customers buy in (0.25, 0.5 or 1 kg). */
   unitStep?: number;
@@ -26,12 +27,20 @@ export type Product = {
   animation?: string;
   colors?: ProductColor[];
   sizes?: string[];
+  /** A choice's own usual price (before any sale), by its name; others cost price. */
+  sizePrices?: Record<string, number>;
+  /** Each choice's own stock (shoe sizes, S/M/L…), by its name; then stockQuantity is their total. */
+  sizeStock?: Record<string, number>;
   /** Who it is a good gift for, set by the admin; absent: not set yet, so everyone. */
   fit?: GiftFit;
+  /** How big it is to deliver; absent: small. The delivery fee follows. */
+  parcel?: ParcelSize;
   /** A shop owner's product: their business name, and what buyers gave it. */
   seller?: string;
   /** Their public page (/sellers/…). */
   sellerId?: string;
+  /** The delivery city their shop is in. */
+  sellerCityId?: string;
   rating?: { average: number; count: number };
 };
 
@@ -89,7 +98,7 @@ export type OrderItem = {
   isService?: boolean;
   id: string;
   name: string;
-  /** Per piece, or per kg when unit is "kg". */
+  /** Per piece, or per one unit (kg, litre…) when unit is set. */
   price: number;
   quantity: number;
   unit?: SaleUnit;
@@ -309,13 +318,14 @@ export function isProduct(value: unknown): value is Product {
     typeof record.image === "string" &&
     typeof record.color === "string" &&
     (record.tag === undefined || typeof record.tag === "string") &&
-    (record.saleUnit === undefined || record.saleUnit === "piece" || record.saleUnit === "kg") &&
-    (record.unitStep === undefined || (kgSteps as readonly unknown[]).includes(record.unitStep)) &&
+    (record.saleUnit === undefined || isSaleUnit(record.saleUnit)) &&
+    (record.unitStep === undefined || isUnitStep(asSaleUnit(record.saleUnit), record.unitStep)) &&
     (record.stockQuantity === undefined ||
       (typeof record.stockQuantity === "number" &&
-        (record.saleUnit === "kg" ? record.stockQuantity === 0 || isStoredQuantity(record.stockQuantity) : Number.isInteger(record.stockQuantity)) &&
+        (soldByAmount({ saleUnit: asSaleUnit(record.saleUnit) }) ? record.stockQuantity === 0 || isStoredQuantity(record.stockQuantity) : Number.isInteger(record.stockQuantity)) &&
         record.stockQuantity >= 0)) &&
     (record.fit === undefined || "fit" in checkGiftFit(record.fit)) &&
+    (record.parcel === undefined || isParcelSize(record.parcel)) &&
     (record.animation === undefined || typeof record.animation === "string") &&
     (record.gallery === undefined ||
       (Array.isArray(record.gallery) && record.gallery.every((image) => typeof image === "string"))) &&
@@ -333,7 +343,16 @@ export function isProduct(value: unknown): value is Product {
           );
         }))) &&
     (record.sizes === undefined ||
-      (Array.isArray(record.sizes) && record.sizes.every((size) => typeof size === "string")))
+      (Array.isArray(record.sizes) && record.sizes.every((size) => typeof size === "string"))) &&
+    (record.sizeStock === undefined ||
+      (typeof record.sizeStock === "object" && record.sizeStock !== null && !Array.isArray(record.sizeStock) &&
+        Object.entries(record.sizeStock).every(([size, stock]) =>
+          Array.isArray(record.sizes) && record.sizes.includes(size) && typeof stock === "number" &&
+          (stock === 0 || (soldByAmount({ saleUnit: asSaleUnit(record.saleUnit) }) ? isStoredQuantity(stock) : Number.isInteger(stock) && stock > 0))))) &&
+    (record.sizePrices === undefined ||
+      (typeof record.sizePrices === "object" && record.sizePrices !== null && !Array.isArray(record.sizePrices) &&
+        Object.entries(record.sizePrices).every(([size, price]) =>
+          Array.isArray(record.sizes) && record.sizes.includes(size) && typeof price === "number" && Number.isFinite(price) && price > 0 && Math.round(price * 100) === price * 100)))
   );
 }
 
@@ -384,7 +403,7 @@ export function isShopOrder(value: unknown): value is ShopOrder {
         Number.isFinite(line.price) &&
         line.price > 0 &&
         isStoredQuantity(line.quantity) &&
-        (line.unit === undefined || line.unit === "piece" || line.unit === "kg") &&
+        (line.unit === undefined || isSaleUnit(line.unit)) &&
         typeof line.image === "string" &&
         (line.options === undefined || isStringRecord(line.options))
       );
@@ -449,6 +468,21 @@ export function getProductStock(product: Product): number {
   return product.stockQuantity ?? 20;
 }
 
+/** How many there are of the choice made (its own stock, when it counts one), or of the product. */
+export function stockFor(product: Product, options?: Record<string, string>): number {
+  const own = options?.Size !== undefined ? product.sizeStock?.[options.Size] : undefined;
+  return own ?? getProductStock(product);
+}
+
+/** How many more of a product, and of the chosen size, can go in the bag next to what is there. */
+export function roomInBag(cart: CartState, product: Product, options: Record<string, string>, exceptKey?: string): number {
+  const others = Object.entries(cart).filter(([key, entry]) => key !== exceptKey && entry.productId === product.id).map(([, entry]) => entry);
+  const total = roundQuantity(getProductStock(product) - others.reduce((sum, entry) => sum + entry.quantity, 0));
+  if (options.Size === undefined || product.sizeStock?.[options.Size] === undefined) return total;
+  const sameSize = others.filter((entry) => entry.options.Size === options.Size).reduce((sum, entry) => sum + entry.quantity, 0);
+  return Math.min(total, roundQuantity(product.sizeStock[options.Size] - sameSize));
+}
+
 export function sortProductsByNewest(products: Product[]): Product[] {
   return products.slice().sort((a, b) => {
     const aCreatedAt = a.createdAt ? Date.parse(a.createdAt) : 0;
@@ -509,10 +543,27 @@ function normalizeCart(value: unknown): CartState | null {
   return cart;
 }
 
+/** A choice's own price, with the product's sale (if any) taken off it the same way. */
+export function choicePrice(own: number, price: number, regularPrice?: number): number {
+  return regularPrice && regularPrice > 0 && regularPrice !== price ? Math.round((own * price) / regularPrice * 100) / 100 : own;
+}
+
+/** The price of one for the choice made (e.g. Big), or the product's price. */
+export function priceFor(product: Product, options?: Record<string, string>): number {
+  const own = options?.Size !== undefined ? product.sizePrices?.[options.Size] : undefined;
+  return own === undefined ? product.price : choicePrice(own, product.price, product.regularPrice);
+}
+
+/** The lowest price of a product with choices: "from …" on cards. */
+export function lowestPrice(product: Product): number {
+  return Math.min(product.price, ...(product.sizes || []).map((size) => priceFor(product, { Size: size })));
+}
+
 export function defaultProductOptions(product: Product): Record<string, string> {
   const options: Record<string, string> = {};
   if (product.colors?.length) options.Color = product.colors[0].name;
-  if (product.sizes?.length) options.Size = product.sizes[0];
+  // The first size still in stock, when sizes count their own.
+  if (product.sizes?.length) options.Size = product.sizes.find((size) => (product.sizeStock?.[size] ?? 1) > 0) ?? product.sizes[0];
   return options;
 }
 
@@ -545,12 +596,10 @@ export function addProductToCart(
     .map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(value)}`)
     .join("&")}`;
   const current = cart[key];
-  const alreadyInCart = Object.values(cart)
-    .filter((entry) => entry.productId === product.id)
-    .reduce((total, entry) => total + entry.quantity, 0);
-  const remaining = roundQuantity(getProductStock(product) - alreadyInCart);
+  // Counts the whole product, and the chosen size when it has its own stock.
+  const remaining = roomInBag(cart, product, options);
   if (!isValidQuantity(quantity, product) || quantity > remaining + 1e-9) {
-    throw new ProductStockLimitError(product.name, remaining, product.saleUnit);
+    throw new ProductStockLimitError(options.Size && product.sizeStock?.[options.Size] !== undefined ? `${product.name} (${options.Size})` : product.name, remaining, product.saleUnit);
   }
   return {
     ...cart,

@@ -1,5 +1,5 @@
 import type { GiftFit } from "./giftFinder";
-import { lineTotal, quantityStep, roundQuantity, type SaleUnit } from "./units";
+import { lineTotal, quantityStep, roundQuantity, type SaleUnit, soldByAmount, unitField } from "./units";
 
 // Packages: made by Mesob, or by a shop owner from their own products (e.g. Asbeza: tef, shiro, berbere; Valentine: roses, candle,
 // chocolate) with a package price, and customers' own named packages. Shared by the
@@ -10,7 +10,7 @@ export type PackageLine = {
   productId: string;
   name: string;
   image: string;
-  /** Per package: pieces, or kg when unit is "kg". */
+  /** Per package: whole numbers, or an amount (kg, litres…) for measured units. */
   quantity: number;
   unit?: SaleUnit;
   unitStep: number;
@@ -84,7 +84,7 @@ export function scaleToBudget(items: Scalable[], packagePrice: number, budget: n
   if (!items.length || base <= 0 || packagePrice <= 0) return { ok: false, minimum: 0 };
   const ratio = packagePrice / base;
   const steps = items.map((item) => quantityStep({ saleUnit: item.unit, unitStep: item.unitStep }));
-  const caps = items.map((item) => (item.unit === "kg" ? MAX_KG : MAX_PIECES));
+  const caps = items.map((item) => (soldByAmount({ saleUnit: item.unit }) ? MAX_KG : MAX_PIECES));
   const priceOf = (quantities: number[]) =>
     Math.round(items.reduce((sum, item, index) => sum + lineTotal(item.price, quantities[index]), 0) * ratio * 100) / 100;
 
@@ -142,6 +142,8 @@ export type PackageCartEntry = {
   items: PackageContent[];
   /** How many of this package. */
   quantity: number;
+  /** A shop owner's package: their public page id (for their promo codes). */
+  sellerId?: string;
 };
 
 export const packageCartStorageKey = "mesbo-package-cart";
@@ -182,8 +184,10 @@ export function repricePackageCart(
       });
       return lines.length === entry.items.length ? { ...entry, price: itemsTotal(lines) } : entry;
     }
-    const pkg = packages.find((candidate) => candidate.id === entry.packageId);
-    if (!pkg) return entry;
+    const found = packages.find((candidate) => candidate.id === entry.packageId);
+    if (!found) return entry;
+    const pkg = found;
+    entry = { ...entry, ...(pkg.sellerId ? { sellerId: pkg.sellerId } : {}) };
     if (!entry.budget) return { ...entry, price: pkg.price };
     const scaled = scaleToBudget(pkg.items, pkg.price, entry.budget);
     return scaled.ok ? { ...entry, price: scaled.price, items: packageContents(pkg, scaled.quantities) } : entry;
@@ -192,7 +196,7 @@ export function repricePackageCart(
 
 /** What a package holds, at its own amounts or ones fitted to a budget. */
 export const packageContents = (pkg: ShopPackage, quantities?: number[]): PackageContent[] =>
-  pkg.items.map((item, index) => ({ productId: item.productId, name: item.name, quantity: quantities ? quantities[index] : item.quantity, ...(item.unit === "kg" ? { unit: "kg" as const } : {}) }));
+  pkg.items.map((item, index) => ({ productId: item.productId, name: item.name, quantity: quantities ? quantities[index] : item.quantity, ...unitField(item.unit) }));
 
 export function readPackageCart(): PackageCartEntry[] {
   const stored = window.localStorage.getItem(packageCartStorageKey);

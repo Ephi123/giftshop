@@ -11,6 +11,7 @@ import type { ShopOrder } from "../lib/shop";
 import { formatQuantity } from "../lib/units";
 import { bookingTime } from "../lib/services";
 import MesobLoader from "../components/MesobLoader";
+import OrderScanner from "../admin/OrderScanner";
 
 type ApplicationState = { applied: boolean; active: boolean };
 type DeliveryPersonOrder = ShopOrder;
@@ -37,6 +38,43 @@ export default function DeliveryPage() {
   // Which orders have their navigation map open (one map per open card).
   const [openMaps, setOpenMaps] = useState<Record<string, false | "card" | "full">>({});
   const [now, setNow] = useState(Date.now());
+  const [scannerOpen, setScannerOpen] = useState(false);
+  /** The order whose parcel is being scanned to confirm pickup. */
+  const [pickupScan, setPickupScan] = useState<ShopOrder | null>(null);
+  /** An order to bring up once the list is in: from a scanned parcel QR (?order=…). */
+  const [wantedOrder, setWantedOrder] = useState("");
+
+  useEffect(() => {
+    setWantedOrder(new URL(window.location.href).searchParams.get("order") || "");
+  }, []);
+
+  /** Brings up one delivery: its card on screen and its map open full screen, ready to follow. */
+  function showDelivery(order: ShopOrder) {
+    setError("");
+    if (order.status === "Delivered") {
+      setNotice(`${order.orderNumber} is already delivered.`);
+      return;
+    }
+    // A parcel scanned before pickup was confirmed: having it in hand is the confirmation.
+    if (!order.deliveryAcceptedAt && window.confirm(`Confirm you received the items for ${order.orderNumber}? It becomes Shipped and Mesob can follow your route.`)) {
+      void acceptOrder(order);
+    }
+    const pinned = typeof order.delivery?.latitude === "number" && typeof order.delivery?.longitude === "number";
+    if (pinned) setOpenMaps((current) => ({ ...current, [order.id]: "full" }));
+    setNotice(pinned ? "" : `${order.orderNumber} has no map pin. Call the recipient for directions.`);
+    window.setTimeout(() => document.getElementById(`delivery-order-${order.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  }
+
+  useEffect(() => {
+    if (!wantedOrder || loading) return;
+    const order = orders.find((item) => item.id === wantedOrder);
+    setWantedOrder("");
+    window.history.replaceState(null, "", "/delivery");
+    if (order) showDelivery(order);
+    else setError("That parcel isn't one of your deliveries. Ask an admin to assign it to you.");
+    // showDelivery only sets state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantedOrder, loading, orders]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -138,8 +176,8 @@ export default function DeliveryPage() {
       const texted = typeof result === "object" && result !== null && "recipientTexted" in result && result.recipientTexted === true;
       await loadOrders();
       setNotice(texted
-        ? `You accepted ${order.orderNumber}. ${order.delivery?.recipientName || "The recipient"} was texted that the gift is on its way, with a link to confirm the location.`
-        : `You accepted ${order.orderNumber}. It's now on its way.`);
+        ? `Pickup confirmed: ${order.orderNumber} is shipped. ${order.delivery?.recipientName || "The recipient"} was texted that the gift is on its way, with a link to confirm the location.`
+        : `Pickup confirmed: ${order.orderNumber} is shipped and on its way.`);
     } catch (acceptError) {
       setError(acceptError instanceof Error ? acceptError.message : "The order couldn't be accepted.");
     } finally {
@@ -249,7 +287,19 @@ export default function DeliveryPage() {
             const onTheWay = active.filter((order) => order.status === "Shipped" && order.deliveryAcceptedAt).length;
             return (
               <>
-                <div className="orders-heading"><div><p className="eyebrow">Your route</p><h2>To deliver <span>{active.length}</span></h2></div></div>
+                <div className="orders-heading"><div><p className="eyebrow">Your route</p><h2>To deliver <span>{active.length}</span></h2></div>
+                  <button type="button" className="button button-dark" onClick={() => setScannerOpen(true)}>📷 Scan a parcel</button></div>
+                {pickupScan && (
+                  <OrderScanner orders={[pickupScan]} onClose={() => setPickupScan(null)}
+                    onFound={(order) => { setPickupScan(null); void acceptOrder(order); }}
+                    intro={`Scan the QR on the parcel for ${pickupScan.orderNumber} to confirm you have it.`}
+                    missingText={`That QR is for another parcel, not ${pickupScan.orderNumber}.`} />
+                )}
+                {scannerOpen && (
+                  <OrderScanner orders={orders} onClose={() => setScannerOpen(false)} onFound={(order) => { setScannerOpen(false); showDelivery(order); }}
+                    intro="Scan the QR on the parcel to see where it goes: the map, the address and the route."
+                    missingText="That parcel isn't one of your deliveries. Ask an admin to assign it to you." />
+                )}
                 <DriverLocationSharer active={onTheWay} onEvent={(message) => { setNotice(message); void loadOrders().catch(() => undefined); }} />
                 {active.length === 0 ? (
                   <div className="orders-empty"><span>✓</span><h3>All caught up.</h3><p>New assignments will appear here when an admin assigns them to you.</p></div>
@@ -262,7 +312,7 @@ export default function DeliveryPage() {
                       const shipped = order.status === "Shipped" && accepted;
                       const busy = busyOrder === order.id;
                       return (
-                        <article className="customer-order delivery-card" key={order.id}>
+                        <article className="customer-order delivery-card" key={order.id} id={`delivery-order-${order.id}`}>
                           <div className="customer-order-heading">
                             <div><span className="order-number">{order.orderNumber}</span><span className="order-date">{new Date(order.placedAt).toLocaleDateString([], { dateStyle: "medium" })}</span></div>
                             <span className={`status-pill status-${order.status.toLowerCase()}`}>{order.status}</span>
@@ -305,10 +355,13 @@ export default function DeliveryPage() {
                           {order.giftId && <p className="gift-card-reminder">♥ This parcel has a <b>gift message QR card</b>. Make sure it&apos;s attached when you hand it over.</p>}
                           {!accepted && (
                             <div className="delivery-accept">
-                              <p>New delivery for you. Accept it when you pick up the parcel{order.service ? "." : <>: we&apos;ll text {order.delivery?.recipientName || "the recipient"} that it&apos;s on its way, with a link to confirm the location.</>}</p>
-                              <button type="button" className="button button-dark" disabled={busy} onClick={() => void acceptOrder(order)}>
-                                {busy && busyAction === "accept" ? <>Accepting… <Spinner /></> : <>Accept delivery <span>✓</span></>}
-                              </button>
+                              <p>New delivery for you. When the items are in your hands, confirm it: the order becomes <b>Shipped</b>, Mesob can follow your route{order.service ? "." : <>, and we&apos;ll text {order.delivery?.recipientName || "the recipient"} that it&apos;s on its way, with a link to confirm the location.</>}</p>
+                              <div className="delivery-accept-actions">
+                                <button type="button" className="button button-dark" disabled={busy} onClick={() => void acceptOrder(order)}>
+                                  {busy && busyAction === "accept" ? <>Confirming… <Spinner /></> : <>I received the items <span>✓</span></>}
+                                </button>
+                                <button type="button" className="button button-outline" disabled={busy} onClick={() => setPickupScan(order)}>📷 Scan the parcel to confirm</button>
+                              </div>
                             </div>
                           )}
                           <ol className="delivery-steps">

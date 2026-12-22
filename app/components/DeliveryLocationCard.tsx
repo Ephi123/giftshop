@@ -5,7 +5,7 @@ import LocationPicker, { type FoundAddress, type MapPoint } from "./LocationPick
 import type { PlaceGuess } from "../lib/placeHelp";
 import { FieldError, FieldHint, SubmitButton, readApiError, useFormValidation } from "./form";
 import { usePreferences } from "./Preferences";
-import { checkDeliveryPlace, cityAt, findCity, type DeliveryCity } from "../lib/deliveryCities";
+import { checkOrderPlace, cityAt, findCity, type DeliveryCity } from "../lib/deliveryCities";
 import { limits, validateDelivery } from "../lib/validation";
 
 type Location = {
@@ -108,7 +108,7 @@ export default function DeliveryLocationCard({ giftId }: { giftId: string }) {
     if (!form.check(event)) return;
     // An order from before a city was turned off can stay there.
     if (cities.length && !unchanged && (findCity(cities, fields.city) || fields.city !== saved?.city)) {
-      const place = checkDeliveryPlace(cities, fields.city, pin);
+      const place = checkOrderPlace(cities, fields.city, pin, saved !== null && !findCity(cities, saved.city));
       if ("error" in place) return setError(place.error);
     }
     setBusy(true);
@@ -171,7 +171,8 @@ export default function DeliveryLocationCard({ giftId }: { giftId: string }) {
             setPin(point);
             const city = point && cityAt(cities, point);
             if (city) setFields((current) => ({ ...current, city: city.name }));
-          }} onAddressFound={fillFromMap} onPlaceChosen={fillFromWords} />
+          }} onAddressFound={fillFromMap} onPlaceChosen={fillFromWords}
+            area={(() => { const chosen = findCity(cities, fields.city); return chosen ? { latitude: chosen.latitude, longitude: chosen.longitude, radiusKm: chosen.radiusKm } : null; })()} />
           <label className="field-label">{t("Street address or landmark")}
             <input value={fields.addressLine1} onChange={(event) => setFields({ ...fields, addressLine1: event.target.value })} maxLength={limits.addressLine1.max} placeholder={t("e.g. Bole, near Edna Mall")} {...form.field("addressLine1", "location")} />
             <FieldError idPrefix="location" name="addressLine1" message={form.errors.addressLine1} />

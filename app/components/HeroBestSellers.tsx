@@ -16,7 +16,7 @@ type BestSeller = Product & { bestSeller: boolean };
 const FALLBACK = "https://images.unsplash.com/photo-1513201099705-a9746e1e201f?auto=format&fit=crop&w=1500&q=90";
 const EVERY_MS = 5_000;
 
-export default function HeroBestSellers({ price }: { price: (amount: number) => string }) {
+export default function HeroBestSellers({ price, fallback }: { price: (amount: number) => string; fallback?: { src: string; alt: string } }) {
   const { t } = usePreferences();
   const [items, setItems] = useState<BestSeller[]>([]);
   const [period, setPeriod] = useState("new");
@@ -52,7 +52,7 @@ export default function HeroBestSellers({ price }: { price: (amount: number) => 
   }, [items.length, paused, still]);
 
   if (!items.length) {
-    return <img className="hero-slide-fallback" src={FALLBACK} alt={t("A carefully wrapped gift with flowers")} />;
+    return <img className="hero-slide-fallback" src={fallback?.src || FALLBACK} alt={fallback?.alt || t("A carefully wrapped gift with flowers")} />;
   }
 
   const label = period === "30" ? t("Best seller this month") : period === "90" ? t("Best seller this season") : period === "all" ? t("Best seller") : t("New in");

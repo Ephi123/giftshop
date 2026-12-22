@@ -11,7 +11,7 @@ import {
 } from "../lib/giftFinder";
 import { packageContents, scaleToBudget, type PackageCartEntry } from "../lib/packages";
 import type { Product } from "../lib/shop";
-import { soldByKg } from "../lib/units";
+import { soldByAmount, priceUnitLabel } from "../lib/units";
 import { usePricing } from "../lib/usePricing";
 
 // "Help me choose": three short steps about the person (who, what for and what they love,
@@ -111,7 +111,7 @@ export default function GiftFinder({ onAddProduct, onAddPackage, onOpenBag, onCl
       const fitted = fitTo ? scaleToBudget(pkg.items, pkg.price, fitTo) : null;
       const quantities = fitted?.ok ? fitted.quantities : undefined;
       onAddPackage({
-        key: `package:${pkg.id}:${quantities ? fitTo : ""}`, kind: "package", packageId: pkg.id, ...(quantities ? { budget: fitTo } : {}),
+        key: `package:${pkg.id}:${quantities ? fitTo : ""}`, kind: "package", packageId: pkg.id, ...(quantities ? { budget: fitTo } : {}), ...(pkg.sellerId ? { sellerId: pkg.sellerId } : {}),
         name: pkg.name, image: pkg.image, price: fitted?.ok ? fitted.price : pkg.price, items: packageContents(pkg, quantities), quantity: 1,
       });
     }
@@ -198,7 +198,7 @@ export default function GiftFinder({ onAddProduct, onAddPackage, onOpenBag, onCl
                             <p>{reasonIn(gift, lang)}</p>
                             {gift.kind === "package" && <p className="gift-finder-contents">{gift.pkg.items.map((line) => t(line.name)).join(" · ")}</p>}
                             <div className="gift-finder-price">
-                              <b>{price(fitted?.ok ? fitted.price : item.price)}{gift.kind === "product" && soldByKg(gift.product) && ` ${t("per kg")}`}</b>
+                              <b>{price(fitted?.ok ? fitted.price : item.price)}{gift.kind === "product" && priceUnitLabel(gift.product) && ` ${t(priceUnitLabel(gift.product))}`}</b>
                               {fitted?.ok ? <small>{t("fitted to your budget")}</small> : <><RegularPrice item={item} price={price} /> <SaleBadge item={item} /></>}
                             </div>
                             <button type="button" className="button button-dark" onClick={() => void add(gift)} disabled={added.includes(id)}>{added.includes(id) ? t("In your bag ✓") : t("Add to bag")}</button>

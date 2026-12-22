@@ -16,4 +16,7 @@ export type AdminAttention = {
   reportsOpen?: number;
   /** Customers' support messages waiting for an answer. */
   supportWaiting?: number;
+  /** Dealer applications to answer, and dealers' withdrawals to send. */
+  dealersWaiting?: number;
+  dealerWithdrawals?: number;
 };

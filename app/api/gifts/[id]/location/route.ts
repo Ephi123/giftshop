@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { auth } from "../../../../../auth";
 import { normalizePhone } from "../../../../lib/server/accounts";
 import { ensureSchema, getDb } from "../../../../lib/server/db";
-import { checkDeliveryPlace, findCity } from "../../../../lib/deliveryCities";
+import { checkOrderPlace, findCity } from "../../../../lib/deliveryCities";
+import { shippingKm } from "../../../../lib/shipping";
 import { loadDeliveryCities } from "../../../../lib/server/deliveryCities";
 import { hasGiftAccess } from "../../../../lib/server/giftAccess";
 import { firstError, hasErrors, validateDelivery } from "../../../../lib/validation";
@@ -150,11 +151,18 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
 
     if (changed) {
       const cities = await loadDeliveryCities();
-      // An order from before a city was turned off can stay there.
+      const pin = latitude !== null && longitude !== null ? { latitude, longitude } : null;
+      // Sent from abroad to a town outside the delivery cities (or from before a city was turned off).
+      const outside = !findCity(cities, delivery.city);
       if (findCity(cities, address.city) || address.city !== delivery.city) {
-        const place = checkDeliveryPlace(cities, address.city, latitude !== null && longitude !== null ? { latitude, longitude } : null);
+        const place = checkOrderPlace(cities, address.city, pin, outside);
         if ("error" in place) return NextResponse.json({ error: place.error }, { status: 400 });
-        address.city = place.city.name;
+        if (place.city) address.city = place.city.name;
+      }
+      // Its fee was worked out by the kilometre from that spot, so the pin moves only a little.
+      if (outside && !findCity(cities, address.city) && pin && delivery.latitude !== null && delivery.longitude !== null
+        && shippingKm({ latitude: delivery.latitude, longitude: delivery.longitude }, pin) > 15) {
+        return NextResponse.json({ error: "The delivery fee was paid for the spot the sender chose. Move the pin only within 15 km of it, or ask the sender to contact Mesob's support." }, { status: 400 });
       }
     }
 

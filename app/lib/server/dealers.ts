@@ -80,7 +80,7 @@ export async function loadDealerMe(userId: string): Promise<DealerMe> {
   const db = getDb();
   const result = await db.query<DealerRow>("SELECT code, status, how_share, note, applied_at FROM dealer_profiles WHERE user_id = $1", [userId]);
   const row = result.rows[0];
-  if (!row) return { status: "none" };
+  if (!row) return { status: "none", settings: await loadDealerSettings(db) };
   const [settings, owners, earnings] = await Promise.all([
     loadDealerSettings(db),
     db.query<{ name: string; kind: "shop" | "service"; percent: string; page_id: string | null }>(
@@ -191,11 +191,11 @@ export async function decideDealer(dealerId: string, decision: DealerDecision, n
     if (!code) { await client.query("ROLLBACK"); return false; }
     const why = note ? ` ${note}` : "";
     const [message, messageAm] = decision === "approve" || decision === "restart"
-      ? [`You are a Mesob dealer! Your code is ${code}. Share products from Mesob with it and earn from each order.${why}`,
-        `የመሶብ ደላላ ሆነዋል! ኮድዎ ${code} ነው። ምርቶችን በዚህ ኮድ ያጋሩና ከእያንዳንዱ ትዕዛዝ ያግኙ።${why}`]
+      ? [`You are a Mesob dealer! Open Earn as a dealer to copy your link, or press Share on any product: whoever buys through it earns you a share.${why}`,
+        `የመሶብ ደላላ ሆነዋል! ሊንክዎን ለመቅዳት «በደላልነት ያግኙ»ን ይክፈቱ፣ ወይም በማንኛውም ምርት ላይ «አጋራ»ን ይጫኑ፤ በሱ የሚገዛ ሁሉ ድርሻ ያስገኝልዎታል።${why}`]
       : decision === "refuse"
         ? [`Mesob didn't approve your dealer application.${why}`, `መሶብ የደላላ ማመልከቻዎን አልተቀበለም።${why}`]
-        : [`Mesob stopped your dealer account; your code no longer counts.${why}`, `መሶብ የደላላ መለያዎን አቁሟል፤ ኮድዎ ከእንግዲህ አይሰራም።${why}`];
+        : [`Mesob stopped your dealer account; your link no longer counts.${why}`, `መሶብ የደላላ መለያዎን አቁሟል፤ ሊንክዎ ከእንግዲህ አይሰራም።${why}`];
     await client.query(
       "INSERT INTO user_notifications (recipient_user_id, event_type, message, message_am) VALUES ($1, 'dealer_decided', $2, $3)",
       [dealerId, message, messageAm],
@@ -425,8 +425,8 @@ export async function addDealerSaleNotification(client: PoolClient, orderId: str
     const amount = formatPrice(Number(row.amount));
     await client.query(
       "INSERT INTO user_notifications (recipient_user_id, event_type, message, message_am) VALUES ($1, 'dealer_sale', $2, $3)",
-      [row.dealer_id, `Someone ordered with your dealer code (…${row.order_number.slice(-4)}). You earn ${amount} once it is delivered.`,
-        `አንድ ሰው በደላላ ኮድዎ አዘዘ (…${row.order_number.slice(-4)})። ሲደርስ ${amount} ያገኛሉ።`],
+      [row.dealer_id, `Someone ordered through your dealer link (…${row.order_number.slice(-4)}). You earn ${amount} once it is delivered.`,
+        `አንድ ሰው በደላላ ሊንክዎ አዘዘ (…${row.order_number.slice(-4)})። ሲደርስ ${amount} ያገኛሉ።`],
     );
   }
 }

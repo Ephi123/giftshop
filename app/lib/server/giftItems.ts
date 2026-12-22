@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from "pg";
+import { unitField, type SaleUnit } from "../units";
 
-export type GiftItem = { name: string; image: string; quantity: number; unit?: "kg"; options: Record<string, string> };
+export type GiftItem = { name: string; image: string; quantity: number; unit?: SaleUnit; options: Record<string, string> };
 
 /** The products in the gift's order, so the recipient sees what they're getting. */
 export async function listGiftItems(db: Pool | PoolClient, giftId: string): Promise<GiftItem[]> {
@@ -22,6 +23,6 @@ export async function listGiftItems(db: Pool | PoolClient, giftId: string): Prom
     }
     // Only real image addresses: web URLs, site paths or inline images.
     const image = /^(https?:\/\/|\/|data:image\/)/i.test(row.image_reference || "") ? row.image_reference : "";
-    return { name: row.product_name, image, quantity: Number(row.quantity) || 1, ...(row.sale_unit === "kg" ? { unit: "kg" as const } : {}), options };
+    return { name: row.product_name, image, quantity: Number(row.quantity) || 1, ...unitField(row.sale_unit), options };
   });
 }

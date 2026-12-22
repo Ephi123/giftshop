@@ -3126,3 +3126,284 @@ html[data-theme="dark"] .support-helper-handoff p {
 html[data-theme="dark"] .support-helper-privacy {
     color: #6d7168
 }
+html[data-theme="dark"] .share-dealer {
+    background: #1a170f;
+    color: #b7a57b
+}
+html[data-theme="dark"] .checkout-code-row input {
+    border: 1px solid #272822;
+    background: #1e231f
+}
+html[data-theme="dark"] .checkout-code-applied {
+    border: 1px dashed #2d4c31;
+    background: #121611
+}
+html[data-theme="dark"] .checkout-code-applied small {
+    color: #838f80
+}
+html[data-theme="dark"] .checkout-code-unused {
+    border-color: #422c00;
+    background: #16130b
+}
+html[data-theme="dark"] .checkout-code-off {
+    color: #69a672
+}
+html[data-theme="dark"] .checkout-dealer {
+    color: #b7a57b
+}
+html[data-theme="dark"] .dealer-state {
+    background: #100e0b
+}
+html[data-theme="dark"] .dealer-refused {
+    border-color: #37231c;
+    background: #171210
+}
+html[data-theme="dark"] .dealer-code-card {
+    border: 1px solid #322709;
+    background: #12100a
+}
+html[data-theme="dark"] .dealer-code-label {
+    color: #94835c
+}
+html[data-theme="dark"] .dealer-code {
+    color: #bfd2c6
+}
+html[data-theme="dark"] .dealer-steps {
+    color: #9ca599
+}
+html[data-theme="dark"] .dealer-rates li {
+    background: #100e0b
+}
+html[data-theme="dark"] .dealer-rates span {
+    color: #8e958a
+}
+html[data-theme="dark"] .dealer-owners li {
+    background: #1e231f
+}
+html[data-theme="dark"] .dealer-owners li a,
+html[data-theme="dark"] .dealer-owners li > span {
+    color: #bfd2c6
+}
+html[data-theme="dark"] .dealer-owners small {
+    color: #6d7168
+}
+html[data-theme="dark"] .dealer-earnings li {
+    background: #1e231f
+}
+html[data-theme="dark"] .dealer-earnings li small {
+    color: #6d7168
+}
+html[data-theme="dark"] .dealer-apply {
+    background: #100e0b
+}
+html[data-theme="dark"] .field-label .percent-input,
+html[data-theme="dark"] .percent-input {
+    color: #9ca599
+}
+html[data-theme="dark"] .promo-form {
+    background: #100e0b
+}
+html[data-theme="dark"] .promo-list li {
+    background: #1e231f
+}
+html[data-theme="dark"] .promo-list small {
+    color: #6d7168
+}
+html[data-theme="dark"] .promo-code {
+    border: 1px dashed #cab67d;
+    background: #171309;
+    color: #c4b590
+}
+html[data-theme="dark"] .dealer-admin-list li {
+    background: #1e231f
+}
+html[data-theme="dark"] .dealer-admin-who small {
+    color: #6d7168
+}
+html[data-theme="dark"] .dealer-admin-how {
+    color: #aab5a5
+}
+html[data-theme="dark"] .dealer-admin-note {
+    color: #af7d5e
+}
+html[data-theme="dark"] .dealer-admin-numbers {
+    color: #8e958a
+}
+html[data-theme="dark"] .admin-nav {
+    background: #1b201c
+}
+html[data-theme="dark"] .admin-nav-group > p {
+    color: #63675c
+}
+html[data-theme="dark"] .admin-nav button {
+    color: #9ca599
+}
+html[data-theme="dark"] .admin-nav button:hover {
+    background: #181813;
+    color: #bfd2c6
+}
+html[data-theme="dark"] .admin-nav button.selected {
+    color: #141815
+}
+html[data-theme="dark"] .admin-nav-icon {
+    background: #1a1a15
+}
+html[data-theme="dark"] .admin-nav button.selected .admin-nav-icon {
+    background: rgba(30, 35, 31, 0.16)
+}
+html[data-theme="dark"] .admin-nav-count {
+    background: #1c1d18;
+    color: #8e958a
+}
+html[data-theme="dark"] .admin-nav button.selected .admin-nav-count {
+    background: rgba(30, 35, 31, 0.2)
+}
+html[data-theme="dark"] .activity-today-tile {
+    border-left: 4px solid var(--tone, #63675c);
+    background: #1e231f;
+    color: #bfd2c6
+}
+html[data-theme="dark"] .activity-today-tile small {
+    color: #63675c
+}
+html[data-theme="dark"] .activity-today-tile.selected {
+    background: #161510
+}
+html[data-theme="dark"] .activity-team {
+    --tone: #9cc0a9
+}
+html[data-theme="dark"] .activity-delivery {
+    --tone: #4e8ebf
+}
+html[data-theme="dark"] .activity-shop {
+    --tone: #c48436
+}
+html[data-theme="dark"] .activity-service {
+    --tone: #a669ba
+}
+html[data-theme="dark"] .activity-dealer {
+    --tone: #d9573e
+}
+html[data-theme="dark"] .activity-customer {
+    --tone: #7da170
+}
+html[data-theme="dark"] .activity-filter {
+    background: #1a170f
+}
+html[data-theme="dark"] .activity-feed h3 {
+    color: #81867b
+}
+html[data-theme="dark"] .activity-row {
+    border-bottom: 1px solid #1a1a16;
+    background: #1e231f
+}
+html[data-theme="dark"] .activity-row time {
+    color: #63675c
+}
+html[data-theme="dark"] .activity-row p {
+    color: #aab5a5
+}
+html[data-theme="dark"] .activity-person {
+    color: #bfd2c6
+}
+html[data-theme="dark"] .dealer-link {
+    border: 1px dashed #503f02;
+    background: #1e231f;
+    color: #bfd2c6
+}
+html[data-theme="dark"] .dealer-summary > .dealer-balance-tile {
+    border-color: #242f21;
+    background: #131511
+}
+html[data-theme="dark"] .service-photo video,
+html[data-theme="dark"] .service-thumbs video,
+html[data-theme="dark"] .service-form-photos video,
+html[data-theme="dark"] .service-review-photos video {
+    background: #d3dcd5
+}
+html[data-theme="dark"] .thumb-play {
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6)
+}
+html[data-theme="dark"] .look-card {
+    background: #100e0b
+}
+html[data-theme="dark"] .look-card p {
+    color: #81867b
+}
+html[data-theme="dark"] .look-swatch-builtin span:nth-child(1) {
+    background: #141815
+}
+html[data-theme="dark"] .look-swatch-builtin span:nth-child(2) {
+    background: #9cc0a9
+}
+html[data-theme="dark"] .look-swatch-builtin span:nth-child(3) {
+    background: #693e00
+}
+html[data-theme="dark"] .text-button.danger {
+    color: #e5584a
+}
+html[data-theme="dark"] .look-new {
+    color: #9ca599
+}
+html[data-theme="dark"] .look-new small {
+    color: #6d7168
+}
+html[data-theme="dark"] .look-words-tools input[type="search"] {
+    border: 1px solid #272822;
+    background: #1e231f
+}
+html[data-theme="dark"] .look-check {
+    color: #9ca599
+}
+html[data-theme="dark"] .look-group {
+    background: #100e0b
+}
+html[data-theme="dark"] .look-group summary {
+    color: #bfd2c6
+}
+html[data-theme="dark"] .look-group summary small {
+    color: #141815
+}
+html[data-theme="dark"] .look-word {
+    border-top: 1px solid #1a1a16
+}
+html[data-theme="dark"] .look-word.changed {
+    background: #131511
+}
+html[data-theme="dark"] .look-word label span {
+    color: #63675c
+}
+html[data-theme="dark"] .look-word :is(input, textarea) {
+    border: 1px solid #22231e;
+    background: #1e231f
+}
+html[data-theme="dark"] .look-picture {
+    background: #100e0b
+}
+html[data-theme="dark"] .look-color-group {
+    background: #100e0b
+}
+html[data-theme="dark"] .look-color-group legend {
+    color: #9ca599
+}
+html[data-theme="dark"] .look-color.changed {
+    background: #131511
+}
+html[data-theme="dark"] .look-color input[type="color"] {
+    border: 1px solid #272822;
+    background: #1e231f
+}
+html[data-theme="dark"] .look-color small {
+    color: #63675c
+}
+html[data-theme="dark"] .look-preview-bar span {
+    color: #6d7168
+}
+html[data-theme="dark"] .look-preview-frame {
+    background: #1e231f;
+    box-shadow: 0 18px 40px -28px rgba(0, 0, 0, 0.6)
+}
+html[data-theme="dark"] .look-preview-banner {
+    background: #693e00;
+    color: #d3dcd5
+}

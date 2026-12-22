@@ -4,6 +4,7 @@ import { notifyUser } from "../../../lib/server/notify";
 import { isUuid } from "../../../lib/services";
 import { shopLimits } from "../../../lib/shopOwners";
 import { requireAdmin } from "../../../lib/server/access";
+import { cityLimitOf, guardCity } from "../../../lib/server/adminCities";
 import { createShopOwnerAccount } from "../../../lib/server/accounts";
 import { ensureSchema, getDb } from "../../../lib/server/db";
 import { syncShown } from "../../../lib/server/shopOwners";
@@ -44,12 +45,13 @@ async function categoryId(db: PoolClient | ReturnType<typeof getDb>, name: strin
 export async function GET() {
   const access = await requireAdmin("shops");
   if (!access.ok) return access.response;
+  const cities = cityLimitOf(access.session);
   try {
     await ensureSchema();
     const db = getDb();
     const [owners, categories] = await Promise.all([
       db.query(
-        `SELECT owners.user_id::text AS id, owners.business_name AS "businessName", owners.page_id::text AS "pageId", (owners.page_about <> '' OR owners.page_photo IS NOT NULL OR owners.page_cover IS NOT NULL) AS "pageFilled", categories.name AS category, owners.active,
+        `SELECT owners.user_id::text AS id, owners.city_id::text AS "cityId", owners.business_name AS "businessName", owners.page_id::text AS "pageId", (owners.page_about <> '' OR owners.page_photo IS NOT NULL OR owners.page_cover IS NOT NULL) AS "pageFilled", categories.name AS category, owners.active,
                 owners.off_reason AS "offReason", owners.documents_status AS "documentsStatus", owners.policy_version AS "policyVersion", owners.policy_agreed_at AS "policyAgreedAt", owners.documents_note AS "documentsNote",
                 COALESCE((SELECT json_agg(json_build_object('kind', kind, 'contentType', content_type, 'fileName', file_name,
                     'sizeBytes', size_bytes, 'uploadedAt', uploaded_at, 'ai', ai_check, 'aiCheckedAt', ai_checked_at) ORDER BY kind)
@@ -77,7 +79,9 @@ export async function GET() {
            JOIN app_users users ON users.id = owners.user_id
            JOIN categories ON categories.id = owners.category_id
            LEFT JOIN customer_profiles profiles ON profiles.user_id = owners.user_id
+          ${cities ? "WHERE owners.city_id = ANY($1::uuid[])" : ""}
           ORDER BY owners.created_at DESC`,
+        cities ? [cities] : [],
       ),
       db.query<{ name: string }>("SELECT name FROM categories ORDER BY name"),
     ]);
@@ -121,6 +125,8 @@ export async function PATCH(request: Request) {
   if (!access.ok) return access.response;
   const body = await readBody(request);
   if (!isUuid(body.id)) return NextResponse.json({ error: "Shop owner not found." }, { status: 404 });
+  const outside = await guardCity(access.session, "shopOwner", body.id);
+  if (outside) return outside;
   const client = await getDb().connect();
   try {
     await ensureSchema();

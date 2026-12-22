@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { notifyUser } from "../../../lib/server/notify";
 import { isUuid, serviceLimits } from "../../../lib/services";
 import { requireAdmin } from "../../../lib/server/access";
+import { cityLimitOf, guardCity, serviceOwnerInCities } from "../../../lib/server/adminCities";
 import { createServiceOwnerAccount } from "../../../lib/server/accounts";
 import { ensureSchema, getDb } from "../../../lib/server/db";
 
@@ -25,6 +26,8 @@ const readBody = async (request: Request) => {
 export async function GET() {
   const access = await requireAdmin("services");
   if (!access.ok) return access.response;
+  // An admin limited to cities sees owners with a service there.
+  const cities = cityLimitOf(access.session);
   try {
     await ensureSchema();
     const result = await getDb().query(
@@ -60,8 +63,9 @@ export async function GET() {
              FROM service_bookings booked JOIN orders ON orders.id = booked.order_id
             WHERE booked.owner_id = owners.user_id AND orders.payment_status IN ('paid', 'unpaid')
          ) bookings ON true
-        WHERE users.account_status <> 'deleted'
+        WHERE users.account_status <> 'deleted' ${cities ? `AND ${serviceOwnerInCities("owners.user_id", "$1")}` : ""}
         ORDER BY owners.created_at DESC`,
+      cities ? [cities] : [],
     );
     return NextResponse.json(result.rows, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
@@ -98,6 +102,8 @@ export async function PATCH(request: Request) {
   if (!access.ok) return access.response;
   const body = await readBody(request);
   if (!isUuid(body.id)) return NextResponse.json({ error: "Service owner not found." }, { status: 404 });
+  const outside = await guardCity(access.session, "serviceOwner", body.id);
+  if (outside) return outside;
   try {
     await ensureSchema();
     let result;

@@ -6,6 +6,7 @@ import SiteHeader from "../components/SiteHeader";
 import GiftQrCard from "../components/GiftQrCard";
 import OrderTracking from "../components/OrderTracking";
 import ProductMedia from "../components/ProductMedia";
+import OrderDetails from "../components/OrderDetails";
 import SaleCard from "../components/SaleCard";
 import GiftMessages, { GiftRecording, GiftReplies } from "./GiftMessages";
 import { usePreferences } from "../components/Preferences";
@@ -120,6 +121,8 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
   const [error, setError] = useState("");
   const [payingOrderId, setPayingOrderId] = useState("");
   const [selectedOrder, setSelectedOrder] = useState("");
+  /** The order open in full, over the page. */
+  const [detailsOrderId, setDetailsOrderId] = useState("");
   const [notice, setNotice] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -277,10 +280,12 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
     [customer, orders, selectedOrder],
   );
 
-  // Opened from a notification (?order=…): bring that order into view once the orders are in.
+  // Opened from a notification or the QR on a parcel (?order=…): bring that order into view once the
+  // orders are in, and open it in full.
   useEffect(() => {
     if (!ordersLoaded || !selectedOrder) return;
     document.getElementById(`order-${selectedOrder}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    setDetailsOrderId(selectedOrder);
   }, [ordersLoaded, selectedOrder]);
 
   async function payAgain(orderId: string) {
@@ -765,6 +770,10 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
   return (
     <main className="portal-shell">
       <SiteHeader active={view === "orders" || view === "messages" ? view : "account"} />
+      {(() => {
+        const open = detailsOrderId ? customerOrders.find((order) => order.id === detailsOrderId) : undefined;
+        return open ? <OrderDetails order={open} money={(amount) => orderMoney(open, amount)} onClose={() => setDetailsOrderId("")} /> : null;
+      })()}
       {customer && <SaleCard />}
       <section className="portal-hero">
         <p className="eyebrow"><span className="eyebrow-mark">✳</span> {view === "home" ? t("Your little corner") : view === "profile" ? t("Profile settings") : view === "security" ? t("Account security") : view === "messages" ? t("Gift messages") : view === "notifications" ? t("Notifications") : t("Order tracking")}</p>
@@ -1101,11 +1110,12 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                   <div className="customer-order-heading">
                     <div><span className="order-number">{order.orderNumber}</span><span className="order-date">{new Date(order.placedAt).toLocaleDateString(dateLocale, { dateStyle: "long" })}</span></div>
                     <span className={`status-pill status-${order.status.toLowerCase()}`}>{t(order.status)}</span>
+                    <button type="button" className="text-button order-details-open" onClick={() => setDetailsOrderId(order.id)}>{t("Details")} ⤢</button>
                   </div>
                   <div className="customer-order-products">
                     {order.items.map((item, index) => (
                       <div className="customer-order-item" key={`${order.id}-${item.id}-${index}`}>
-                        <ProductMedia src={item.image} alt="" />
+                        <button type="button" className="order-item-picture" onClick={() => setDetailsOrderId(order.id)} aria-label={t("See the order in full")}><ProductMedia src={item.image} alt="" /></button>
                         <span>{t(item.name)} <small>× {formatQuantity(item.quantity, item.unit)}</small>{item.contents && <small className="order-option order-package-contents">🧺 {item.contents.map((content) => `${formatQuantity(content.quantity, content.unit)} ${t(content.name)}`).join(" · ")}</small>}{item.options && Object.entries(item.options).map(([name, value]) => <small className="order-option" key={name}>{t(name)}: {t(value)}</small>)}</span>
                         <b>{orderMoney(order, lineTotal(item.price, item.quantity))}</b>
                       </div>

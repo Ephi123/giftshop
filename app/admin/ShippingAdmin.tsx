@@ -2,20 +2,21 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import LocationPicker from "../components/LocationPicker";
-import DeliveryCitiesAdmin from "./DeliveryCitiesAdmin";
 import { SubmitButton, readApiError } from "../components/form";
 import { formatPrice } from "../lib/shop";
-import { feeForKm, isShippingRates, validateShippingRates, type ShippingPoint } from "../lib/shipping";
+import { feeForKm, isShippingRates, parcelHints, parcelNames, parcelSizes, validateShippingRates, type ParcelSize, type ShippingPoint } from "../lib/shipping";
 
-// Admin → Shipping: the initial price and the price per kilometre added to every
-// order, and where the shop is (distances are measured from there).
+// Admin → Charges & shipping: for each parcel size a starting price and a price per kilometre,
+// and where Mesob's shop is (its products are measured from there; a shop owner's from their city).
+
+type SizePrices = Record<ParcelSize, { initialPrice: string; pricePerKm: string }>;
+const emptyPrices = Object.fromEntries(parcelSizes.map((parcel) => [parcel, { initialPrice: "", pricePerKm: "" }])) as SizePrices;
 
 const toNumber = (text: string) => (text.trim() === "" ? 0 : Number(text));
 
 export default function ShippingAdmin() {
   const [loaded, setLoaded] = useState(false);
-  const [initialPrice, setInitialPrice] = useState("");
-  const [pricePerKm, setPricePerKm] = useState("");
+  const [prices, setPrices] = useState<SizePrices>(emptyPrices);
   const [shop, setShop] = useState<ShippingPoint | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -29,8 +30,12 @@ export default function ShippingAdmin() {
       const rates: unknown = await response.json();
       if (!isShippingRates(rates)) throw new Error("The shipping prices could not be loaded.");
       if (!active) return;
-      setInitialPrice(String(rates.initialPrice));
-      setPricePerKm(String(rates.pricePerKm));
+      const small = { initialPrice: String(rates.initialPrice), pricePerKm: String(rates.pricePerKm) };
+      // A size without its own prices costs what a small parcel does, so it starts with those.
+      setPrices(Object.fromEntries(parcelSizes.map((parcel) => {
+        const own = parcel === "small" ? undefined : rates.sizes?.[parcel];
+        return [parcel, own ? { initialPrice: String(own.initialPrice), pricePerKm: String(own.pricePerKm) } : small];
+      })) as SizePrices);
       setShop(rates.shop);
       setLoaded(true);
     })().catch((cause: unknown) => {
@@ -39,7 +44,14 @@ export default function ShippingAdmin() {
     return () => { active = false; };
   }, []);
 
-  const draft = { initialPrice: toNumber(initialPrice), pricePerKm: toNumber(pricePerKm), shop };
+  const rateOf = (parcel: ParcelSize) => ({ initialPrice: toNumber(prices[parcel].initialPrice), pricePerKm: toNumber(prices[parcel].pricePerKm) });
+  const draft = {
+    ...rateOf("small"), shop,
+    sizes: Object.fromEntries(parcelSizes.filter((parcel) => parcel !== "small").map((parcel) => [parcel, rateOf(parcel)])),
+  };
+  const setPrice = (parcel: ParcelSize, field: "initialPrice" | "pricePerKm", value: string) =>
+    setPrices((current) => ({ ...current, [parcel]: { ...current[parcel], [field]: value } }));
+  const anyPerKm = parcelSizes.some((parcel) => rateOf(parcel).pricePerKm > 0);
   const checked = validateShippingRates(draft);
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -68,13 +80,14 @@ export default function ShippingAdmin() {
 
   return (
     <>
-    <DeliveryCitiesAdmin />
+    <p className="service-hint">The cities you deliver to are in <a href="/admin?tab=cities">Admin → Delivery cities</a>.</p>
     <section className="word-cards-admin" aria-label="Shipping">
       <div className="admin-users-heading">
         <div>
           <p className="eyebrow">Delivery costs</p>
           <h2>Shipping fee</h2>
-          <p>Every order pays the initial price plus the price per kilometre from the shop to the customer&apos;s map pin. Orders already placed keep their fee.</p>
+          <p>Each product has a size (set in its product form). An order pays the price of its biggest item: the starting price plus the price per kilometre from where the item is sold to the customer&apos;s map pin. Mesob&apos;s products are measured from the shop pin below; a shop owner&apos;s from their shop&apos;s city. Orders already placed keep their fee.</p>
+          <p>Customers abroad can send gifts anywhere in Ethiopia, also outside your delivery cities; the same prices by kilometre apply.</p>
         </div>
       </div>
 
@@ -84,26 +97,38 @@ export default function ShippingAdmin() {
 
       {loaded && (
         <form className="product-editor shipping-editor" onSubmit={save} noValidate>
-          <label className="field-label">Initial price (ETB, birr)
-            <input type="number" inputMode="decimal" min="0" step="0.01" value={initialPrice} onChange={(event) => setInitialPrice(event.target.value)} placeholder="100" />
-          </label>
-          <label className="field-label">Price per kilometre (ETB, birr)
-            <input type="number" inputMode="decimal" min="0" step="0.01" value={pricePerKm} onChange={(event) => setPricePerKm(event.target.value)} placeholder="15" />
-          </label>
+          <div className="parcel-prices" role="table" aria-label="Prices by size">
+            <div className="parcel-prices-row parcel-prices-head" role="row">
+              <span role="columnheader">Size</span><span role="columnheader">Starting price (ETB)</span><span role="columnheader">Per km (ETB)</span><span role="columnheader">5 km · 50 km · 200 km</span>
+            </div>
+            {parcelSizes.map((parcel) => {
+              const rate = rateOf(parcel);
+              return (
+                <div className="parcel-prices-row" role="row" key={parcel}>
+                  <span role="cell"><b>{parcelNames[parcel]}</b><small>{parcelHints[parcel]}</small></span>
+                  <label role="cell" className="field-label"><span className="visually-hidden">{parcelNames[parcel]}: starting price</span>
+                    <input type="number" inputMode="decimal" min="0" step="0.01" value={prices[parcel].initialPrice} onChange={(event) => setPrice(parcel, "initialPrice", event.target.value)} placeholder="100" />
+                  </label>
+                  <label role="cell" className="field-label"><span className="visually-hidden">{parcelNames[parcel]}: price per km</span>
+                    <input type="number" inputMode="decimal" min="0" step="0.01" value={prices[parcel].pricePerKm} onChange={(event) => setPrice(parcel, "pricePerKm", event.target.value)} placeholder="15" />
+                  </label>
+                  <span role="cell" className="parcel-examples">{[5, 50, 200].map((km) => formatPrice(feeForKm(rate, km))).join(" · ")}</span>
+                </div>
+              );
+            })}
+          </div>
           <div className="field-label location-field">
             <span className="location-label">Where the shop is</span>
             <LocationPicker value={shop} onChange={setShop} />
           </div>
           {!("error" in checked) && (
             <p className="shipping-examples">
-              {draft.initialPrice === 0 && draft.pricePerKm === 0
-                ? "Both prices are 0, so shipping is free."
-                : draft.pricePerKm === 0
-                  ? <>Every order pays <b>{formatPrice(draft.initialPrice)}</b>, whatever the distance.</>
-                  : <>For example: {[2, 5, 10].map((km, index) => <span key={km}>{index > 0 && " · "}{km} km = <b>{formatPrice(feeForKm(draft, km))}</b></span>)}</>}
+              {parcelSizes.every((parcel) => rateOf(parcel).initialPrice === 0 && rateOf(parcel).pricePerKm === 0)
+                ? "All prices are 0, so shipping is free."
+                : <>For example, a medium gift 5 km away pays <b>{formatPrice(feeForKm(rateOf("medium"), 5))}</b>; a very large one 200 km away pays <b>{formatPrice(feeForKm(rateOf("xl"), 200))}</b>.</>}
             </p>
           )}
-          <p className="shipping-note">Distance is measured in a straight line, so roads are usually a little longer.{draft.pricePerKm > 0 ? " Customers must pin the delivery spot before they can pay." : ""}</p>
+          <p className="shipping-note">Distance is measured in a straight line, so roads are usually a little longer.{anyPerKm ? " Customers must pin the delivery spot before they can pay." : ""}</p>
           <SubmitButton busy={saving} busyLabel="Saving…" className="button button-dark">Save shipping prices</SubmitButton>
         </form>
       )}

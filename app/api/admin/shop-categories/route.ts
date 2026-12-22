@@ -3,9 +3,15 @@ import { isUuid } from "../../../lib/services";
 import { requireAdmin } from "../../../lib/server/access";
 import { ensureSchema, getDb } from "../../../lib/server/db";
 
-// Admin → Shop owners → Kinds of product: the shop categories shop owners are made for.
-// They are the shop's own categories too, so a kind added here can also be chosen for the
-// shop's products. A kind can be deleted only while nothing uses it.
+// Admin → Categories: the shop's categories (Mesob's products and shop owners' kinds of product).
+// Admins of products or of shop owners manage them. Deleting one that is used moves its products
+// and shop owners to another category first (moveTo), in one step.
+
+/** Admins who look after products or shop owners. */
+async function requireCategoryAdmin() {
+  const catalog = await requireAdmin("catalog");
+  return catalog.ok ? catalog : requireAdmin("shops");
+}
 
 const words = (value: unknown) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "");
 const checkName = (value: unknown) => {
@@ -30,7 +36,7 @@ async function nameTaken(name: string, exceptId?: string) {
 }
 
 export async function GET() {
-  const access = await requireAdmin("shops");
+  const access = await requireCategoryAdmin();
   if (!access.ok) return access.response;
   try {
     await ensureSchema();
@@ -51,7 +57,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const access = await requireAdmin("shops");
+  const access = await requireCategoryAdmin();
   if (!access.ok) return access.response;
   const name = checkName((await readBody(request)).name);
   if (!name) return badName();
@@ -80,7 +86,7 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const access = await requireAdmin("shops");
+  const access = await requireCategoryAdmin();
   if (!access.ok) return access.response;
   const body = await readBody(request);
   if (!isUuid(body.id)) return notFound();
@@ -99,7 +105,7 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const access = await requireAdmin("shops");
+  const access = await requireCategoryAdmin();
   if (!access.ok) return access.response;
   const body = await readBody(request);
   if (!isUuid(body.id)) return notFound();
@@ -107,6 +113,20 @@ export async function DELETE(request: Request) {
   try {
     await ensureSchema();
     await client.query("BEGIN");
+    // A used category: its products and shop owners go to another one first.
+    if (body.moveTo !== undefined) {
+      if (!isUuid(body.moveTo) || body.moveTo === body.id) {
+        await client.query("ROLLBACK");
+        return NextResponse.json({ error: "Choose another category for its products." }, { status: 400 });
+      }
+      const target = await client.query("SELECT 1 FROM categories WHERE id = $1", [body.moveTo]);
+      if (!target.rowCount) {
+        await client.query("ROLLBACK");
+        return NextResponse.json({ error: "That category no longer exists. Choose another." }, { status: 400 });
+      }
+      await client.query("UPDATE products SET category_id = $2 WHERE category_id = $1", [body.id, body.moveTo]);
+      await client.query("UPDATE shop_owner_profiles SET category_id = $2 WHERE category_id = $1", [body.id, body.moveTo]);
+    }
     const result = await client.query(
       `DELETE FROM categories WHERE id = $1
           AND NOT EXISTS (SELECT 1 FROM products WHERE category_id = $1)
@@ -117,7 +137,7 @@ export async function DELETE(request: Request) {
       await client.query("ROLLBACK");
       const exists = await getDb().query("SELECT 1 FROM categories WHERE id = $1", [body.id]);
       return exists.rowCount
-        ? NextResponse.json({ error: "Shop owners or products use this kind, so it can't be deleted. Rename it instead." }, { status: 409 })
+        ? NextResponse.json({ error: "Products or shop owners use this category. Choose where they go, then delete it." }, { status: 409 })
         : notFound();
     }
     await client.query("UPDATE holiday_sale SET category_ids = array_remove(category_ids, $1::uuid)", [body.id]);

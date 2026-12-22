@@ -1,5 +1,6 @@
 "use client";
 
+import { useSession } from "next-auth/react";
 import { useEffect, useRef, useState } from "react";
 import { publicSiteUrl } from "../lib/giftLink";
 import { sharePath, sharePicturePath, shareTargets, type ShareKind } from "../lib/share";
@@ -45,7 +46,20 @@ function ShareDialog({ kind, id, name, price, color, onClose }: Shared & { onClo
   const [noPicture, setNoPicture] = useState(false);
   const [notice, setNotice] = useState("");
   const picture = sharePicturePath(kind, id, color);
-  const link = `${publicSiteUrl(window.location.origin)}${sharePath(kind, id, color)}`;
+  // An approved dealer's links carry their code, so orders from them count for the dealer.
+  const { status } = useSession();
+  const [dealerCode, setDealerCode] = useState("");
+  useEffect(() => {
+    if (status !== "authenticated") return;
+    let active = true;
+    fetch("/api/dealer", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((me: { status?: string; code?: string } | null) => { if (active && me?.status === "approved" && me.code) setDealerCode(me.code); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [status]);
+  const path = sharePath(kind, id, color);
+  const link = `${publicSiteUrl(window.location.origin)}${path}${dealerCode ? `${path.includes("?") ? "&" : "?"}ref=${dealerCode}` : ""}`;
   const text = `${name} · ${price} · Mesob`;
 
   useEffect(() => { dialog.current?.showModal(); }, []);
@@ -122,6 +136,7 @@ function ShareDialog({ kind, id, name, price, color, onClose }: Shared & { onClo
         <div className="share-link"><input readOnly value={link} aria-label={t("Link")} onFocus={(event) => event.target.select()} /><button type="button" className="button button-outline" onClick={() => void copy()}>{t("Copy the link")}</button></div>
         {file && <button type="button" className="text-button" onClick={savePicture}>↓ {t("Save the picture")}</button>}
         <small>{t("For Instagram or TikTok, save the picture, post it, and paste the link.")}</small>
+        {dealerCode && <p className="share-dealer">✦ {t("This is your dealer link: orders from it count for you.")}</p>}
         {notice && <p className="share-notice" role="status">{notice}</p>}
       </div>
     </dialog>

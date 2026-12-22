@@ -2,6 +2,7 @@ import { randomBytes, randomUUID, scrypt as scryptCallback } from "node:crypto";
 import { promisify } from "node:util";
 import { NextResponse } from "next/server";
 import { requireRoles } from "../../lib/server/access";
+import { cityLimitOf, orderInCities } from "../../lib/server/adminCities";
 import { canAdmin } from "../../lib/adminAccess";
 import { isGiftRecord } from "../../lib/gifts";
 import { formatGiftCode } from "../../lib/giftCode";
@@ -22,19 +23,20 @@ import { ensureSchema, getDb } from "../../lib/server/db";
 import { normalizePhone } from "../../lib/server/accounts";
 import { firstError, hasErrors, limits, validateDelivery, validateGiftMessage } from "../../lib/validation";
 import type { GiftReply, ShopOrder } from "../../lib/shop";
-import { formatQuantity, isStoredQuantity, isValidQuantity, lineTotal, quantityStep, roundQuantity, soldByKg } from "../../lib/units";
+import { choicePrice } from "../../lib/shop";
+import { formatQuantity, isStoredQuantity, isValidQuantity, lineTotal, quantityStep, roundQuantity, soldByAmount, type SaleUnit, unitField, asSaleUnit } from "../../lib/units";
 import { itemsTotal, packageLimits, scaleToBudget, type PackageContent, type ShopPackage } from "../../lib/packages";
 import { loadPackages } from "../../lib/server/packages";
 import { formatMoney } from "../../lib/money";
 import { percentOff, putOnSale } from "../../lib/holidaySale";
 import { loadActiveSale } from "../../lib/server/holidaySale";
-import { quoteShipping } from "../../lib/shipping";
+import { isParcelSize, quoteShipping, type ShippingItem, type ShippingPoint, type ShippingRates } from "../../lib/shipping";
 import { checkBookingTime, ethiopiaTime, isUuid } from "../../lib/services";
 import { addBooking, loadBookableService, ratingPath, textAboutBooking } from "../../lib/server/services";
 import { loadShopFees, recordShopSales, soldProducts } from "../../lib/server/shopOwners";
 import { bagServiceCharge } from "../../lib/shopOwners";
 import { sellersForOrders } from "../../lib/server/trust";
-import { checkDeliveryPlace } from "../../lib/deliveryCities";
+import { checkOrderPlace } from "../../lib/deliveryCities";
 import { loadDeliveryCities } from "../../lib/server/deliveryCities";
 import { loadShippingRates } from "../../lib/server/shipping";
 import { newKey, putFile, storageEnabled } from "../../lib/server/storage";
@@ -75,7 +77,12 @@ type RequestedPackage =
 
 type ResolvedPackage = { packageId: string | null; from: "owner" | "mesob" | "custom"; name: string; image: string; price: number; contents: PackageContent[]; quantity: number };
 
-type LockedProduct = { id: string; category_id: string; owner_id: string | null; name: string; price: number; stock_quantity: number; is_active: boolean; regularPrice?: number; sale_unit: "piece" | "kg"; unit_step: number; image: string | null };
+type LockedProduct = {
+  id: string; category_id: string; owner_id: string | null; name: string; price: number; stock_quantity: number; is_active: boolean;
+  regularPrice?: number; sale_unit: SaleUnit; unit_step: number; image: string | null;
+  /** Its size for delivery, and where it is sent from (its shop's city; null: Mesob's shop). */
+  parcel: string; origin: ShippingPoint | null;
+};
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -115,7 +122,7 @@ function parsePackages(value: unknown): RequestedPackage[] | null {
 /** Prices a requested package from the locked products, or says why it can't be ordered. */
 function resolvePackage(request: RequestedPackage, packageById: Map<string, ShopPackage>, products: Map<string, LockedProduct>): ResolvedPackage | { error: string; status: number } {
   const contentOf = (product: LockedProduct, quantity: number): PackageContent => ({
-    productId: product.id, name: product.name, quantity, ...(product.sale_unit === "kg" ? { unit: "kg" as const } : {}),
+    productId: product.id, name: product.name, quantity, ...unitField(product.sale_unit),
   });
   if (request.kind === "package") {
     const pkg = packageById.get(request.packageId);
@@ -131,7 +138,7 @@ function resolvePackage(request: RequestedPackage, packageById: Map<string, Shop
     if (request.budget !== undefined) {
       if (!pkg.allowBudget) return { error: `${pkg.name} can't be scaled to a budget.`, status: 400 };
       const scaled = scaleToBudget(
-        lines.map(({ product, quantity }) => ({ price: product.price, quantity, unit: product.sale_unit === "kg" ? "kg" as const : undefined, unitStep: product.unit_step })),
+        lines.map(({ product, quantity }) => ({ price: product.price, quantity, unit: unitField(product.sale_unit).unit, unitStep: product.unit_step })),
         pkg.price,
         request.budget,
       );
@@ -148,9 +155,9 @@ function resolvePackage(request: RequestedPackage, packageById: Map<string, Shop
   for (const item of request.items) {
     const product = products.get(item.productId);
     if (!product || !product.is_active) return { error: `A product in "${request.name}" is no longer available.`, status: 409 };
-    const sold = { saleUnit: product.sale_unit === "kg" ? "kg" as const : "piece" as const, unitStep: product.unit_step };
+    const sold = { saleUnit: asSaleUnit(product.sale_unit), unitStep: product.unit_step };
     if (!isValidQuantity(item.quantity, sold)) {
-      return { error: soldByKg(sold) ? `Choose ${product.name} in steps of ${formatQuantity(quantityStep(sold), "kg")}.` : `Choose a whole number of ${product.name}.`, status: 400 };
+      return { error: soldByAmount(sold) ? `Choose ${product.name} in steps of ${formatQuantity(quantityStep(sold), sold.saleUnit)}.` : `Choose a whole number of ${product.name}.`, status: 400 };
     }
     lines.push({ product, quantity: item.quantity });
   }
@@ -175,6 +182,8 @@ type RequestedItem = {
   productId: string;
   quantity: number;
   options: Record<string, string>;
+  /** The price of one, worked out here: the chosen size's own price, or the product's. */
+  price?: number;
 };
 
 type DeliveryInput = {
@@ -283,7 +292,11 @@ export async function GET(request: Request) {
   if (!isAdmin && filters.length === 0) {
     return NextResponse.json({ error: "Your admin access doesn't include this part of Admin." }, { status: 403 });
   }
-  const filter = isAdmin ? "" : `WHERE (${filters.join(" OR ")})`;
+  // An admin limited to cities sees the orders going there (and their own).
+  const cities = isAdmin ? cityLimitOf(session) : null;
+  const filter = isAdmin
+    ? cities ? `WHERE (${orderInCities("$2")} OR orders.customer_id = $1)` : ""
+    : `WHERE (${filters.join(" OR ")})`;
   try {
     await ensureSchema();
     // Cancel unpaid Chapa orders past their 2-hour hold (checked with Chapa first).
@@ -334,7 +347,7 @@ export async function GET(request: Request) {
          LEFT JOIN music_cards gift_songs ON gift_songs.id = gifts.music_card_id
          ${filter}
         ORDER BY orders.placed_at DESC`,
-      isAdmin ? [] : [session.user.id],
+      isAdmin ? cities ? [session.user.id, cities] : [] : [session.user.id],
     );
     if (orderResult.rows.length === 0) return NextResponse.json([]);
 
@@ -354,7 +367,7 @@ export async function GET(request: Request) {
         name: item.name,
         price: Number(item.price),
         quantity: Number(item.quantity),
-        ...(item.sale_unit === "kg" ? { unit: "kg" as const } : {}),
+        ...unitField(item.sale_unit),
         ...(item.is_service ? { isService: true } : {}),
         ...(Array.isArray(item.package_contents) ? { contents: item.package_contents as PackageContent[] } : {}),
         image: item.image,
@@ -552,12 +565,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: parsedDelivery.error }, { status: 400 });
   }
   const { delivery } = parsedDelivery;
+  const pricing = await pricingFor(request.headers);
   if (!serviceRequest) {
     try {
       await ensureSchema();
-      const place = checkDeliveryPlace(await loadDeliveryCities(), delivery.city, pinOf(delivery));
+      // Customers abroad may send anywhere in Ethiopia; customers here, to the delivery cities.
+      const place = checkOrderPlace(await loadDeliveryCities(), delivery.city, pinOf(delivery), Boolean(pricing.country && pricing.country !== "ET"));
       if ("error" in place) return NextResponse.json({ error: place.error }, { status: 400 });
-      delivery.city = place.city.name;
+      if (place.city) delivery.city = place.city.name;
       delivery.country = "Ethiopia";
     } catch {
       return NextResponse.json({ error: "Your order couldn't be saved. Please try again in a moment." }, { status: 500 });
@@ -603,7 +618,6 @@ export async function POST(request: Request) {
   const origin = siteOrigin(request);
   // Free up stock held by orders that were never paid (checked with Chapa first).
   void releaseStalePendingOrders(origin).catch(() => undefined);
-  const pricing = await pricingFor(request.headers);
   // In Ethiopia Payo, or Chapa with its fee; abroad Chapa. Nothing connected: placed unpaid.
   const payment = await paymentOptions(pricing);
   if (body.paymentMethod !== undefined && (!isPaymentMethod(body.paymentMethod) || !payment.methods.includes(body.paymentMethod))) {
@@ -614,24 +628,12 @@ export async function POST(request: Request) {
   const byChapa = method === "chapa";
   // Only a service: nothing to bring, so no shipping.
   const serviceOnly = Boolean(serviceRequest) && !items.length && !packageRequests.length;
-  let shipping;
+  // The fee is worked out below, once the bag's products (their sizes and shops) are read.
+  let shippingRates: ShippingRates | null = null;
   try {
-    shipping = serviceOnly ? { fee: 0, km: null } : quoteShipping(
-      await loadShippingRates(),
-      pinOf(delivery),
-    );
+    if (!serviceOnly) shippingRates = await loadShippingRates();
   } catch {
     return NextResponse.json({ error: "Your order couldn't be saved. Please try again in a moment." }, { status: 500 });
-  }
-  if (!shipping) {
-    return NextResponse.json({ error: "Pin the delivery spot on the map so we can work out the shipping fee." }, { status: 400 });
-  }
-  // Never charge a fee the customer didn't see (an admin may have just changed it).
-  if (shipping.fee !== (body.shippingFee ?? 0)) {
-    return NextResponse.json(
-      { error: `The shipping fee is now ${formatMoney(shipping.fee, "ETB")}. Check the new total and try again.` },
-      { status: 409 },
-    );
   }
   const client = await getDb().connect();
   let orderId = "";
@@ -655,7 +657,10 @@ export async function POST(request: Request) {
     const productResult = await client.query(
       `SELECT products.id::text, products.category_id::text, products.owner_id::text, products.name, products.price::float8 AS price,
               products.stock_quantity::float8 AS stock_quantity, products.is_active,
-              products.sale_unit, products.unit_step::float8 AS unit_step,
+              products.sale_unit, products.unit_step::float8 AS unit_step, products.parcel,
+              (SELECT json_build_object('latitude', cities.latitude, 'longitude', cities.longitude)
+                 FROM shop_owner_profiles shops JOIN delivery_cities cities ON cities.id = shops.city_id
+                WHERE shops.user_id = products.owner_id) AS origin,
               (SELECT image_url FROM product_images
                 WHERE product_id = products.id AND color_option_id IS NULL
                 ORDER BY is_primary DESC, position LIMIT 1) AS image
@@ -705,7 +710,27 @@ export async function POST(request: Request) {
         );
       }
     }
+    // Delivery: each thing's size priced from where it is sold; the order pays the highest.
+    const toBring: ShippingItem[] = [...quantities.keys()].flatMap((id) => {
+      const product = products.get(id);
+      return product ? [{ parcel: isParcelSize(product.parcel) ? product.parcel : "small", from: product.origin }] : [];
+    });
+    const shipping = shippingRates ? quoteShipping(shippingRates, pinOf(delivery), toBring) : { fee: 0, km: null };
+    if (!shipping) {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ error: "Pin the delivery spot on the map so we can work out the shipping fee." }, { status: 400 });
+    }
+    // Never charge a fee the customer didn't see (an admin may have just changed it).
+    if (shipping.fee !== (body.shippingFee ?? 0)) {
+      await client.query("ROLLBACK");
+      return NextResponse.json(
+        { error: `The shipping fee is now ${formatMoney(shipping.fee, "ETB")}. Check the new total and try again.` },
+        { status: 409 },
+      );
+    }
 
+    // Per product and size, how many are wanted, for sizes that count their own stock.
+    const sizeNeeds = new Map<string, number>();
     for (const item of items) {
       const product = products.get(item.productId);
       if (!product) continue;
@@ -714,8 +739,8 @@ export async function POST(request: Request) {
       if (!isValidQuantity(item.quantity, sold)) {
         await client.query("ROLLBACK");
         return NextResponse.json(
-          { error: soldByKg(sold)
-            ? `Choose ${product.name} in steps of ${formatQuantity(quantityStep(sold), "kg")}.`
+          { error: soldByAmount(sold)
+            ? `Choose ${product.name} in steps of ${formatQuantity(quantityStep(sold), sold.saleUnit)}.`
             : `Choose a whole number of ${product.name}.` },
           { status: 400 },
         );
@@ -731,20 +756,36 @@ export async function POST(request: Request) {
         }
       }
       if (item.options.Size) {
-        const size = await client.query(
-          "SELECT 1 FROM product_size_options WHERE product_id = $1 AND name = $2",
+        const size = await client.query<{ price: number | null; stock: number | null }>(
+          "SELECT price::float8 AS price, stock::float8 AS stock FROM product_size_options WHERE product_id = $1 AND name = $2 FOR UPDATE",
           [item.productId, item.options.Size],
         );
         if (!size.rowCount) {
           await client.query("ROLLBACK");
           return NextResponse.json({ error: `${product.name} size selection is unavailable.` }, { status: 400 });
         }
+        const own = size.rows[0].price;
+        if (own !== null) item.price = choicePrice(own, Number(product.price), product.regularPrice);
+        // A size counting its own stock (shoes 41, shirt M…): every line of that size together.
+        const sizeStock = size.rows[0].stock;
+        if (sizeStock !== null) {
+          const key = `${item.productId}\u0000${item.options.Size}`;
+          const wanted = roundQuantity((sizeNeeds.get(key) ?? 0) + item.quantity);
+          if (wanted > sizeStock + 1e-9) {
+            await client.query("ROLLBACK");
+            return NextResponse.json({ error: sizeStock <= 0
+              ? `${product.name} in ${item.options.Size} has sold out.`
+              : `Only ${formatQuantity(sizeStock, product.sale_unit)} ${product.name} in ${item.options.Size} remain in stock.` }, { status: 409 });
+          }
+          sizeNeeds.set(key, wanted);
+        }
       }
+      item.price ??= Number(product.price);
     }
 
     const subtotalSum = items.reduce((sum, item) => {
       const product = products.get(item.productId);
-      return sum + (product ? lineTotal(Number(product.price), item.quantity) : 0);
+      return sum + (product ? lineTotal(item.price ?? Number(product.price), item.quantity) : 0);
     }, 0);
     const packagesSum = packages.reduce((sum, pkg) => sum + lineTotal(pkg.price, pkg.quantity), 0);
     const subtotal = Math.round((subtotalSum + packagesSum + (service?.price ?? 0)) * 100) / 100;
@@ -775,7 +816,7 @@ export async function POST(request: Request) {
       ...items.map((item) => {
         const product = products.get(item.productId);
         const owner = ownerOf(item.productId);
-        return { ownerKind: owner ? "shop" as const : null, owner, amount: product ? lineTotal(Number(product.price), item.quantity) : 0 };
+        return { ownerKind: owner ? "shop" as const : null, owner, amount: product ? lineTotal(item.price ?? Number(product.price), item.quantity) : 0 };
       }),
       ...packages.map((pkg) => {
         const owner = pkg.from === "owner" ? ownerOf(pkg.contents[0]?.productId ?? "") : null;
@@ -854,9 +895,9 @@ export async function POST(request: Request) {
            (order_id, product_id, product_name, unit_price, quantity, image_reference, selected_options, sale_unit)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
         [
-          orderId, item.productId, product.name, product.price, item.quantity,
+          orderId, item.productId, product.name, item.price ?? product.price, item.quantity,
           // The picture of the colour they chose, so whoever packs it takes the right one.
-          colorPictures.get(`${item.productId} ${item.options.Color}`) || product.image || "", JSON.stringify(item.options), product.sale_unit === "kg" ? "kg" : "piece",
+          colorPictures.get(`${item.productId} ${item.options.Color}`) || product.image || "", JSON.stringify(item.options), asSaleUnit(product.sale_unit),
         ],
       );
     }
@@ -885,6 +926,10 @@ export async function POST(request: Request) {
         "UPDATE products SET stock_quantity = stock_quantity - $2 WHERE id = $1",
         [productId, quantity],
       );
+    }
+    for (const [key, quantity] of sizeNeeds) {
+      const [productId, size] = key.split("\u0000");
+      await client.query("UPDATE product_size_options SET stock = stock - $3 WHERE product_id = $1 AND name = $2 AND stock IS NOT NULL", [productId, size, quantity]);
     }
     // What each shop owner earns from it (their products, on their own or in packages).
     const sold = soldProducts(items, packages, products);

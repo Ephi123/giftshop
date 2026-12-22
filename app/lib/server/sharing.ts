@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { priceUnitLabel } from "../units";
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { publicSiteUrl } from "../giftLink";
@@ -16,7 +17,7 @@ import { readFile, storedKeyOf } from "./storage";
 // What a shared link shows on Telegram, WhatsApp, Facebook…: the name, price, description and
 // picture of a product or service customers can open now.
 
-type Shared = { name: string; price: number; perKg: boolean; description: string; picture: string | null };
+type Shared = { name: string; price: number; /** "per kg"… or "". */ perKg: string; description: string; picture: string | null };
 
 export async function loadShared(kind: ShareKind, id: string, color?: string): Promise<Shared | null> {
   if (!isUuid(id)) return null;
@@ -25,7 +26,7 @@ export async function loadShared(kind: ShareKind, id: string, color?: string): P
   const firstPhoto = (sources: (string | undefined)[]) => sources.find((source) => source && !isVideoSource(source)) ?? null;
   if (kind === "service") {
     const service = await loadBookableService(id);
-    return service && { name: service.name, price: service.price, perKg: false, description: service.description, picture: firstPhoto(service.images) };
+    return service && { name: service.name, price: service.price, perKg: "", description: service.description, picture: firstPhoto(service.images) };
   }
   const result = await getDb().query<Record<string, unknown>>(`${productSelectQuery} WHERE p.id = $1 AND p.is_active = true`, [id]);
   if (!result.rows[0]) return null;
@@ -33,7 +34,7 @@ export async function loadShared(kind: ShareKind, id: string, color?: string): P
   const colors = product.colors || [];
   const ofColor = colors.find((option) => option.name === color)?.images || [];
   return {
-    name: product.name, price: product.price, perKg: product.saleUnit === "kg", description: product.description,
+    name: product.name, price: product.price, perKg: priceUnitLabel(product), description: product.description,
     picture: firstPhoto([...ofColor, product.image, ...(product.gallery || []), ...colors.flatMap((option) => option.images || [])]),
   };
 }
@@ -88,7 +89,7 @@ export async function shareMetadata(kind: ShareKind, id: string, color?: string)
     const origin = publicSiteUrl(`${asked.get("x-forwarded-proto") || "http"}://${host}`);
     const title = `${t(shared.name)} · Mesob`;
     const text = t(shared.description).replace(/\s+/g, " ").trim();
-    const description = `${formatPrice(shared.price)}${shared.perKg ? ` ${t("per kg")}` : ""} · ${text.length > 150 ? `${text.slice(0, 149).trimEnd()}…` : text}`;
+    const description = `${formatPrice(shared.price)}${shared.perKg ? ` ${t(shared.perKg)}` : ""} · ${text.length > 150 ? `${text.slice(0, 149).trimEnd()}…` : text}`;
     const url = `${origin}${sharePath(kind, id, color)}`;
     // A new picture gets a new address, because social networks keep the old one.
     const version = fingerprint(shared.picture || "").slice(0, 10);

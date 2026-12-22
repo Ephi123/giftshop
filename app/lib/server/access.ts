@@ -68,5 +68,5 @@ export async function requireFullAdmin(): Promise<AccessResult> {
   if (!result.ok) return result;
   return isFullAdmin(result.session.user)
     ? result
-    : { ok: false, response: NextResponse.json({ error: "Only a full admin can do this." }, { status: 403 }) };
+    : { ok: false, response: NextResponse.json({ error: "Only a super admin can do this." }, { status: 403 }) };
 }

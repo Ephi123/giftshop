@@ -18,11 +18,13 @@ export function afterSignIn(search: string, roles: readonly string[]): string {
   const query = new URLSearchParams(search);
   const returnTo = query.get("return");
   if (returnTo === "checkout") return "/?checkout=1";
-  if (returnTo && ["/delivery", "/service-owner", "/shop-owner", "/account/messages", "/account/notifications", "/support"].includes(returnTo)) return returnTo;
+  if (returnTo && ["/delivery", "/service-owner", "/shop-owner", "/account/messages", "/account/notifications", "/support", "/dealer"].includes(returnTo)) return returnTo;
   if (returnTo && /^\/gift\/[\w-]+$/.test(returnTo)) return returnTo;
   const order = query.get("order");
   const dashboard = dashboardFor(roles);
   if (order && dashboard === "/admin") return `/admin?tab=orders&order=${encodeURIComponent(order)}`;
+  // A delivery person scanning the tracking QR on a parcel: straight to that delivery's map.
+  if (order && dashboard === "/delivery") return `/delivery?order=${encodeURIComponent(order)}`;
   if (dashboard) return dashboard;
   return order ? `/account/orders?order=${encodeURIComponent(order)}` : "/";
 }

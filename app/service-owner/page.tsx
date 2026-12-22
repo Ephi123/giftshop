@@ -13,6 +13,7 @@ import { formatQuantity } from "../lib/units";
 import PapersView, { papersMessage } from "../components/PapersView";
 import SellerPageForm from "../components/SellerPageForm";
 import MoneyView, { type Money } from "../components/MoneyView";
+import OwnerCodes from "../components/OwnerCodes";
 import { AgreeToPolicy, PolicyAgreed, type Policy } from "../components/SellerPolicy";
 import { type OwnerDocuments } from "../lib/trust";
 import OwnerSaleForm from "../components/OwnerSaleForm";
@@ -26,8 +27,8 @@ import MesobLoader from "../components/MesobLoader";
 
 type Dashboard = { businessName: string; serviceType: string; services: OwnerService[]; offer: OwnerSaleState };
 type Notice = { id: string; message: string; eventType?: string; orderId?: string | null; forRole?: string | null; createdAt: string; readAt: string | null };
-type Tab = "bookings" | "services" | "page" | "sale" | "money" | "papers";
-const tabs: readonly Tab[] = ["bookings", "services", "page", "sale", "money", "papers"];
+type Tab = "bookings" | "services" | "page" | "sale" | "codes" | "money" | "papers";
+const tabs: readonly Tab[] = ["bookings", "services", "page", "sale", "codes", "money", "papers"];
 
 async function load<T>(address: string, fallback: string): Promise<T> {
   const response = await fetch(address, { cache: "no-store" });
@@ -198,11 +199,14 @@ export default function ServiceOwnerPage() {
             <button type="button" className={tab === "services" ? "selected" : ""} aria-pressed={tab === "services"} onClick={() => setTab("services")}>{t("Services & packages")} <span>{services.length}</span></button>
             <button type="button" className={tab === "page" ? "selected" : ""} aria-pressed={tab === "page"} onClick={() => { setNotice(""); setTab("page"); }}>{t("My page")}</button>
             <button type="button" className={tab === "sale" ? "selected" : ""} aria-pressed={tab === "sale"} onClick={() => { setNotice(""); setTab("sale"); }}>{t("Sale")}</button>
+            <button type="button" className={tab === "codes" ? "selected" : ""} aria-pressed={tab === "codes"} onClick={() => { setNotice(""); setTab("codes"); }}>{t("Dealers & promo codes")}</button>
             {money && <button type="button" className={tab === "money" ? "selected" : ""} aria-pressed={tab === "money"} onClick={() => { setNotice(""); setTab("money"); }}>{t("Money")} <span>{formatPrice(money.balance.balance)}</span></button>}
             {papers && <button type="button" className={tab === "papers" ? "selected" : ""} aria-pressed={tab === "papers"} onClick={() => { setNotice(""); setTab("papers"); }}>{t("Papers")} <span>{papers.status === "approved" ? "✓" : papers.status === "waiting" ? "⏳" : "!"}</span></button>}
           </div>
 
-          {tab === "page" ? (
+          {tab === "codes" ? (
+            <OwnerCodes kind="service" />
+          ) : tab === "page" ? (
             <SellerPageForm kind="service" open={papers?.status === "approved"} />
           ) : tab === "money" && money ? (
             <MoneyView money={money} kind="service" onDone={(message) => { setNotice(message); void refresh().catch(() => undefined); }} />

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { usePreferences } from "../../components/Preferences";
 import DateField from "../../components/DateField";
+import { isVideoSource } from "../../lib/productMedia";
 import ProductMedia from "../../components/ProductMedia";
 import { RegularPrice, SaleBadge } from "../../components/SalePrice";
 import { RatingMark, ReviewList } from "../../components/ServiceRating";
@@ -106,7 +107,7 @@ export default function ServiceView() {
         service: {
           id: service.id, name: service.name, price: service.price, regularPrice: service.regularPrice, businessName: service.businessName,
           addressLine1: service.addressLine1, city: service.city, region: service.region,
-          latitude: service.latitude, longitude: service.longitude, productIds: service.productIds,
+          latitude: service.latitude, longitude: service.longitude, productIds: service.productIds, ...(service.sellerId ? { sellerId: service.sellerId } : {}),
         },
         date, time, forSelf,
       };
@@ -136,11 +137,11 @@ export default function ServiceView() {
       <section className="service-page">
         <div className="service-about">
           <a className="text-button" href="/services">← {t("All services")}</a>
-          <div className="service-photo"><img src={service.images[picture] || service.images[0]} alt={service.name} /></div>
+          <div className="service-photo"><ProductMedia src={service.images[picture] || service.images[0]} alt={service.name} video="controls" /></div>
           {service.images.length > 1 && (
             <div className="service-thumbs">
               {service.images.map((image, index) => (
-                <button type="button" key={index} className={picture === index ? "selected" : ""} aria-label={t("Photo {number}", { number: index + 1 })} aria-pressed={picture === index} onClick={() => setPicture(index)}><img src={image} alt="" /></button>
+                <button type="button" key={index} className={picture === index ? "selected" : ""} aria-label={t("Photo {number}", { number: index + 1 })} aria-pressed={picture === index} onClick={() => setPicture(index)}><ProductMedia src={image} alt="" />{isVideoSource(image) && <i className="thumb-play" aria-hidden="true">▶</i>}</button>
               ))}
             </div>
           )}

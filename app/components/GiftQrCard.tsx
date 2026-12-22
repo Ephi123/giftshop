@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { QRCodeCanvas, QRCodeSVG } from "qrcode.react";
 import { giftShortUrl } from "../lib/giftLink";
 import { useT } from "./Preferences";
+import { qrLogo } from "./qrLogo";
 
 /**
  * Printable QR card for a gift message.
@@ -16,12 +17,15 @@ export default function GiftQrCard({
   messageCode,
   compact = false,
   onPrint,
+  canSave = true,
 }: {
   giftId: string;
   recipientName?: string;
   messageCode?: string;
   compact?: boolean;
   onPrint?: () => void;
+  /** false: no download or print (Admin, once the parcel has shipped). */
+  canSave?: boolean;
 }) {
   const t = useT();
   const [origin, setOrigin] = useState("");
@@ -51,7 +55,8 @@ export default function GiftQrCard({
         <QRCodeSVG
           value={url}
           size={compact ? 148 : 200}
-          level="Q"
+          level="H"
+          imageSettings={qrLogo(compact ? 148 : 200)}
           marginSize={4}
           bgColor="#ffffff"
           fgColor="#000000"
@@ -74,13 +79,15 @@ export default function GiftQrCard({
           This QR points to a local address that phones can&apos;t open. Set <code>NEXT_PUBLIC_SITE_URL</code> to your real website address before printing.
         </p>
       )}
-      <div className="gift-qr-actions">
-        <button type="button" onClick={download}>{t("Download PNG")}</button>
-        {onPrint && <button type="button" onClick={onPrint}>{t("Print card")}</button>}
-      </div>
+      {canSave && (
+        <div className="gift-qr-actions">
+          <button type="button" onClick={download}>{t("Download PNG")}</button>
+          {onPrint && <button type="button" onClick={onPrint}>{t("Print card")}</button>}
+        </div>
+      )}
       {/* High-resolution copy used only for the PNG download. */}
       <div ref={canvasHolder} className="gift-qr-hidden" aria-hidden="true">
-        <QRCodeCanvas value={url} size={900} level="Q" marginSize={4} bgColor="#ffffff" fgColor="#000000" />
+        <QRCodeCanvas value={url} size={900} level="H" marginSize={4} bgColor="#ffffff" fgColor="#000000" imageSettings={qrLogo(900)} />
       </div>
     </div>
   );

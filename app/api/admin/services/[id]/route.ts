@@ -3,6 +3,7 @@ import { notifyUser } from "../../../../lib/server/notify";
 import { isUuid } from "../../../../lib/services";
 import { formatPrice } from "../../../../lib/shop";
 import { requireAdmin } from "../../../../lib/server/access";
+import { guardCity } from "../../../../lib/server/adminCities";
 import { getDb } from "../../../../lib/server/db";
 
 // Admin → Services: approve a service, send it back with a reason, or hide it from customers.
@@ -16,6 +17,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const access = await requireAdmin("services");
   if (!access.ok) return access.response;
   const { id } = await context.params;
+  const outside = await guardCity(access.session, "service", id);
+  if (outside) return outside;
   const body = await request.json().catch(() => null) as Body | null;
   if (!isUuid(id) || !body) return notFound();
   const db = getDb();

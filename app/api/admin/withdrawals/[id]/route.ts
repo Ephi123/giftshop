@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { isUuid } from "../../../../lib/services";
 import { requireAdmin } from "../../../../lib/server/access";
+import { guardCity } from "../../../../lib/server/adminCities";
 import { ensureSchema } from "../../../../lib/server/db";
 import { checkPayout, decideWithdrawal, withdrawalArea, withdrawalKind } from "../../../../lib/server/withdrawals";
 
@@ -15,6 +16,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const access = await requireAdmin(withdrawalArea(kind));
   if (!access.ok) return access.response;
   if (!kind) return NextResponse.json({ error: "Withdrawal not found." }, { status: 404 });
+  const outside = await guardCity(access.session, "withdrawal", id);
+  if (outside) return outside;
   if (Number(request.headers.get("content-length") || 0) > 4_500_000) {
     return NextResponse.json({ error: "The PDF is too large: send one under 3 MB, or a photo instead." }, { status: 413 });
   }

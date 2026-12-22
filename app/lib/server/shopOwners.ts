@@ -6,11 +6,11 @@ import {
 } from "../shopOwners";
 import { isUploadedFile } from "../productMedia";
 import { formatPrice, type Product } from "../shop";
-import { lineTotal, quantityStep, roundQuantity } from "../units";
+import { lineTotal, quantityStep, roundQuantity, asSaleUnit } from "../units";
 import { requireRoles } from "./access";
 import { ensureSchema, getDb } from "./db";
 import { loadBalance } from "./withdrawals";
-import { mapProductRecord, productFingerprint, productPictures, productSelectQuery, saveProductOptions, storeProductPictures } from "./products";
+import { mapProductRecord, productFingerprint, productPictures, productSelectQuery, saveProductOptions, saveSizeStock, storeProductPictures } from "./products";
 import { isPublicFileUrl } from "./storage";
 
 type Db = Pool | PoolClient;
@@ -133,16 +133,17 @@ export async function saveOwnerProduct(ownerId: string, categoryId: string, inpu
     // Customers see the owner's own price; Mesob's charge is added once on the whole bag.
     const values = [
       product.name.trim(), product.description.trim(), product.price, product.stockQuantity, isActive, product.color, product.tag?.trim() || null,
-      product.saleUnit === "kg" ? "kg" : "piece", product.saleUnit === "kg" ? quantityStep(product) : 1, product.animation || null, product.fit ?? null,
+      asSaleUnit(product.saleUnit), quantityStep(product), product.animation || null, product.fit ?? null,
     ];
+    const parcel = product.parcel ?? "small";
     let productId = id;
     let submitted = true;
     if (!productId) {
       const created = await client.query<{ id: string }>(
         `INSERT INTO products (name, description, price, owner_price, stock_quantity, owner_active, background_color, tag, sale_unit, unit_step,
-                               animation, gift_fit, category_id, owner_id, approved_at, is_active)
-         VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULL, false) RETURNING id::text`,
-        [...values, categoryId, ownerId],
+                               animation, gift_fit, category_id, owner_id, approved_at, is_active, parcel)
+         VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULL, false, $14) RETURNING id::text`,
+        [...values, categoryId, ownerId, parcel],
       );
       productId = created.rows[0].id;
     } else {
@@ -159,14 +160,15 @@ export async function saveOwnerProduct(ownerId: string, categoryId: string, inpu
       submitted = productFingerprint({ ...mapProductRecord(current.rows[0]), price: locked.rows[0].owner_price }) !== productFingerprint(product);
       await client.query(
         `UPDATE products SET name = $1, description = $2, price = $3, owner_price = $3, stock_quantity = $4, owner_active = $5,
-                background_color = $6, tag = $7, sale_unit = $8, unit_step = $9, animation = $10, gift_fit = COALESCE($11, gift_fit),
+                background_color = $6, tag = $7, sale_unit = $8, unit_step = $9, animation = $10, gift_fit = COALESCE($11, gift_fit), parcel = $15,
                 updated_at = CASE WHEN $14 THEN now() ELSE updated_at END,
                 approved_at = CASE WHEN $14 THEN NULL ELSE approved_at END,
                 review_note = CASE WHEN $14 THEN NULL ELSE review_note END
           WHERE id = $12 AND owner_id = $13`,
-        [...values, productId, ownerId, submitted],
+        [...values, productId, ownerId, submitted, parcel],
       );
     }
+    if (!submitted) await saveSizeStock(client, productId, product);
     if (submitted) {
       await saveProductOptions(client, productId, product);
       await client.query(
@@ -191,7 +193,9 @@ export async function updateOwnerProduct(ownerId: string, id: string, change: { 
   const result = await getDb().query(
     `UPDATE products SET stock_quantity = COALESCE($3, stock_quantity), owner_active = COALESCE($4, owner_active)
       WHERE id = $1 AND owner_id = $2 AND removed_at IS NULL
-        AND ($3::numeric IS NULL OR sale_unit = 'kg' OR $3::numeric = trunc($3::numeric))`,
+        AND ($3::numeric IS NULL OR sale_unit IN ('kg', 'g', 'l', 'm') OR $3::numeric = trunc($3::numeric))
+        -- A product counting stock for each choice changes it per choice, in its form.
+        AND ($3::numeric IS NULL OR NOT EXISTS (SELECT 1 FROM product_size_options WHERE product_id = $1 AND stock IS NOT NULL))`,
     [id, ownerId, change.stock ?? null, change.isActive ?? null],
   );
   if (!result.rowCount) return false;
@@ -209,7 +213,8 @@ export async function removeOwnerProduct(ownerId: string, id: string): Promise<b
 }
 
 /** Products waiting for the admin's approval, oldest first. */
-export async function listShopProductsForReview(): Promise<ShopProductForReview[]> {
+/** cities: only shops in those delivery cities (an admin limited to cities). */
+export async function listShopProductsForReview(cities: string[] | null = null): Promise<ShopProductForReview[]> {
   const result = await getDb().query<{
     id: string; name: string; description: string; owner_price: number; price: number; stock: number; images: string[];
     business_name: string; owner_name: string; owner_phone: string | null; category: string; was_approved: boolean; updated_at: Date;
@@ -225,7 +230,9 @@ export async function listShopProductsForReview(): Promise<ShopProductForReview[
        LEFT JOIN customer_profiles profiles ON profiles.user_id = products.owner_id
        JOIN categories ON categories.id = products.category_id
       WHERE products.removed_at IS NULL AND products.approved_at IS NULL AND products.review_note IS NULL AND owners.active
+        ${cities ? "AND owners.city_id = ANY($1::uuid[])" : ""}
       ORDER BY products.updated_at`,
+    cities ? [cities] : [],
   );
   const details = await loadDetails(result.rows.map((row) => row.id));
   return result.rows.map((row) => ({
@@ -289,7 +296,7 @@ type Sold = Map<string, { quantity: number; amount: number }>;
  * package: the price paid. In a shop owner's package: its part of the package's price, shared by the
  * products' usual prices. In one of Mesob's packages: the usual price, because that discount is Mesob's.
  */
-export function soldProducts(items: { productId: string; quantity: number }[], packages: SoldPackage[], products: Map<string, Priced>): Sold {
+export function soldProducts(items: { productId: string; quantity: number; price?: number }[], packages: SoldPackage[], products: Map<string, Priced>): Sold {
   const sold: Sold = new Map();
   const add = (productId: string, quantity: number, amount: number) => {
     const before = sold.get(productId) ?? { quantity: 0, amount: 0 };
@@ -297,7 +304,8 @@ export function soldProducts(items: { productId: string; quantity: number }[], p
   };
   const paid = (id: string, quantity: number) => lineTotal(products.get(id)?.price ?? 0, quantity);
   const usual = (id: string, quantity: number) => lineTotal(products.get(id)?.regularPrice ?? products.get(id)?.price ?? 0, quantity);
-  for (const item of items) add(item.productId, item.quantity, paid(item.productId, item.quantity));
+  // A chosen size may have its own price.
+  for (const item of items) add(item.productId, item.quantity, item.price !== undefined ? lineTotal(item.price, item.quantity) : paid(item.productId, item.quantity));
   for (const pkg of packages) {
     const worth = pkg.contents.reduce((sum, line) => sum + usual(line.productId, line.quantity), 0);
     for (const { productId, quantity } of pkg.contents) {

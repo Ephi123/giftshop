@@ -84,6 +84,14 @@ export async function cancelPendingOrder(orderId: string) {
           WHERE products.id = items.product_id`,
         [orderId],
       );
+      // Sizes counting their own stock get theirs back too.
+      await client.query(
+        `UPDATE product_size_options sizes SET stock = sizes.stock + items.quantity
+           FROM (SELECT product_id, selected_options->>'Size' AS size, SUM(quantity) AS quantity FROM order_items
+                  WHERE order_id = $1 AND product_id IS NOT NULL AND selected_options ? 'Size' GROUP BY 1, 2) items
+          WHERE sizes.product_id = items.product_id AND sizes.name = items.size AND sizes.stock IS NOT NULL`,
+        [orderId],
+      );
       // Packages hold their products in package_contents (per package).
       await client.query(
         `UPDATE products SET stock_quantity = products.stock_quantity + contents.quantity

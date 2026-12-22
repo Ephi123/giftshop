@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { notifyUser } from "../../../../../lib/server/notify";
 import { isUuid } from "../../../../../lib/services";
 import { requireAdmin } from "../../../../../lib/server/access";
+import { guardCity } from "../../../../../lib/server/adminCities";
 import { resetAccountPasswordByAdmin } from "../../../../../lib/server/accounts";
 import { getDb } from "../../../../../lib/server/db";
 
@@ -12,6 +13,8 @@ export async function POST(_request: Request, context: { params: Promise<{ id: s
   const access = await requireAdmin("services");
   if (!access.ok) return access.response;
   const { id } = await context.params;
+  const outside = await guardCity(access.session, "serviceOwner", id);
+  if (outside) return outside;
   if (!isUuid(id)) return NextResponse.json({ error: "Service owner not found." }, { status: 404 });
   try {
     // Only service owners here; the Users tab handles everyone else.

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "../../../../lib/server/access";
+import { guardCity } from "../../../../lib/server/adminCities";
 import { ensureSchema } from "../../../../lib/server/db";
 import { reviewPackage } from "../../../../lib/server/shopPackages";
 import { isUuid } from "../../../../lib/services";
@@ -10,6 +11,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const access = await requireAdmin("shops");
   if (!access.ok) return access.response;
   const { id } = await context.params;
+  const outside = await guardCity(access.session, "package", id);
+  if (outside) return outside;
   const body = await request.json().catch(() => null) as { approve?: unknown; notApproved?: unknown; version?: unknown } | null;
   const version = typeof body?.version === "string" ? new Date(body.version) : null;
   if (!isUuid(id) || !version || Number.isNaN(version.getTime())) return NextResponse.json({ error: "Package not found." }, { status: 404 });

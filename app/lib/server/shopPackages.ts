@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import type { OwnerPackage, PackageForReview } from "../packages";
 import { getDb } from "./db";
+import { shopOwnerInCities } from "./adminCities";
 import { loadPackages, savePackageItems, type PackageInput } from "./packages";
 import { syncShown } from "./shopOwners";
 import { storePhoto } from "./storage";
@@ -88,14 +89,17 @@ export async function removeOwnerPackage(ownerId: string, id: string): Promise<b
 }
 
 /** Every shop owner's package for the admin, the ones waiting for approval first. */
-export async function listPackagesForReview(): Promise<PackageForReview[]> {
+/** cities: only shops in those delivery cities (an admin limited to cities). */
+export async function listPackagesForReview(cities: string[] | null = null): Promise<PackageForReview[]> {
   const [packages, states] = await Promise.all([
     loadPackages(getDb(), { admin: true }),
     getDb().query<StateRow & { owner_name: string; owner_phone: string | null }>(
       `SELECT ${stateColumns}, users.display_name AS owner_name, profiles.phone_e164 AS owner_phone
          FROM packages JOIN app_users users ON users.id = packages.owner_id
          LEFT JOIN customer_profiles profiles ON profiles.user_id = packages.owner_id
+        ${cities ? `WHERE ${shopOwnerInCities("packages.owner_id", "$1")}` : ""}
         ORDER BY packages.approved_at IS NOT NULL, packages.review_note IS NOT NULL, packages.updated_at`,
+      cities ? [cities] : [],
     ),
   ]);
   return states.rows.flatMap((row) => {

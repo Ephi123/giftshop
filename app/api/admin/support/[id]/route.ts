@@ -1,5 +1,11 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "../../../../lib/server/access";
+import { allowedInCities, cityLimitOf, conversationInCities } from "../../../../lib/server/adminCities";
+import type { Session } from "next-auth";
+
+/** Whether this admin's cities cover the conversation. */
+const inMyCities = (session: Session, id: string) => allowedInCities(cityLimitOf(session),
+  `EXISTS (SELECT 1 FROM support_conversations scope_c WHERE scope_c.id = $1::uuid AND ${conversationInCities("scope_c", "$2")})`, id);
 import { ensureSchema } from "../../../../lib/server/db";
 import { addStaffMessage, loadStaffConversation, updateStaffConversation } from "../../../../lib/server/support";
 import { checkSupportText } from "../../../../lib/support";
@@ -21,6 +27,7 @@ export async function GET(_request: Request, context: Context) {
   if (!access.ok) return access.response;
   const { id } = await context.params;
   if (!isUuid(id)) return notFound();
+  if (!(await inMyCities(access.session, id))) return notFound();
   try {
     await ensureSchema();
     const conversation = await loadStaffConversation(id);
@@ -35,6 +42,7 @@ export async function POST(request: Request, context: Context) {
   if (!access.ok) return access.response;
   const { id } = await context.params;
   if (!isUuid(id)) return notFound();
+  if (!(await inMyCities(access.session, id))) return notFound();
   const text = checkSupportText(((await request.json().catch(() => null)) as { message?: unknown } | null)?.message);
   if ("error" in text) return NextResponse.json({ error: text.error }, { status: 400 });
   try {
@@ -50,6 +58,7 @@ export async function PATCH(request: Request, context: Context) {
   if (!access.ok) return access.response;
   const { id } = await context.params;
   if (!isUuid(id)) return notFound();
+  if (!(await inMyCities(access.session, id))) return notFound();
   const body = (await request.json().catch(() => null) ?? {}) as { assign?: unknown; status?: unknown };
   const change: { assign?: string | null; status?: "open" | "closed" } = {};
   if ("assign" in body) {

@@ -1,10 +1,12 @@
 import type { Pool, PoolClient } from "pg";
+import { isUploadedFile } from "../productMedia";
 import { formatGiftCode } from "../giftCode";
 import { publicSiteUrl } from "../giftLink";
 import { salePrice } from "../holidaySale";
 import { bookingTime, type OwnerService, type Service, type ServiceForReview, type ServiceInput, type ServiceRating } from "../services";
 import { bagServiceCharge, defaultShopFees, type ShopFees } from "../shopOwners";
 import { getDb } from "./db";
+import { placeInCities } from "./adminCities";
 import { newGiftCode } from "./giftCode";
 import { sendSms } from "./sms";
 import { isPublicFileUrl, storePhotos } from "./storage";
@@ -133,7 +135,8 @@ export async function saveServiceFees(fees: ShopFees, db: Db = getDb()) {
 }
 
 /** Services waiting for the admin's approval, oldest first. */
-export async function listServicesForReview(): Promise<ServiceForReview[]> {
+/** cities: only services in those delivery cities (an admin limited to cities). */
+export async function listServicesForReview(cities: string[] | null = null): Promise<ServiceForReview[]> {
   const result = await getDb().query<ServiceRow & { owner_name: string; owner_phone: string | null; was_approved: boolean; product_names: string[] | null; papers_ok: boolean }>(
     `SELECT ${columns("services.images")}, users.display_name AS owner_name, owners.documents_status = 'approved' AS papers_ok,
             (SELECT phone_e164 FROM customer_profiles WHERE user_id = services.owner_id) AS owner_phone,
@@ -142,7 +145,9 @@ export async function listServicesForReview(): Promise<ServiceForReview[]> {
                FROM products WHERE products.id = ANY(services.product_ids)) AS product_names
        FROM ${tables}
       WHERE services.removed_at IS NULL AND services.approved_at IS NULL AND services.review_note IS NULL AND owners.active
+        ${cities ? `AND ${placeInCities("services.city", "services.latitude", "services.longitude", "$1")}` : ""}
       ORDER BY services.updated_at`,
+    cities ? [cities] : [],
   );
   return result.rows.map((row) => {
     const { regularPrice: _regular, sale: _sale, rating: _rating, ...service } = toService({ ...row, sale: null, rating: null });
@@ -171,7 +176,13 @@ export async function listReviews(serviceId: string): Promise<ServiceRating[]> {
 export async function saveService(ownerId: string, input: ServiceInput, id?: string): Promise<string> {
   const db = getDb();
   // Photos sent back are ours already; new ones go to cloud storage (when it is set up).
-  if (input.images.some((image) => !image.startsWith("data:") && !isPublicFileUrl(image))) return "Add your photos again.";
+  // Videos and GIFs were uploaded to Mesob first (/api/product-media/…): they must really be there.
+  if (input.images.some((image) => !image.startsWith("data:") && !isPublicFileUrl(image) && !isUploadedFile(image))) return "Add your photos again.";
+  const videos = input.images.filter(isUploadedFile);
+  if (videos.length) {
+    const found = await getDb().query<{ count: number }>("SELECT count(*)::int AS count FROM product_media WHERE path = ANY ($1)", [videos]);
+    if (found.rows[0].count !== new Set(videos).size) return "One of your videos is missing. Add it again.";
+  }
   const service = { ...input, images: await storePhotos(input.images, "services") };
   if (service.includedServiceIds.length) {
     // A package holds the owner's single services, never itself or another package.

@@ -35,7 +35,7 @@ export type DealerEarning = {
 };
 
 export type DealerMe =
-  | { status: "none" }
+  | { status: "none"; settings: DealerSettings }
   | {
     status: DealerStatus;
     code: string;

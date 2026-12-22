@@ -4,7 +4,7 @@ import { requireAdmin } from "../../lib/server/access";
 import { ensureSchema, getDb } from "../../lib/server/db";
 import { loadActiveSale } from "../../lib/server/holidaySale";
 import { checkProductInput, mapProductForShop, productSelectQuery, saveProductOptions, storeProductPictures } from "../../lib/server/products";
-import { quantityStep } from "../../lib/units";
+import { quantityStep, asSaleUnit } from "../../lib/units";
 
 export async function GET(request: Request) {
   const adminView = new URL(request.url).searchParams.get("admin") === "1";
@@ -72,8 +72,8 @@ export async function POST(request: Request) {
     }
     await client.query(
       `INSERT INTO products
-         (id, category_id, name, description, price, stock_quantity, background_color, tag, sale_unit, unit_step, animation, gift_fit)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+         (id, category_id, name, description, price, stock_quantity, background_color, tag, sale_unit, unit_step, animation, gift_fit, parcel)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
        ON CONFLICT (id) DO UPDATE SET
          category_id = EXCLUDED.category_id,
          name = EXCLUDED.name,
@@ -85,7 +85,8 @@ export async function POST(request: Request) {
          sale_unit = EXCLUDED.sale_unit,
          unit_step = EXCLUDED.unit_step,
          animation = EXCLUDED.animation,
-         gift_fit = COALESCE(EXCLUDED.gift_fit, products.gift_fit)`,
+         gift_fit = COALESCE(EXCLUDED.gift_fit, products.gift_fit),
+         parcel = EXCLUDED.parcel`,
       [
         productId,
         categoryId,
@@ -95,10 +96,11 @@ export async function POST(request: Request) {
         product.stockQuantity,
         product.color,
         product.tag || null,
-        product.saleUnit === "kg" ? "kg" : "piece",
-        product.saleUnit === "kg" ? quantityStep(product) : 1,
+        asSaleUnit(product.saleUnit),
+        quantityStep(product),
         product.animation || null,
         checked.fit,
+        product.parcel ?? "small",
       ],
     );
 

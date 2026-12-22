@@ -4,6 +4,7 @@
 // so the limits always match.
 
 import { isUploadedFile } from "./productMedia";
+import { type SaleUnit, soldByAmount } from "./units";
 
 export type FieldErrors<K extends string = string> = Partial<Record<K, string>>;
 
@@ -296,8 +297,8 @@ export const isProductPicture = (value: string) =>
 
 export function validateProduct(values: {
   name: string; category: string; price: string | number; stockQuantity: string | number;
-  /** "kg": price is per kg and stock is in kg (up to 3 decimals). */
-  saleUnit?: "piece" | "kg";
+  /** A measured unit (kg, litre…): stock is an amount (up to 3 decimals). */
+  saleUnit?: SaleUnit;
   description: string; image: string; galleryUrls: string[];
   colors: { name: string; hex: string; images?: string[] }[];
   sizes: string[]; tag: string;
@@ -314,10 +315,10 @@ export function validateProduct(values: {
   else if (!/^\d+(\.\d{1,2})?$/.test(priceText) && typeof values.price === "string") priceError = "Use at most two decimal places.";
 
   let stockError = "";
-  const byKg = values.saleUnit === "kg";
-  if (!stockText) stockError = byKg ? "Enter how many kg are in stock (0 or more)." : "Enter how many are in stock (0 or more).";
+  const byKg = soldByAmount({ saleUnit: values.saleUnit });
+  if (!stockText) stockError = byKg ? "Enter how much is in stock (0 or more)." : "Enter how many are in stock (0 or more).";
   else if (byKg ? !Number.isFinite(stock) || stock < 0 || !/^\d+(\.\d{1,3})?$/.test(stockText) : !Number.isInteger(stock) || stock < 0) {
-    stockError = byKg ? "Stock must be 0 kg or more, to the gram (e.g. 12.5)." : "Stock must be a whole number of 0 or more.";
+    stockError = byKg ? "Stock must be 0 or more, with at most 3 decimals (e.g. 12.5)." : "Stock must be a whole number of 0 or more.";
   }
   else if (stock > limits.productStockMax) stockError = "That stock quantity is too high.";
 

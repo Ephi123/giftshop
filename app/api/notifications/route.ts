@@ -3,6 +3,10 @@ import { requireRoles } from "../../lib/server/access";
 import { getDb } from "../../lib/server/db";
 import { canAdmin } from "../../lib/adminAccess";
 import { hiddenAdminEvents } from "../../lib/notificationAreas";
+import { cityLimitOf, orderInCities } from "../../lib/server/adminCities";
+
+// An admin limited to cities doesn't get the admins' news about orders elsewhere.
+const otherCityOrder = `($5::uuid[] IS NOT NULL AND recipient_role = 'admin' AND order_id IS NOT NULL AND NOT ${orderInCities("$5", "user_notifications.order_id")})`;
 
 export async function GET(request: Request) {
   const access = await requireRoles("customer", "admin", "delivery", "service_owner", "shop_owner");
@@ -12,6 +16,7 @@ export async function GET(request: Request) {
   const hideOrders = session.user.roles.includes("admin") && !canAdmin(session.user, "orders");
   // …nor the news of other parts of Admin (a full admin sees everything).
   const hiddenEvents = session.user.roles.includes("admin") ? hiddenAdminEvents((area) => canAdmin(session.user, area)) : [];
+  const cities = cityLimitOf(session);
   try {
     if (new URL(request.url).searchParams.get("summary") === "1") {
       const result = await getDb().query<{ unreadCount: number; newReplies: number }>(
@@ -26,8 +31,9 @@ export async function GET(request: Request) {
           WHERE read_at IS NULL
             AND (recipient_user_id = $1 OR recipient_role = ANY($2::account_role[]))
             AND NOT ($3 AND recipient_role = 'admin' AND order_id IS NOT NULL)
-            AND NOT (recipient_role = 'admin' AND event_type = ANY($4::text[]))`,
-        [session.user.id, session.user.roles, hideOrders, hiddenEvents],
+            AND NOT (recipient_role = 'admin' AND event_type = ANY($4::text[]))
+            AND NOT ${otherCityOrder}`,
+        [session.user.id, session.user.roles, hideOrders, hiddenEvents, cities],
       );
       return NextResponse.json(result.rows[0]);
     }
@@ -39,8 +45,9 @@ export async function GET(request: Request) {
         WHERE (recipient_user_id = $1 OR recipient_role = ANY($2::account_role[]))
           AND NOT ($3 AND recipient_role = 'admin' AND order_id IS NOT NULL)
           AND NOT (recipient_role = 'admin' AND event_type = ANY($4::text[]))
+          AND NOT ${otherCityOrder}
         ORDER BY created_at DESC LIMIT 50`,
-      [session.user.id, session.user.roles, hideOrders, hiddenEvents],
+      [session.user.id, session.user.roles, hideOrders, hiddenEvents, cities],
     );
     return NextResponse.json(result.rows);
   } catch (error) {

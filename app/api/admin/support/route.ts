@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "../../../lib/server/access";
+import { cityLimitOf } from "../../../lib/server/adminCities";
 import { ensureSchema } from "../../../lib/server/db";
 import { listStaffConversations, supportCounts, supportTeam } from "../../../lib/server/support";
 import { isSupportView } from "../../../lib/support";
@@ -16,7 +17,7 @@ export async function GET(request: Request) {
   try {
     await ensureSchema();
     const me = access.session.user.id;
-    const [conversations, counts, team] = await Promise.all([listStaffConversations(me, view, search), supportCounts(me), supportTeam()]);
+    const [conversations, counts, team] = await Promise.all([listStaffConversations(me, view, search, cityLimitOf(access.session)), supportCounts(me, cityLimitOf(access.session)), supportTeam()]);
     return NextResponse.json({ conversations, counts, team, me }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("[mesbo] Support inbox could not be loaded:", error instanceof Error ? error.message : error);

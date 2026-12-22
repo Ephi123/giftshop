@@ -3,17 +3,19 @@ import { percentOff, putOnSale, type ActiveSale } from "../holidaySale";
 import { checkGiftFit, everyone, readGiftFit, type GiftFit } from "../giftFinder";
 import { isGifSource, isUploadedFile, isUploadedMedia } from "../productMedia";
 import { isProduct, type Product } from "../shop";
-import { quantityStep } from "../units";
+import { isParcelSize } from "../shipping";
+import { quantityStep, isSaleUnit, soldByAmount, asSaleUnit } from "../units";
 import { firstError, hasErrors, validateProduct } from "../validation";
 import { storePhotos } from "./storage";
 
 export const productSelectQuery = `
   SELECT p.id::text AS id, p.name, p.category_id::text AS category_id, categories.name AS category, p.price::float8 AS price,
-         p.description, p.background_color AS color, p.tag, p.animation, p.gift_fit,
+         p.description, p.background_color AS color, p.tag, p.animation, p.gift_fit, p.parcel,
          p.stock_quantity::float8 AS "stockQuantity", p.created_at AS "createdAt",
          p.sale_unit, p.unit_step::float8 AS unit_step,
          (SELECT business_name FROM shop_owner_profiles WHERE user_id = p.owner_id) AS seller,
          (SELECT page_id::text FROM shop_owner_profiles WHERE user_id = p.owner_id) AS seller_id,
+         (SELECT city_id::text FROM shop_owner_profiles WHERE user_id = p.owner_id) AS seller_city_id,
          (SELECT json_build_object('average', round(avg(ratings.stars), 1)::float8, 'count', count(*)) FROM shop_ratings ratings
            WHERE ratings.product_id = p.id AND NOT ratings.hidden HAVING count(*) > 0) AS rating,
          COALESCE((
@@ -38,7 +40,13 @@ export const productSelectQuery = `
            SELECT json_agg(size_options.name ORDER BY size_options.position)
              FROM product_size_options size_options
             WHERE size_options.product_id = p.id
-         ), '[]'::json) AS sizes
+         ), '[]'::json) AS sizes,
+         (SELECT json_object_agg(size_prices.name, size_prices.price::float8)
+            FROM product_size_options size_prices
+           WHERE size_prices.product_id = p.id AND size_prices.price IS NOT NULL) AS size_prices,
+         (SELECT json_object_agg(size_stock.name, size_stock.stock::float8)
+            FROM product_size_options size_stock
+           WHERE size_stock.product_id = p.id AND size_stock.stock IS NOT NULL) AS size_stock
     FROM products p
     JOIN categories ON categories.id = p.category_id
 `;
@@ -58,14 +66,18 @@ export function mapProductRecord(row: Record<string, unknown>): Product {
     color: String(row.color),
     ...(typeof row.tag === "string" ? { tag: row.tag } : {}),
     stockQuantity: Number(row.stockQuantity),
-    ...(row.sale_unit === "kg" ? { saleUnit: "kg" as const, unitStep: Number(row.unit_step) } : {}),
+    ...(isSaleUnit(row.sale_unit) && row.sale_unit !== "piece" ? { saleUnit: row.sale_unit, ...(soldByAmount({ saleUnit: row.sale_unit }) ? { unitStep: Number(row.unit_step) } : {}) } : {}),
     ...(typeof row.animation === "string" ? { animation: row.animation } : {}),
     ...(row.gift_fit ? { fit: readGiftFit(row.gift_fit) } : {}),
+    ...(isParcelSize(row.parcel) && row.parcel !== "small" ? { parcel: row.parcel } : {}),
     ...(images.length > 1 ? { gallery: images.slice(1) } : {}),
     ...(Array.isArray(row.colors) && row.colors.length ? { colors: row.colors } : {}),
     ...(Array.isArray(row.sizes) && row.sizes.length ? { sizes: row.sizes } : {}),
+    ...(row.size_prices && typeof row.size_prices === "object" ? { sizePrices: row.size_prices as Record<string, number> } : {}),
+    ...(row.size_stock && typeof row.size_stock === "object" ? { sizeStock: row.size_stock as Record<string, number> } : {}),
     ...(typeof row.seller === "string" ? { seller: row.seller } : {}),
     ...(typeof row.seller_id === "string" ? { sellerId: row.seller_id } : {}),
+    ...(typeof row.seller_city_id === "string" ? { sellerCityId: row.seller_city_id } : {}),
     ...(row.rating && typeof row.rating === "object" ? { rating: row.rating as { average: number; count: number } } : {}),
   };
 }
@@ -91,7 +103,7 @@ export function checkProductInput(input: unknown): { product: Product; fit: Gift
     category: product.category,
     price: product.price,
     stockQuantity: product.stockQuantity ?? "",
-    saleUnit: product.saleUnit === "kg" ? "kg" : "piece",
+    saleUnit: asSaleUnit(product.saleUnit),
     description: product.description,
     image: product.image,
     galleryUrls: (product.gallery || []).filter((image) => !isUploadedMedia(image)),
@@ -110,6 +122,12 @@ export function checkProductInput(input: unknown): { product: Product; fit: Gift
   if (typeof product.stockQuantity !== "number" || !product.image.trim()) {
     return { error: "Add a main picture and how many are in stock." };
   }
+  // With a stock for each choice, every choice counts one and the product's stock is their total.
+  if (product.sizeStock && Object.keys(product.sizeStock).length) {
+    const sizes = product.sizes || [];
+    if (sizes.some((size) => product.sizeStock?.[size] === undefined)) return { error: "Enter the stock of every choice, or turn off stock for each choice." };
+    product.stockQuantity = Math.round(sizes.reduce((sum, size) => sum + (product.sizeStock?.[size] ?? 0), 0) * 1000) / 1000;
+  } else delete product.sizeStock;
   return { product, fit: checkedFit?.fit ?? null };
 }
 
@@ -156,14 +174,22 @@ export async function saveProductOptions(client: PoolClient, productId: string, 
     await addPictures(option.images || [], color.rows[0].id);
   }
   for (const [position, size] of (product.sizes || []).entries()) {
-    await client.query("INSERT INTO product_size_options (product_id, name, position) VALUES ($1, $2, $3)", [productId, size, position]);
+    await client.query("INSERT INTO product_size_options (product_id, name, position, price, stock) VALUES ($1, $2, $3, $4, $5)",
+      [productId, size, position, product.sizePrices?.[size] ?? null, product.sizeStock?.[size] ?? null]);
+  }
+}
+
+/** Each choice's own stock, kept up to date when only stock changed (nothing else is saved again then). */
+export async function saveSizeStock(client: PoolClient, productId: string, product: Product) {
+  for (const size of product.sizes || []) {
+    await client.query("UPDATE product_size_options SET stock = $3 WHERE product_id = $1 AND name = $2", [productId, size, product.sizeStock?.[size] ?? null]);
   }
 }
 
 /** Everything about a product except its stock, as one text: two that are equal look the same to customers. */
 export const productFingerprint = (product: Product) => JSON.stringify([
-  product.name.trim(), product.description.trim(), product.price, product.saleUnit === "kg" ? quantityStep(product) : "piece",
+  product.name.trim(), product.description.trim(), product.price, asSaleUnit(product.saleUnit), quantityStep(product),
   product.image, product.gallery || [], product.animation || "", product.color.toLowerCase(), product.tag?.trim() || "",
   (product.colors || []).map((color) => [color.name, color.hex.toLowerCase(), color.images || []]),
-  product.sizes || [], readGiftFit(product.fit ?? everyone),
+  product.sizes || [], Object.entries(product.sizePrices || {}).sort(([a], [b]) => a.localeCompare(b)), readGiftFit(product.fit ?? everyone), product.parcel ?? "small",
 ]);

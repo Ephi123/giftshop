@@ -1,11 +1,9 @@
 "use client";
 
-import { ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, useState } from "react";
 import { formatGiftCode, normalizeGiftCode } from "../lib/giftCode";
 import { PreferenceToggles, useT } from "../components/Preferences";
-
-type Detector = { detect: (source: CanvasImageSource) => Promise<Array<{ rawValue: string }>> };
-type DetectorConstructor = new (options: { formats: string[] }) => Detector;
+import { useQrCamera } from "../components/useQrCamera";
 
 const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
@@ -32,46 +30,15 @@ function giftPathFrom(text: string): string | null {
   return null;
 }
 
-async function decodeWithJsQr(source: CanvasImageSource, width: number, height: number, canvas: HTMLCanvasElement, thorough: boolean) {
-  const { default: jsQR } = await import("jsqr");
-  const scale = Math.min(1, (thorough ? 1280 : 720) / Math.max(width, height));
-  canvas.width = Math.max(1, Math.round(width * scale));
-  canvas.height = Math.max(1, Math.round(height * scale));
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  if (!context) return null;
-  context.drawImage(source, 0, 0, canvas.width, canvas.height);
-  const image = context.getImageData(0, 0, canvas.width, canvas.height);
-  return jsQR(image.data, image.width, image.height, { inversionAttempts: thorough ? "attemptBoth" : "dontInvert" })?.data || null;
-}
-
 export default function GiftScanner({ missingCode }: { missingCode: string }) {
   const t = useT();
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const frameRef = useRef<number | null>(null);
-  const busyRef = useRef(false);
-  const doneRef = useRef(false);
-  const [scanning, setScanning] = useState(false);
-  const [starting, setStarting] = useState(false);
   const [found, setFound] = useState(false);
   const [error, setError] = useState(() => missingCode ? t("We couldn't find a gift with the code {code}. Check the code in your SMS and try again.", { code: formatGiftCode(missingCode.toUpperCase()) }) : "");
   const [code, setCode] = useState("");
-  const [cameraSupported, setCameraSupported] = useState(true);
-
-  useEffect(() => {
-    setCameraSupported(Boolean(navigator.mediaDevices?.getUserMedia));
-    return () => stopCamera();
-  }, []);
-
-  function stopCamera() {
-    if (frameRef.current) cancelAnimationFrame(frameRef.current);
-    frameRef.current = null;
-    streamRef.current?.getTracks().forEach((track) => track.stop());
-    streamRef.current = null;
-    if (videoRef.current) videoRef.current.srcObject = null;
-    setScanning(false);
-  }
+  const camera = useQrCamera((text) => open(text));
+  const { videoRef, canvasRef, scanning, starting } = camera;
+  const cameraSupported = camera.supported;
+  const stopCamera = camera.stop;
 
   function open(text: string): boolean {
     const path = giftPathFrom(text);
@@ -79,80 +46,27 @@ export default function GiftScanner({ missingCode }: { missingCode: string }) {
       setError("That QR code isn't a Mesob gift. Scan the code on the gift card, or type your message code below.");
       return false;
     }
-    doneRef.current = true;
     stopCamera();
     setFound(true);
     setError("");
-    if (navigator.vibrate) navigator.vibrate(80);
     window.location.assign(path);
     return true;
   }
 
   async function startCamera() {
     setError("");
-    setStarting(true);
-    doneRef.current = false;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
-      });
-      streamRef.current = stream;
-      setScanning(true);
-      const video = videoRef.current;
-      if (!video) throw new Error("no video");
-      video.srcObject = stream;
-      await video.play().catch(() => undefined);
-
-      const NativeDetector = (window as unknown as { BarcodeDetector?: DetectorConstructor }).BarcodeDetector;
-      let detector: Detector | null = null;
-      if (NativeDetector) {
-        try {
-          detector = new NativeDetector({ formats: ["qr_code"] });
-        } catch {
-          detector = null;
-        }
-      }
-      let lastRun = 0;
-      let lastBadValue = "";
-      const tick = async (time: number) => {
-        if (doneRef.current || !streamRef.current) return;
-        frameRef.current = requestAnimationFrame((next) => void tick(next));
-        if (busyRef.current || time - lastRun < 160 || video.readyState < 2 || !canvasRef.current) return;
-        busyRef.current = true;
-        lastRun = time;
-        try {
-          let value: string | null = null;
-          if (detector) {
-            const codes = await detector.detect(video).catch(() => []);
-            value = codes[0]?.rawValue || null;
-          } else {
-            value = await decodeWithJsQr(video, video.videoWidth, video.videoHeight, canvasRef.current, false);
-          }
-          // Keep scanning past a QR that isn't ours, but say so once.
-          if (value && value !== lastBadValue && !open(value)) lastBadValue = value;
-        } finally {
-          busyRef.current = false;
-        }
-      };
-      frameRef.current = requestAnimationFrame((time) => void tick(time));
-    } catch {
-      stopCamera();
+    if (!(await camera.start())) {
       setError("We couldn't use your camera. Allow camera access in your browser, take a photo of the QR instead, or type your message code.");
-    } finally {
-      setStarting(false);
     }
   }
 
   async function scanPhoto(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file || !canvasRef.current) return;
+    if (!file) return;
     setError("");
     try {
-      const bitmap = await createImageBitmap(file);
-      const value = await decodeWithJsQr(bitmap, bitmap.width, bitmap.height, canvasRef.current, true);
-      bitmap.close();
+      const value = await camera.readPhoto(file);
       if (!value) {
         setError("We couldn't find a QR code in that photo. Hold the phone steady, fill the frame with the code and try again.");
         return;

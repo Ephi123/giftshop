@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "../../../lib/server/access";
+import { allowedInCities, cityLimitOf, driverInCities, orderInCities, outsideCities } from "../../../lib/server/adminCities";
 import { ensureSchema, getDb } from "../../../lib/server/db";
 import { siteOrigin } from "../../../lib/server/payments";
 import { sendSms } from "../../../lib/server/sms";
@@ -52,6 +53,14 @@ export async function PATCH(
   }
 
   await ensureSchema();
+  // An admin limited to cities changes only orders going there, and gives them only to drivers there.
+  const cities = cityLimitOf(session);
+  if (!(await allowedInCities(cities, orderInCities("$2", "$1::uuid"), id))) {
+    return NextResponse.json({ error: outsideCities }, { status: 403 });
+  }
+  if (typeof body.deliveryPersonId === "string" && !(await allowedInCities(cities, driverInCities("$1::uuid", "$2"), body.deliveryPersonId))) {
+    return NextResponse.json({ error: "Choose a delivery person who works in your cities." }, { status: 403 });
+  }
   const client = await getDb().connect();
   // Set when the order goes to a new delivery person: they're texted after saving.
   let newDriverPhone: string | null = null;
@@ -131,6 +140,12 @@ export async function PATCH(
         [newDriver],
       );
       newDriverPhone = driver.rows[0]?.phone_e164 || null;
+      // Kept in the order's history, so Admin → Activity shows who gave it to whom.
+      await client.query(
+        `INSERT INTO order_status_events (order_id, previous_status, status, tracking_number, note, changed_by)
+         VALUES ($1, $2, $2, $3, $4, $5)`,
+        [id, current.rows[0].status, current.rows[0].tracking_number, `driver:${newDriver}`, session.user.id],
+      );
       await client.query(
         `INSERT INTO user_notifications (recipient_user_id, order_id, event_type, message)
          VALUES ($1, $2, 'delivery_assigned', $3)`,
