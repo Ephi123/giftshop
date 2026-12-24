@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mesob</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font-family: system-ui, sans-serif; background: #fbf7ef; color: #1d2a22; text-align: center; padding: 24px; box-sizing: border-box; }
+  @media (prefers-color-scheme: dark) { body { background: #141815; color: #ece6d8; } }
+  img { width: 96px; height: 96px; }
+  h1 { font-size: 22px; margin: 16px 0 8px; }
+  p { margin: 0 0 4px; opacity: .8; }
+  button { margin-top: 20px; padding: 12px 28px; border: 0; border-radius: 999px; background: #314b3e; color: #fff; font-size: 16px; }
+</style>
+</head>
+<body>
+<main>
+  <img src="icon.svg" alt="">
+  <h1>Can't reach Mesob</h1>
+  <p>Check your internet connection and try again.</p>
+  <p lang="am">ከመሶብ ጋር መገናኘት አልተቻለም። ኢንተርኔትዎን አይተው እንደገና ይሞክሩ።</p>
+  <button type="button" onclick="location.replace(window.MESOB_URL || '/')">Try again · እንደገና ይሞክሩ</button>
+</main>
+<script>
+  // The app's start address is the website; "Try again" goes back to it.
+  try { window.MESOB_URL = (window.Capacitor && window.Capacitor.getServerUrl && window.Capacitor.getServerUrl()) || null; } catch (e) {}
+</script>
+</body>
+</html>

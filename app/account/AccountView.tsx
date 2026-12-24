@@ -13,6 +13,7 @@ import SaleCard from "../components/SaleCard";
 import GiftMessages, { GiftRecording, GiftReplies } from "./GiftMessages";
 import { usePreferences } from "../components/Preferences";
 import { requestTelegramPhone, telegramInitData, useInTelegram } from "../lib/telegram";
+import { useInNativeApp } from "../lib/nativeApp";
 import { FieldError, FieldHint, PasswordInput, PasswordStrengthMeter, readApiError, SubmitButton, useFormValidation } from "../components/form";
 import { afterSignIn, dashboardFor } from "../lib/afterSignIn";
 import { customerStorageKey, deliveryMapLink } from "../lib/shop";
@@ -105,6 +106,8 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
   const dateLocale = lang === "am" ? "am-ET" : [];
   // Google refuses sign-in inside apps like Telegram, so its button is hidden there.
   const inTelegram = useInTelegram();
+  // Google refuses sign-in inside phone apps (embedded browsers); email and phone work there.
+  const inNativeApp = useInNativeApp();
   // In Telegram, sign-up is only with Telegram; this opens the form for an existing password.
   const [telegramPasswordLogin, setTelegramPasswordLogin] = useState(false);
   const googleOAuthEnabled = process.env.NEXT_PUBLIC_GOOGLE_OAUTH_ENABLED === "true" && !inTelegram;
@@ -1006,7 +1009,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                     <button type="button" className="text-button" onClick={() => { setError(""); signInForm.reset(); setAuthMode("phone"); }}>{t("Forgot your password?")} <b>{t("Reset it with a phone code")}</b></button>
                   </div>
                 )}
-                {googleOAuthEnabled && (
+                {googleOAuthEnabled && !inNativeApp && (
                   <>
                     <div className="signin-divider"><span>{t("or continue with")}</span></div>
                     <button type="button" className="google-demo-button" onClick={() => void signInWithGoogle()}>
@@ -1031,7 +1034,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                 </label>
                 <SubmitButton busy={authBusy} busyLabel={t("Sending code…")}>{t("Send phone code")}</SubmitButton>
               </form>
-              {!session?.user?.id && googleOAuthEnabled && (
+              {!session?.user?.id && googleOAuthEnabled && !inNativeApp && (
                 <>
                   <div className="signin-divider"><span>{t("or sign up with")}</span></div>
                   <button type="button" className="google-demo-button" onClick={() => void signInWithGoogle()}>

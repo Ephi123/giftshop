@@ -1,0 +1,25 @@
+{
+  "name": "mesob-app",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Mesob's Android and iPhone app: the Mesob website with the phone's camera, location and notifications.",
+  "scripts": {
+    "sync": "cap sync",
+    "icons": "capacitor-assets generate --android --ios --iconBackgroundColor \"#fbf7ef\" --splashBackgroundColor \"#fbf7ef\"",
+    "android": "cap run android",
+    "android:open": "cap open android",
+    "ios:open": "cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/ios": "^9.2.1",
+    "@capacitor/splash-screen": "^9.0.3",
+    "@capacitor/status-bar": "^9.0.3"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^9.2.1"
+  }
+}

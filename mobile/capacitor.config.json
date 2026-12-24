@@ -1,0 +1,17 @@
+{
+  "appId": "com.mesobgift.app",
+  "appName": "Mesob",
+  "webDir": "www",
+  "server": {
+    "url": "https://conducive-fidgety-bauble.ngrok-free.dev",
+    "errorPath": "offline.html",
+    "allowNavigation": ["*.ngrok-free.dev", "checkout.chapa.co", "*.chapa.co", "*.payo.et", "*.telebirr.et"]
+  },
+  "appendUserAgent": "MesobApp",
+  "backgroundColor": "#fbf7ef",
+  "android": { "allowMixedContent": false },
+  "plugins": {
+    "SplashScreen": { "launchShowDuration": 1200, "backgroundColor": "#fbf7ef", "showSpinner": false },
+    "StatusBar": { "style": "LIGHT", "backgroundColor": "#fbf7ef", "overlaysWebView": false }
+  }
+}

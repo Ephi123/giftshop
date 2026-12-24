@@ -3,6 +3,7 @@ import "./globals.css";
 import "./theme-dark.css";
 import Providers from "./providers";
 import TelegramMiniApp from "./components/TelegramMiniApp";
+import NativeApp from "./components/NativeApp";
 import { themeBootScript } from "./lib/i18n";
 import { getLang, getTranslator } from "./lib/i18n/server";
 
@@ -26,7 +27,7 @@ export default async function RootLayout({
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
       </head>
-      <body><Providers lang={lang}><TelegramMiniApp />{children}</Providers></body>
+      <body><Providers lang={lang}><TelegramMiniApp /><NativeApp />{children}</Providers></body>
     </html>
   );
 }

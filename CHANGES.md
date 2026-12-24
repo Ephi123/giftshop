@@ -1,6 +1,12 @@
 # Changes — Music cards: songs with lyrics to send with a gift
 
 
+## Android and iPhone app (Capacitor), first step
+
+- New folder `mobile/`: a Capacitor 9 app (id `com.mesobgift.app`, name Mesob) that opens the website from `server.url` and shows `www/offline.html` when it can't reach it. Android and iOS projects, permissions (camera, microphone, location, notifications) with the iPhone's reasons, and icons and splash screens from the Mesob logo. See mobile/README.md.
+- Website: `app/lib/nativeApp.ts` and `app/components/NativeApp.tsx` (in the layout) mark pages inside the app (`html.in-app`) and make Android's Back button close an open window first. Google sign-in is hidden in the app, because Google refuses it there.
+- tsconfig.json leaves `mobile/` out of the website's code check.
+
 ## Spend discount: spend more, pay less
 
 - Admin → Charges & shipping → **Spend discount**: up to 4 steps, e.g. from 2,000 birr 5% off, from 5,000 birr 10% off, with an on/off switch. It starts off.
