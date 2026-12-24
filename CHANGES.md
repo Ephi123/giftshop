@@ -1,6 +1,20 @@
 # Changes — Music cards: songs with lyrics to send with a gift
 
 
+## Spend discount: spend more, pay less
+
+- Admin → Charges & shipping → **Spend discount**: up to 4 steps, e.g. from 2,000 birr 5% off, from 5,000 birr 10% off, with an on/off switch. It starts off.
+- Counts the order's products, packages and service, after any promo code; shipping, the QR keepsake, rides and fees don't count. The highest step reached counts.
+- Mesob gives it: shop and service owners still get their full price.
+- The bag and checkout show the discount and a nudge: "Spend 500 birr more and get 5% off your order."
+- The server works it out again when the order is placed and refuses the order if it changed. Each order keeps its percent and amount (migration 065, `orders.spend_percent`, `orders.spend_discount`); it shows in order details, My orders, Admin orders, the export and payment totals.
+
+## Dark mode brought up to date
+
+- app/theme-dark.css was rebuilt (node scripts/build-dark-theme.mjs): it was last made on 19 Dec, so the footer, contact button, ♡ Saved, Invite friends, Dates to remember, reviews with photos, Admin → Reviews and @usernames had light-mode colours in dark mode.
+- The builder now also sees the brand green written as var(--green, #314b3e), so white text on it turns dark in dark mode (Admin → Messages' chosen button, the Invite friends steps).
+- The round contact button keeps Mesob's deep green in both modes, so its 💬 shows.
+
 ## @usernames for shops and services
 
 - **Migration 064** (schema version 74): every shop and service owner has a unique @username (one list for both), like on Instagram or Telegram. Existing owners got one made from their business name (e.g. @hellokidscollection); new owners get one automatically.

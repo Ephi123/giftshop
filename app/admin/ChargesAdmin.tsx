@@ -6,6 +6,7 @@ import MarkupsAdmin from "./MarkupsAdmin";
 import { RideFaresAdmin } from "./RideSettingsAdmin";
 import KeepsakeAdmin from "./KeepsakeAdmin";
 import ReferralAdmin from "./ReferralAdmin";
+import SpendDiscountAdmin from "./SpendDiscountAdmin";
 
 // Admin → Charges & shipping: everything Mesob adds to what customers see, in one place.
 // Owners' products and services carry Mesob's percent; checkout adds shipping, the QR keepsake and rides.
@@ -22,6 +23,7 @@ export default function ChargesAdmin() {
       </section>
       <MarkupsAdmin />
       <KeepsakeAdmin />
+      <SpendDiscountAdmin />
       <ReferralAdmin />
       <ShippingAdmin />
       <RideFaresAdmin />

@@ -581,6 +581,10 @@ export const am: Record<string, string> = {
 
   // Gift message composer
   "Close": "ዝጋ",
+  "Spend discount · {percent}% off": "የግዢ መጠን ቅናሽ · {percent}% ቅናሽ",
+  "Add {amount} more to get {percent}% off.": "{percent}% ቅናሽ ለማግኘት {amount} ተጨማሪ ይግዙ።",
+  "Spend {amount} more and get {percent}% off your order.": "{amount} ተጨማሪ ይግዙ እና በትዕዛዝዎ ላይ {percent}% ቅናሽ ያግኙ።",
+  "The spend discount no longer applies to this order. Check the new total and try again.": "የግዢ መጠን ቅናሹ ለዚህ ትዕዛዝ ከእንግዲህ አይሰራም። አዲሱን ድምር አይተው እንደገና ይሞክሩ።",
   "@{name} is free.": "@{name} ነፃ ነው።",
   "Like on Instagram or Telegram: customers find you by it, and your link is {link}.": "እንደ ኢንስታግራም ወይም ቴሌግራም፦ ደንበኞች በእሱ ያገኙዎታል፣ ሊንክዎም {link} ነው።",
   "Search shops, services or @username": "ሱቆችን፣ አገልግሎቶችን ወይም @የተጠቃሚ ስም ይፈልጉ",
@@ -2479,6 +2483,7 @@ export const amLabels: Record<string, string> = {
  * More specific patterns come first.
  */
 export const amPatterns: Array<[RegExp, string]> = [
+  [/^Your spend discount is now (.+)\. Check the new total and try again\.$/, "የግዢ መጠን ቅናሽዎ አሁን {1} ነው። አዲሱን ድምር አይተው እንደገና ይሞክሩ።"],
   [/^You changed your username recently\. You can change it again on (.+)\.$/, "የተጠቃሚ ስምዎን በቅርቡ ቀይረዋል። እንደገና በ{1} መቀየር ይችላሉ።"],
   [/^Mesob removed the pictures and description from your page and set your username back to (@\S+)\. Add others in (.+) → My page\.$/, "መሶብ ከገጽዎ ፎቶዎቹንና መግለጫውን አስወግዶ የተጠቃሚ ስምዎን ወደ {1} መልሷል። ሌሎችን በ{2} → የእኔ ገጽ ያክሉ።"],
   // Notifications about what Mesob changed

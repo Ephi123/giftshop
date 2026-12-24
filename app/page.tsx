@@ -60,6 +60,7 @@ import { bookingStorageKey, bookingTime, checkBookingTime, ethiopiaTime, readBoo
 import { NearMeBar, useNearMe } from "./components/NearMe";
 import { rideClassHints, rideClassNames, rideFare, type RideClass, type RideOffer } from "./lib/rides";
 import { checkKeepsakeTiers, keepsakeFee, type KeepsakeTier } from "./lib/keepsake";
+import { checkSpendDiscount, nextSpendStep, spendDiscountFor, spendStepFor, type SpendDiscount } from "./lib/spendDiscount";
 import { addToPackageCart, packageCartStorageKey, packageOrderRequest, readPackageCart, repricePackageCart, savePackageCart, type PackageCartEntry, type ShopPackage } from "./lib/packages";
 import SiteFooter from "./components/SiteFooter";
 import UpcomingDate from "./components/UpcomingDate";
@@ -221,7 +222,7 @@ export default function Home() {
   // The admin's shipping prices; null until loaded.
   const [shippingRates, setShippingRates] = useState<ShippingRates | null>(null);
   // Charges loaded for checkout: the QR keepsake's steps (the old service charge bands are no longer charged).
-  const [chargeBands, setChargeBands] = useState<{ products: ShopFees; services: ShopFees; keepsake: KeepsakeTier[] } | null>(null);
+  const [chargeBands, setChargeBands] = useState<{ products: ShopFees; services: ShopFees; keepsake: KeepsakeTier[]; spend: SpendDiscount | null } | null>(null);
   // With a service, any products are brought there; only the recipient's name and phone are asked.
   const orderDelivery: DeliveryAddress = useMemo(() => (booking ? {
     ...delivery, addressLine1: booking.service.addressLine1, addressLine2: "", city: booking.service.city, region: booking.service.region,
@@ -507,7 +508,13 @@ export default function Home() {
   const rideFee = rideOffer ? rideFare(rideOffer.fare, rideHome) : 0;
   // A gift with a message: its QR code comes set in epoxy for the recipient, charged by the order's price.
   const keepsakeCharge = checkoutGift && chargeBands ? keepsakeFee(cartTotal, chargeBands.keepsake) : 0;
-  const beforePaymentFee = Math.round((cartTotal - promoOff + (serviceCharge ?? 0) + (shipping?.fee ?? 0) + rideFee + keepsakeCharge) * 100) / 100;
+  // Spend enough in one order and Mesob takes a percent off (after any promo code).
+  const spendBase = Math.max(0, Math.round((cartTotal - promoOff) * 100) / 100);
+  const spendSettings = chargeBands?.spend ?? null;
+  const spendStep = spendStepFor(spendBase, spendSettings);
+  const spendOff = spendDiscountFor(spendBase, spendSettings);
+  const spendNext = nextSpendStep(spendBase, spendSettings);
+  const beforePaymentFee = Math.round((cartTotal - promoOff - spendOff + (serviceCharge ?? 0) + (shipping?.fee ?? 0) + rideFee + keepsakeCharge) * 100) / 100;
   // In Ethiopia Payo is the default; choosing Chapa adds its fee. Abroad only Chapa, with no fee added.
   const payMethod: PaymentMethod | null = payWith && pricing.paymentMethods.includes(payWith) ? payWith : pricing.paymentMethods[0] ?? null;
   const payFee = paymentFee(beforePaymentFee, payMethod, isLocalBuyer(pricing), pricing.chapaFeePercent);
@@ -527,10 +534,11 @@ export default function Home() {
     void fetch("/api/service-charge", { cache: "no-store" })
       .then((response) => (response.ok ? response.json() : null))
       .then((bands: unknown) => {
-        const both = bands as { products?: ShopFees; services?: ShopFees; keepsake?: unknown } | null;
+        const both = bands as { products?: ShopFees; services?: ShopFees; keepsake?: unknown; spend?: unknown } | null;
         if (typeof both?.products?.lowFee === "number" && typeof both.services?.lowFee === "number") {
           const keepsake = checkKeepsakeTiers(both.keepsake);
-          setChargeBands({ products: both.products, services: both.services, keepsake: "error" in keepsake ? [] : keepsake });
+          const spend = checkSpendDiscount(both.spend);
+          setChargeBands({ products: both.products, services: both.services, keepsake: "error" in keepsake ? [] : keepsake, spend: "error" in spend ? null : spend });
         }
       })
       .catch(() => undefined);
@@ -839,6 +847,7 @@ export default function Home() {
           ...(serviceCharge !== null ? { serviceCharge } : {}),
           ...(payMethod ? { paymentMethod: payMethod, paymentFee: payFee } : {}),
           ...(promo && promoOff > 0 ? { promoCode: promo.code, promoDiscount: promoOff } : {}),
+          ...(chargeBands ? { spendDiscount: spendOff } : {}),
           ...(dealer ? { dealerCode: dealer.code } : {}),
         }),
       });
@@ -1385,7 +1394,7 @@ export default function Home() {
                     </div>
                   ))}
                 </div>
-                <div className="cart-summary"><div><span>{t("Subtotal")}</span><b>{price(cartTotal)}</b></div>{serviceCharge !== null && serviceCharge > 0 && <div className="cart-service-charge"><span>{t("Mesob service charge")}</span><b>{price(serviceCharge)}</b></div>}{!serviceOnly && shippingRates !== null && (() => {
+                <div className="cart-summary"><div><span>{t("Subtotal")}</span><b>{price(cartTotal)}</b></div>{spendOff > 0 && spendStep && <div className="cart-spend-discount"><span>{t("Spend discount · {percent}% off", { percent: spendStep.percent })}</span><b>−{price(spendOff)}</b></div>}{spendNext && !bagEmpty && <p className="spend-nudge">{spendOff > 0 ? t("Add {amount} more to get {percent}% off.", { amount: price(spendNext.more), percent: spendNext.step.percent }) : t("Spend {amount} more and get {percent}% off your order.", { amount: price(spendNext.more), percent: spendNext.step.percent })}</p>}{serviceCharge !== null && serviceCharge > 0 && <div className="cart-service-charge"><span>{t("Mesob service charge")}</span><b>{price(serviceCharge)}</b></div>}{!serviceOnly && shippingRates !== null && (() => {
                   const rates = parcelSizes.map((parcel) => rateFor(shippingRates, parcel));
                   if (rates.every((rate) => rate.initialPrice === 0 && rate.pricePerKm === 0)) return null;
                   const sameForAll = rates.every((rate) => rate.initialPrice === rates[0].initialPrice && rate.pricePerKm === rates[0].pricePerKm);
@@ -1606,6 +1615,13 @@ export default function Home() {
                 <b>{shipping ? (shipping.fee > 0 ? price(shipping.fee) : t("Free")) : pinNeeded ? t("Pin the spot on the map") : t("Loading…")}</b>
               </div>
               <CheckoutCodes promo={promo} onPromo={setPromo} discount={promoOff} dealer={dealer} onDealer={setDealer} price={price} />
+              {spendOff > 0 && spendStep && (
+                <div className="checkout-order-total checkout-order-part spend-discount-line">
+                  <span>{t("Spend discount · {percent}% off", { percent: spendStep.percent })}</span>
+                  <b>−{price(spendOff)}</b>
+                </div>
+              )}
+              {spendNext && <p className="spend-nudge">{t("Add {amount} more to get {percent}% off.", { amount: price(spendNext.more), percent: spendNext.step.percent })}</p>}
               {pricing.paymentMethods.length > 1 && (
                 <fieldset className="pay-methods">
                   <legend>{t("How do you want to pay?")}</legend>

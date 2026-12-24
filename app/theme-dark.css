@@ -3407,3 +3407,267 @@ html[data-theme="dark"] .look-preview-banner {
     background: #693e00;
     color: #d3dcd5
 }
+html[data-theme="dark"] .shop-city.missing {
+    border-color: #6d3600;
+    background: color-mix(in srgb, #6d3600 10%, transparent)
+}
+html[data-theme="dark"] .near-me-bar .near-me-problem {
+    color: #d95547
+}
+html[data-theme="dark"] .parcel-choice {
+    border: 1px solid var(--line, #2b2922)
+}
+html[data-theme="dark"] .parcel-choice label {
+    border: 1px solid var(--line, #2b2922)
+}
+html[data-theme="dark"] .parcel-choice label.chosen {
+    border-color: var(--green, #59a57d);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--green, rgba(0, 0, 0, 0.6)) 25%, transparent)
+}
+html[data-theme="dark"] .parcel-choice small {
+    color: var(--muted, #81857d)
+}
+html[data-theme="dark"] .parcel-prices-row small {
+    color: var(--muted, #81857d)
+}
+html[data-theme="dark"] .parcel-prices-head {
+    color: var(--muted, #81857d)
+}
+html[data-theme="dark"] .parcel-examples {
+    color: var(--muted, #81857d)
+}
+@media (max-width: 640px) {
+    html[data-theme="dark"] .parcel-prices-row {
+        border-bottom: 1px solid var(--line, #2b2922)
+    }
+}
+html[data-theme="dark"] .choice-prices {
+    border: 1px solid var(--line, #2b2922)
+}
+html[data-theme="dark"] .choice-preset {
+    border: 1px solid var(--line, #2b2922)
+}
+html[data-theme="dark"] .choice-preset:hover {
+    border-color: var(--green, #9cc0a9)
+}
+html[data-theme="dark"] .broadcast-groups {
+    border: 1px solid var(--line, #2b2922)
+}
+html[data-theme="dark"] .broadcast-group {
+    border: 1px solid var(--line, #2b2922)
+}
+html[data-theme="dark"] .broadcast-group.chosen {
+    border-color: var(--green, #9cc0a9);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--green, #9cc0a9) 25%, transparent)
+}
+html[data-theme="dark"] .broadcast-preview {
+    border: 1px dashed var(--line, #2b2922)
+}
+html[data-theme="dark"] .broadcast-history li {
+    border: 1px solid var(--line, #2b2922)
+}
+html[data-theme="dark"] .broadcast-mode {
+    border: 1px solid var(--line, #2b2922)
+}
+html[data-theme="dark"] .broadcast-mode button.active {
+    color: #141815
+}
+html[data-theme="dark"] .broadcast-people {
+    border: 1px solid var(--line, #2b2922)
+}
+html[data-theme="dark"] .broadcast-found button {
+    border: 1px solid var(--line, #2b2922)
+}
+html[data-theme="dark"] .broadcast-found span {
+    color: var(--green, #9cc0a9)
+}
+html[data-theme="dark"] .broadcast-chosen li {
+    background: color-mix(in srgb, var(--green, #9cc0a9) 14%, transparent)
+}
+html[data-theme="dark"] .order-details-backdrop {
+    background: rgba(229, 238, 229, 0.722)
+}
+html[data-theme="dark"] .order-details {
+    background: var(--paper, #13120e);
+    color: var(--ink, #bccbbd);
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6)
+}
+html[data-theme="dark"] .order-details-close {
+    border: 1px solid var(--line, #2b2922)
+}
+html[data-theme="dark"] .order-details-picture {
+    border: 1px solid var(--line, #2b2922);
+    background: #171713
+}
+html[data-theme="dark"] .order-details-picture span {
+    background: rgba(19, 18, 14, 0.91);
+    color: #abb4ab
+}
+html[data-theme="dark"] .order-details-grid > div {
+    border: 1px solid var(--line, #2b2922)
+}
+html[data-theme="dark"] .order-details-money {
+    border-top: 1px solid var(--line, #2b2922)
+}
+html[data-theme="dark"] .order-details-money b {
+    color: var(--ink, #bccbbd)
+}
+html[data-theme="dark"] .order-details-money .order-details-total {
+    border-top: 1px solid var(--line, #2b2922);
+    color: var(--ink, #bccbbd)
+}
+html[data-theme="dark"] .order-scanner-code {
+    border-top: 1px solid var(--line, #2b2922)
+}
+html[data-theme="dark"] .ride-choice {
+    border: 1px solid var(--line, #2b2922)
+}
+html[data-theme="dark"] .ride-class {
+    border: 1px solid var(--line, #2b2922)
+}
+html[data-theme="dark"] .ride-class.chosen {
+    border-color: var(--green, #9cc0a9);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--green, #9cc0a9) 25%, transparent)
+}
+html[data-theme="dark"] .ride-summary {
+    border: 1px solid var(--line, #2b2922)
+}
+html[data-theme="dark"] .ride-summary.ride-to_service,
+html[data-theme="dark"] .ride-summary.ride-going_home {
+    border-color: var(--green, #9cc0a9)
+}
+html[data-theme="dark"] .ride-fare-row {
+    border: 1px solid var(--line, #2b2922)
+}
+html[data-theme="dark"] .ride-fare-row.on {
+    border-color: var(--green, #9cc0a9)
+}
+html[data-theme="dark"] .ride-cars li {
+    border: 1px solid var(--line, #2b2922)
+}
+html[data-theme="dark"] .about-you {
+    border-top: 1px solid var(--line, #22211c)
+}
+html[data-theme="dark"] .admin-location-editor {
+    border: 1px solid var(--line, #22211c)
+}
+html[data-theme="dark"] .extra-shipping {
+    border: 1px solid #6b3c00;
+    background: color-mix(in srgb, #6b3c00 12%, transparent)
+}
+html[data-theme="dark"] .extra-shipping-due span {
+    color: #c86831
+}
+html[data-theme="dark"] .received-gift {
+    border: 1px solid var(--line, #22211c)
+}
+html[data-theme="dark"] .gift-from-all-list a {
+    border: 1px solid var(--line, #22211c)
+}
+html[data-theme="dark"] .order-for-choice button {
+    border: 1px solid var(--line, #2b2922)
+}
+html[data-theme="dark"] .order-for-choice button.chosen {
+    border-color: var(--green, #9cc0a9);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--green, #9cc0a9) 25%, transparent)
+}
+html[data-theme="dark"] .site-footer .footer-tagline {
+    color: #6a6d65
+}
+html[data-theme="dark"] .site-footer .footer-bottom {
+    color: #6a6d65
+}
+html[data-theme="dark"] .footer-admin input,
+html[data-theme="dark"] .footer-admin textarea,
+html[data-theme="dark"] .footer-admin select {
+    background: var(--paper, #1e231f)
+}
+html[data-theme="dark"] .upcoming-date {
+    border: 1px solid color-mix(in srgb, var(--green, #9cc0a9) 45%, var(--line));
+    background: color-mix(in srgb, var(--green, #9cc0a9) 12%, transparent)
+}
+html[data-theme="dark"] .dates-occasions button.chosen {
+    border-color: var(--green, #9cc0a9);
+    background: color-mix(in srgb, var(--green, #9cc0a9) 18%, transparent)
+}
+html[data-theme="dark"] .dates-list li.soon {
+    border-color: color-mix(in srgb, var(--green, #9cc0a9) 60%, var(--line));
+    background: color-mix(in srgb, var(--green, #9cc0a9) 10%, transparent)
+}
+html[data-theme="dark"] .package-invite {
+    border: 1px dashed color-mix(in srgb, var(--green, #9cc0a9) 55%, var(--line));
+    background: color-mix(in srgb, var(--green, #9cc0a9) 8%, transparent)
+}
+html[data-theme="dark"] .contact-bubble-menu {
+    background: var(--paper, #1e231f);
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6)
+}
+html[data-theme="dark"] .contact-bubble-menu a:hover {
+    border-color: var(--green, #9cc0a9)
+}
+html[data-theme="dark"] .contact-bubble-menu .contact-telegram span {
+    color: #43b6f3
+}
+html[data-theme="dark"] .wish-heart {
+    background: rgba(20, 24, 21, 0.902);
+    color: #bfd2c6
+}
+html[data-theme="dark"] .wish-heart.saved svg {
+    fill: #f65a6c;
+    stroke: #f65a6c
+}
+html[data-theme="dark"] .nav-saved:has(.nav-bag-count) svg {
+    fill: #f65a6c;
+    stroke: #f65a6c
+}
+html[data-theme="dark"] .invite-hero {
+    background: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--green, #9cc0a9) 35%, transparent), transparent 70%), color-mix(in srgb, var(--green, #9cc0a9) 10%, transparent)
+}
+html[data-theme="dark"] .invite-steps b {
+    color: #141815
+}
+html[data-theme="dark"] .invite-welcome {
+    border-color: rgba(217, 177, 105, 0.533);
+    background: linear-gradient(90deg, rgba(217, 177, 105, 0.133), transparent)
+}
+html[data-theme="dark"] .review-photo-add:focus-within {
+    outline: 2px solid var(--green, #9cc0a9)
+}
+html[data-theme="dark"] .reviews-admin-totals .warn strong {
+    color: #d5584b
+}
+html[data-theme="dark"] .reviews-admin-filter button.active {
+    background: var(--ink, #c9d7cf);
+    color: var(--paper, #1e231f)
+}
+html[data-theme="dark"] .reviews-admin-stars.s1,
+html[data-theme="dark"] .reviews-admin-stars.s2 {
+    color: #d5584b
+}
+html[data-theme="dark"] .reviews-admin-tag {
+    background: rgba(213, 88, 75, 0.12);
+    color: #d5584b
+}
+html[data-theme="dark"] .username-input:focus-within {
+    outline: 2px solid var(--green, #9cc0a9)
+}
+html[data-theme="dark"] .username-help.free {
+    color: #4b9868
+}
+html[data-theme="dark"] .username-help.bad {
+    color: #d5584b
+}
+html[data-theme="dark"] .cart-spend-discount {
+    color: #68a47b
+}
+html[data-theme="dark"] .spend-discount-line b,
+html[data-theme="dark"] .cart-spend-discount b {
+    color: #68a47b
+}
+html[data-theme="dark"] .spend-nudge {
+    background: #1a1710;
+    color: #b7a578
+}
+html[data-theme="dark"] .spend-nudge::before {
+    color: #cb9944
+}

@@ -47,7 +47,7 @@ export default function OrderDetails({ order, onClose, money, showCustomer, acti
   }, [onClose]);
 
   const itemsTotal = order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), 0);
-  const total = Math.round((itemsTotal + (order.shippingFee ?? 0) + (order.serviceCharge ?? 0) + (order.rideFee ?? 0) + (order.keepsakeFee ?? 0) + (order.extraShippingPaid ?? 0) + (order.extraShippingDue ?? 0) + (order.paymentFee ?? 0) - (order.promo?.discount ?? 0)) * 100) / 100;
+  const total = Math.round((itemsTotal + (order.shippingFee ?? 0) + (order.serviceCharge ?? 0) + (order.rideFee ?? 0) + (order.keepsakeFee ?? 0) + (order.extraShippingPaid ?? 0) + (order.extraShippingDue ?? 0) + (order.paymentFee ?? 0) - (order.promo?.discount ?? 0) - (order.spendDiscount?.discount ?? 0)) * 100) / 100;
   const delivery = order.delivery;
   const map = delivery ? deliveryMapLink(delivery) : null;
   const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
@@ -131,6 +131,7 @@ export default function OrderDetails({ order, onClose, money, showCustomer, acti
           {order.serviceCharge !== undefined && <div><span>{t("Mesob service charge")}</span><b>{money(order.serviceCharge)}</b></div>}
           {order.paymentFee !== undefined && <div><span>{t("Transaction fee")}</span><b>{money(order.paymentFee)}</b></div>}
           {order.promo && <div><span>{t("Promo code {code}", { code: order.promo.code })}</span><b>−{money(order.promo.discount)}</b></div>}
+          {order.spendDiscount && <div><span>{t("Spend discount · {percent}% off", { percent: order.spendDiscount.percent })}</span><b>−{money(order.spendDiscount.discount)}</b></div>}
           {order.rideFee !== undefined && order.ride && <div><span>{t("{class} ride", { class: t(rideClassNames[order.ride.class]) })}{order.ride.roundTrip ? ` · ${t("there and back")}` : ""}</span><b>{money(order.rideFee)}</b></div>}
           {order.keepsakeFee !== undefined && <div><span>{t("QR keepsake in epoxy")}</span><b>{money(order.keepsakeFee)}</b></div>}
           {order.extraShippingPaid !== undefined && <div><span>{t("Extra shipping (new location)")}</span><b>{money(order.extraShippingPaid)}</b></div>}

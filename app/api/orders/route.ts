@@ -8,6 +8,8 @@ import { addRide, loadOrderRides, loadRideOffers } from "../../lib/server/rides"
 import { isRideClass, rideClassNames, rideFare } from "../../lib/rides";
 import { keepsakeFee } from "../../lib/keepsake";
 import { loadKeepsakeTiers } from "../../lib/server/keepsake";
+import { spendDiscountFor, spendStepFor } from "../../lib/spendDiscount";
+import { loadSpendDiscount } from "../../lib/server/spendDiscount";
 import { canAdmin } from "../../lib/adminAccess";
 import { isGiftRecord } from "../../lib/gifts";
 import { formatGiftCode } from "../../lib/giftCode";
@@ -78,6 +80,8 @@ type OrderRequest = {
   /** A promo code, and the discount (birr) the customer saw; the order is refused if it changed. */
   promoCode?: unknown;
   promoDiscount?: unknown;
+  /** The spend discount (birr) the customer saw; the order is refused if it changed. */
+  spendDiscount?: unknown;
   /** The dealer whose link (or code) brought them; a code that no longer works isn't counted. */
   dealerCode?: unknown;
 };
@@ -318,7 +322,7 @@ export async function GET(request: Request) {
       `SELECT orders.id::text, orders.order_number, orders.status, orders.placed_at,
               orders.payment_status, orders.currency, orders.amount_due::float8 AS amount_due,
               orders.subtotal::float8 AS subtotal, orders.shipping_fee::float8 AS shipping_fee,
-              orders.service_charge::float8 AS service_charge, orders.ride_fee::float8 AS ride_fee, orders.keepsake_fee::float8 AS keepsake_fee,
+              orders.service_charge::float8 AS service_charge, orders.ride_fee::float8 AS ride_fee, orders.keepsake_fee::float8 AS keepsake_fee, orders.spend_percent::float8 AS spend_percent, orders.spend_discount::float8 AS spend_discount,
               orders.extra_shipping_due::float8 AS extra_shipping_due, orders.extra_shipping_paid::float8 AS extra_shipping_paid, orders.extra_shipping_km::float8 AS extra_shipping_km,
               orders.payment_method, orders.payment_fee::float8 AS payment_fee,
               orders.sale_name, orders.sale_percent,
@@ -516,6 +520,7 @@ export async function GET(request: Request) {
       ...(row.paid_at ? { paidAt: new Date(row.paid_at).toISOString() } : {}),
       ...(Number(row.ride_fee) > 0 ? { rideFee: Number(row.ride_fee) } : {}),
       ...(Number(row.keepsake_fee) > 0 ? { keepsakeFee: Number(row.keepsake_fee) } : {}),
+      ...(Number(row.spend_discount) > 0 ? { spendDiscount: { percent: Number(row.spend_percent), discount: Number(row.spend_discount) } } : {}),
       ...(Number(row.extra_shipping_due) > 0 ? { extraShippingDue: Number(row.extra_shipping_due) } : {}),
       ...(Number(row.extra_shipping_paid) > 0 ? { extraShippingPaid: Number(row.extra_shipping_paid) } : {}),
       ...(row.extra_shipping_km != null ? { extraShippingKm: Number(row.extra_shipping_km) } : {}),
@@ -876,6 +881,17 @@ export async function POST(request: Request) {
         ? `The promo code now takes ${formatMoney(discount, "ETB")} off. Check the new total and try again.`
         : "The promo code no longer gives a discount. Check the new total and try again." }, { status: 409 });
     }
+    // The spend discount: spend enough and Mesob takes a percent off, after any promo code.
+    const spendSettings = await loadSpendDiscount(client);
+    const spendBase = Math.max(0, Math.round((subtotal - discount) * 100) / 100);
+    const spendStep = spendStepFor(spendBase, spendSettings);
+    const spendOff = spendDiscountFor(spendBase, spendSettings);
+    if (typeof body.spendDiscount === "number" ? Math.abs(body.spendDiscount - spendOff) > 0.004 : spendOff > 0) {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ error: spendOff > 0
+        ? `Your spend discount is now ${formatMoney(spendOff, "ETB")}. Check the new total and try again.`
+        : "The spend discount no longer applies to this order. Check the new total and try again." }, { status: 409 });
+    }
     // The ride's fare, at today's price for its class.
     const rideOffer = rideInput ? (await loadRideOffers(client)).find((offer) => offer.class === rideInput.class) : undefined;
     if (rideInput && !rideOffer) {
@@ -894,12 +910,12 @@ export async function POST(request: Request) {
       await client.query("ROLLBACK");
       return NextResponse.json({ error: `The QR keepsake now costs ${formatMoney(keepsakeCharge, "ETB")}. Check the new total and try again.` }, { status: 409 });
     }
-    feeEtb = paymentFee(Math.round((subtotal - discount + serviceCharge + shipping.fee + rideFee + keepsakeCharge) * 100) / 100, method, payment.local, payment.chapaFeePercent);
+    feeEtb = paymentFee(Math.round((subtotal - discount - spendOff + serviceCharge + shipping.fee + rideFee + keepsakeCharge) * 100) / 100, method, payment.local, payment.chapaFeePercent);
     if (typeof body.paymentFee === "number" && Math.abs(body.paymentFee - feeEtb) > 0.004) {
       await client.query("ROLLBACK");
       return NextResponse.json({ error: `Chapa's fee is now ${formatMoney(feeEtb, "ETB")}. Check the new total and try again.` }, { status: 409 });
     }
-    totalEtb = Math.round((subtotal - discount + serviceCharge + shipping.fee + rideFee + keepsakeCharge + feeEtb) * 100) / 100;
+    totalEtb = Math.round((subtotal - discount - spendOff + serviceCharge + shipping.fee + rideFee + keepsakeCharge + feeEtb) * 100) / 100;
     if (payOnline && convertFromEtb(totalEtb, byChapa ? pricing : { currency: "ETB", etbPerUsd: null }) < chapaMinimum) {
       await client.query("ROLLBACK");
       return NextResponse.json({ error: `The smallest online payment is ${formatMoney(chapaMinimum, pricing.currency)}. Add another gift and try again.` }, { status: 400 });
@@ -919,8 +935,8 @@ export async function POST(request: Request) {
                            exchange_rate, exchange_rate_date, buyer_country, payment_status, shipping_fee, shipping_km,
                            sale_name, sale_percent, service_charge, payment_method, payment_fee,
                            promo_code_id, promo_code, promo_percent, promo_discount, promo_owner_kind, promo_owner_id, dealer_id, ride_fee, keepsake_fee,
-                           for_self, recipient_code, notify_recipient)
-       VALUES ($1, $2, $3, 'placed', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)`,
+                           for_self, recipient_code, notify_recipient, spend_percent, spend_discount)
+       VALUES ($1, $2, $3, 'placed', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)`,
       [
         orderId, session.user.id, orderNumber, subtotal,
         byChapa ? pricing.currency : "ETB",
@@ -934,6 +950,7 @@ export async function POST(request: Request) {
         codes.promo?.id ?? null, codes.promo?.code ?? null, codes.promo?.percent ?? null, discount,
         codes.promo?.kind ?? null, codes.promo?.ownerUserId ?? null, codes.dealer?.userId ?? null, rideFee, keepsakeCharge,
         forSelf || Boolean(serviceRequest?.forSelf), recipientCode, notifyRecipient,
+        spendOff > 0 ? spendStep?.percent ?? null : null, spendOff,
       ],
     );
     await client.query(

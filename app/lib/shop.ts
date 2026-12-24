@@ -173,6 +173,8 @@ export type ShopOrder = {
   rideFee?: number;
   /** The epoxy QR keepsake for a gift with a message, in birr. */
   keepsakeFee?: number;
+  /** The spend discount Mesob gave (spent enough in one order): its percent and the birr it took off. */
+  spendDiscount?: { percent: number; discount: number };
   /** The delivery spot moved farther: shipping still owed, and already paid on top (birr). */
   extraShippingDue?: number;
   extraShippingPaid?: number;

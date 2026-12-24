@@ -31,6 +31,7 @@ const KEEP = [
   "::backdrop", "data-network", // the same for the Share window, and the networks' own colours
   "admin-needs button.waiting b", // the red count on what waits for the admin stays red with white
   "song-play-button",   // white play icon on the woven band's green, which stays
+  "contact-bubble-button", // the round Talk to us button keeps Mesob's deep green, so its 💬 shows
 ];
 
 // Declarations containing any of these values are left alone (flag stripes).
@@ -40,7 +41,7 @@ const KEEP_VALUES = ["#17874c", "#2f7d4a"];
 const KEEP_PROPS = /^--(tibeb|tilet)-/;
 
 // The brand-green variable turns light in dark mode, so light text on it must turn dark.
-const LIGHTENED_BACKGROUND = /var\(--green\)/i;
+const LIGHTENED_BACKGROUND = /var\(--green\b/i; // also var(--green, #314b3e)
 
 // Explicit choices for the palette's core colours, so the main surfaces land
 // on deliberate values rather than whatever the formula gives.

@@ -1393,7 +1393,7 @@ export default function AdminPage() {
               <div className="orders-empty"><span>♡</span><h3>No orders yet.</h3><p>Customer orders will appear here with delivery controls and a tracking QR.</p><a className="button button-dark" href="/">Go to the shop <span>↗</span></a></div>
             ) : shownOrders.map((order) => {
               const changes = getOrderDraft(order);
-              const total = Math.round((order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), 0) + (order.shippingFee ?? 0) + (order.serviceCharge ?? 0) + (order.rideFee ?? 0) + (order.keepsakeFee ?? 0) + (order.extraShippingPaid ?? 0) + (order.extraShippingDue ?? 0) + (order.paymentFee ?? 0) - (order.promo?.discount ?? 0)) * 100) / 100;
+              const total = Math.round((order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), 0) + (order.shippingFee ?? 0) + (order.serviceCharge ?? 0) + (order.rideFee ?? 0) + (order.keepsakeFee ?? 0) + (order.extraShippingPaid ?? 0) + (order.extraShippingDue ?? 0) + (order.paymentFee ?? 0) - (order.promo?.discount ?? 0) - (order.spendDiscount?.discount ?? 0)) * 100) / 100;
               return (
                 <article className="admin-order-card" key={order.id} id={`admin-order-${order.id}`}>
                   <div className="admin-order-main">
@@ -1459,6 +1459,7 @@ export default function AdminPage() {
                       {order.serviceCharge !== undefined && <div><span>Mesob service charge</span><b>{formatPrice(order.serviceCharge)}</b></div>}
                       {order.paymentFee !== undefined && <div><span>Chapa transaction fee (paid by the customer)</span><b>{formatPrice(order.paymentFee)}</b></div>}
                       {order.promo && <div><span>Promo code {order.promo.code} ({order.promo.percent}% off)</span><b>−{formatPrice(order.promo.discount)}</b></div>}
+                      {order.spendDiscount && <div><span>Spend discount ({order.spendDiscount.percent}% off, given by Mesob)</span><b>−{formatPrice(order.spendDiscount.discount)}</b></div>}
                       {order.dealer && <div><span>Dealer</span><b>{order.dealer}</b></div>}
                       {order.rideFee !== undefined && order.ride && <div><span>{rideClassNames[order.ride.class]} ride{order.ride.roundTrip ? " · there and back" : ""}</span><b>{formatPrice(order.rideFee)}</b></div>}
                       {order.keepsakeFee !== undefined && <div><span>QR keepsake in epoxy</span><b>{formatPrice(order.keepsakeFee)}</b></div>}

@@ -1253,6 +1253,12 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                       <b>−{formatMoney(convertFromEtb(order.promo.discount, { currency: order.currency || "ETB", etbPerUsd: order.exchangeRate ?? null }), order.currency || "ETB")}</b>
                     </div>
                   )}
+                  {order.spendDiscount && (
+                    <div className="customer-order-total customer-order-shipping">
+                      <span>{t("Spend discount · {percent}% off", { percent: order.spendDiscount.percent })}</span>
+                      <b>−{formatMoney(convertFromEtb(order.spendDiscount.discount, { currency: order.currency || "ETB", etbPerUsd: order.exchangeRate ?? null }), order.currency || "ETB")}</b>
+                    </div>
+                  )}
                   {order.paymentFee !== undefined && (
                     <div className="customer-order-total customer-order-shipping">
                       <span>{t("Chapa transaction fee")}</span>
@@ -1267,7 +1273,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                   )}
                   <div className="customer-order-total">
                     <span>{t("Order total")}{order.paymentStatus ? <small className={`payment-pill payment-${order.paymentStatus}`}>{t(paymentLabels[order.paymentStatus] || order.paymentStatus)}</small> : null}</span>
-                    <b>{formatMoney(order.amountDue ?? order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), (order.shippingFee ?? 0) + (order.serviceCharge ?? 0) + (order.rideFee ?? 0) + (order.keepsakeFee ?? 0) + (order.paymentFee ?? 0) - (order.promo?.discount ?? 0)), order.currency || "ETB")}</b>
+                    <b>{formatMoney(order.amountDue ?? order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), (order.shippingFee ?? 0) + (order.serviceCharge ?? 0) + (order.rideFee ?? 0) + (order.keepsakeFee ?? 0) + (order.paymentFee ?? 0) - (order.promo?.discount ?? 0) - (order.spendDiscount?.discount ?? 0)), order.currency || "ETB")}</b>
                   </div>
                   <ExtraShippingPay order={order} />
                   {order.currency === "USD" && order.exchangeRate && (

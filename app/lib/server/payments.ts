@@ -137,7 +137,7 @@ type OrderForPayment = {
 export async function startOrderPayment(orderId: string, pricing: Pricing, origin: string): Promise<{ method: PaymentMethod; checkoutUrl: string }> {
   const result = await getDb().query<OrderForPayment>(
     `SELECT orders.id::text, orders.order_number, orders.payment_method,
-            (orders.subtotal - orders.promo_discount + orders.service_charge + orders.shipping_fee + orders.ride_fee + orders.keepsake_fee + orders.payment_fee)::text AS total, orders.payment_status,
+            (orders.subtotal - orders.promo_discount - orders.spend_discount + orders.service_charge + orders.shipping_fee + orders.ride_fee + orders.keepsake_fee + orders.payment_fee)::text AS total, orders.payment_status,
             users.display_name, profiles.email, profiles.phone_e164
        FROM orders
        JOIN app_users users ON users.id = orders.customer_id

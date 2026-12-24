@@ -244,6 +244,21 @@ SELECT mesob_new_username('shop', user_id, business_name) FROM shop_owner_profil
 SELECT mesob_new_username('service', user_id, business_name) FROM service_owner_profiles ORDER BY created_at;
 `;
 
+const SPEND_DISCOUNT_SQL = `-- The spend discount (migration 065): spend at least an amount in one order and Mesob takes a
+-- percent off. The admin sets up to 4 steps; it starts off. Each order keeps what it took off.
+CREATE TABLE IF NOT EXISTS spend_discounts (
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  active boolean NOT NULL DEFAULT false,
+  steps jsonb NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO spend_discounts (id, active, steps)
+VALUES (true, false, '[{"from":2000,"percent":5},{"from":5000,"percent":10}]')
+ON CONFLICT (id) DO NOTHING;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS spend_percent numeric(5, 2) CHECK (spend_percent > 0 AND spend_percent <= 90);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS spend_discount numeric(12, 2) NOT NULL DEFAULT 0 CHECK (spend_discount >= 0);
+`;
+
 const CUSTOMER_ABOUT_SQL = `-- About the customer (migration 056): sex and birth year, both optional, given on the Account page.
 -- Only Admin → Sales uses them, added up by group, so Mesob sees who buys what.
 ALTER TABLE app_users ADD COLUMN IF NOT EXISTS sex text CHECK (sex IN ('female', 'male'));
@@ -1119,7 +1134,7 @@ INSERT INTO delivery_cities (name, name_am, latitude, longitude, radius_km)
 `;
 
 // Raise this with every schema change, so a dev server that is already running applies it too.
-const SCHEMA_VERSION = 74;
+const SCHEMA_VERSION = 75;
 
 const globalForPool = globalThis as typeof globalThis & {
   mesboPool?: Pool;
@@ -1413,6 +1428,7 @@ export function ensureSchema(): Promise<void> {
       await client.query(REFERRALS_SQL);
       await client.query(REVIEW_PHOTOS_SQL);
       await client.query(SELLER_USERNAMES_SQL);
+      await client.query(SPEND_DISCOUNT_SQL);
       // Last: the full list of notification kinds, after the older steps that set shorter ones.
       await client.query("ALTER TABLE user_notifications DROP CONSTRAINT IF EXISTS user_notifications_event_type_check");
       await client.query(NOTIFICATION_KINDS_SQL);
