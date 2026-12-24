@@ -160,7 +160,6 @@ function HowItWorks({ settings, owners }: { settings: { servicePercent: number; 
     <section className="dealer-how">
       <h2>{t("What you earn from each order")}</h2>
       <ul className="dealer-rates">
-        <li><b>{settings.servicePercent}%</b><span>{t("of Mesob's service charge on the order")}</span></li>
         <li><b>{settings.productPercent}%</b><span>{t("of the price of Mesob's own products in it")}</span></li>
         <li><b>✦</b><span>{t("plus the share each shop or service business gives dealers on their items (below)")}</span></li>
       </ul>

@@ -8,7 +8,7 @@ import SiteHeader from "../components/SiteHeader";
 import { ChartCard, ColumnBars, RankedBars } from "../components/VizCharts";
 import { readApiError } from "../components/form";
 import { clockLabel, weekDays } from "../lib/services";
-import { chargeInWords, checkStock, type OwnerProduct, type ShopDashboard, type ShopFees } from "../lib/shopOwners";
+import { checkStock, type OwnerProduct, type ShopDashboard, type ShopFees } from "../lib/shopOwners";
 import { formatPrice } from "../lib/shop";
 import { formatQuantity, soldByAmount, priceUnitLabel, stockUnitLabels } from "../lib/units";
 import type { OwnerPackage } from "../lib/packages";
@@ -233,7 +233,7 @@ export default function ShopOwnerPage() {
                 <div className="service-add">
                   <button type="button" className="button button-dark" disabled={papers.status !== "approved"} onClick={() => { setNotice(""); setForm({ editing: null }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>{t("Add a product")} <span>+</span></button>
                   {papers.status !== "approved" && <small>{t("You can add products once Mesob checks your papers.")}</small>}
-                  <small>{t("Customers see your own price. Mesob adds its service charge once on the customer's whole bag at checkout ({charge}), plus shipping. You get your price for every one sold.", { charge: chargeInWords(products.fees, t) })}</small>
+                  <small>{t("Customers see your price with Mesob's percent on top, plus shipping at checkout. You get your price for every one sold.")}</small>
                   {waiting > 0 && <small>⏳ {t("{count} waiting for Mesob's approval", { count: waiting })}</small>}
                 </div>
                 {products.products.length === 0

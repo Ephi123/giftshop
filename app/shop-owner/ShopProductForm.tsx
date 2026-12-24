@@ -4,7 +4,7 @@ import { useState } from "react";
 import { usePreferences } from "../components/Preferences";
 import ProductForm from "../components/ProductForm";
 import { readApiError } from "../components/form";
-import { chargeInWords, type OwnerProduct, type ShopFees } from "../lib/shopOwners";
+import { type OwnerProduct, type ShopFees } from "../lib/shopOwners";
 import { formatPrice } from "../lib/shop";
 
 type Props = {
@@ -28,8 +28,8 @@ export default function ShopProductForm({ editing, fees, category, onSaved, onCa
         fixedCategory={category}
         links={false}
         priceHint={(price) => price > 0
-          ? t("Customers see {price} and you get {price}. Mesob adds its service charge once on the customer's whole bag at checkout, plus shipping.", { price: formatPrice(price) })
-          : t("What you get for one, and what customers see. Mesob adds its service charge once on the whole bag at checkout ({charge}), plus shipping.", { charge: chargeInWords(fees, t) })}
+          ? t("You get {price} for each one sold. Customers see it with Mesob's percent on top, plus shipping at checkout.", { price: formatPrice(price) })
+          : t("What you get for one. Customers see it with Mesob's percent on top, plus shipping at checkout.")}
         stockHint={t("How many you have now. You can change it any time without waiting for Mesob.")}
         saveLabel={t("Save")}
         onCancel={onCancel}

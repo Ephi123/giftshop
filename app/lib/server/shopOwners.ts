@@ -10,7 +10,8 @@ import { lineTotal, quantityStep, roundQuantity, asSaleUnit } from "../units";
 import { requireRoles } from "./access";
 import { ensureSchema, getDb } from "./db";
 import { loadBalance } from "./withdrawals";
-import { mapProductRecord, productFingerprint, productPictures, productSelectQuery, saveProductOptions, saveSizeStock, storeProductPictures } from "./products";
+import { SHOP_MARKUP_SQL } from "./markups";
+import { mapOwnerProductRecord, mapProductRecord, productFingerprint, productPictures, productSelectQuery, saveProductOptions, saveSizeStock, storeProductPictures } from "./products";
 import { isPublicFileUrl } from "./storage";
 
 type Db = Pool | PoolClient;
@@ -93,11 +94,11 @@ const images = `COALESCE((SELECT json_agg(image_url ORDER BY position) FROM prod
 // What counts as sold: orders that were paid, or placed to pay on delivery.
 const counted = "orders.payment_status IN ('paid', 'unpaid')";
 
-/** Products with all their pictures, colours and sizes, by id. */
+/** Products with all their pictures, colours and sizes, by id, at the owner's own prices (what their form edits). */
 async function loadDetails(ids: string[]): Promise<Map<string, Product>> {
   if (!ids.length) return new Map();
   const result = await getDb().query<Record<string, unknown>>(`${productSelectQuery} WHERE p.id = ANY($1::uuid[])`, [ids]);
-  return new Map(result.rows.map((row) => [String(row.id), mapProductRecord(row)]));
+  return new Map(result.rows.map((row) => [String(row.id), mapOwnerProductRecord(row, Number(row.owner_price ?? row.price))]));
 }
 
 export async function listOwnerProducts(ownerId: string): Promise<OwnerProduct[]> {
@@ -142,7 +143,7 @@ export async function saveOwnerProduct(ownerId: string, categoryId: string, inpu
       const created = await client.query<{ id: string }>(
         `INSERT INTO products (name, description, price, owner_price, stock_quantity, owner_active, background_color, tag, sale_unit, unit_step,
                                animation, gift_fit, category_id, owner_id, approved_at, is_active, parcel)
-         VALUES ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULL, false, $14) RETURNING id::text`,
+         VALUES ($1, $2, round($3 * ${SHOP_MARKUP_SQL}, 2), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULL, false, $14) RETURNING id::text`,
         [...values, categoryId, ownerId, parcel],
       );
       productId = created.rows[0].id;
@@ -157,9 +158,9 @@ export async function saveOwnerProduct(ownerId: string, categoryId: string, inpu
       }
       const current = await client.query<Record<string, unknown>>(`${productSelectQuery} WHERE p.id = $1`, [productId]);
       // Stock and showing it are the owner's to change; anything customers read or see is checked again.
-      submitted = productFingerprint({ ...mapProductRecord(current.rows[0]), price: locked.rows[0].owner_price }) !== productFingerprint(product);
+      submitted = productFingerprint(mapOwnerProductRecord(current.rows[0], locked.rows[0].owner_price)) !== productFingerprint(product);
       await client.query(
-        `UPDATE products SET name = $1, description = $2, price = $3, owner_price = $3, stock_quantity = $4, owner_active = $5,
+        `UPDATE products SET name = $1, description = $2, price = round($3 * ${SHOP_MARKUP_SQL}, 2), owner_price = $3, stock_quantity = $4, owner_active = $5,
                 background_color = $6, tag = $7, sale_unit = $8, unit_step = $9, animation = $10, gift_fit = COALESCE($11, gift_fit), parcel = $15,
                 updated_at = CASE WHEN $14 THEN now() ELSE updated_at END,
                 approved_at = CASE WHEN $14 THEN NULL ELSE approved_at END,
@@ -320,6 +321,7 @@ export function soldProducts(items: { productId: string; quantity: number; price
 
 /**
  * Keeps what each shop owner earns from an order: every product of theirs in it, on its own or in a package.
+ * Customers paid Mesob's percent on top of the owner's price; the owner's part is without it.
  * chargeShare: Mesob's service charge on the bag as a share of its products' total (0.06 = 6%); each
  * sale's customer price carries its part, so Mesob's part of every sale still shows in Admin.
  */
@@ -329,12 +331,13 @@ export async function recordShopSales(client: PoolClient, orderId: string, sold:
     "SELECT id::text, owner_id::text, name FROM products WHERE id = ANY($1::uuid[]) AND owner_id IS NOT NULL",
     [[...sold.keys()]],
   );
+  const factor = (await client.query<{ factor: number }>(`SELECT ${SHOP_MARKUP_SQL}::float8 AS factor`)).rows[0].factor;
   for (const product of owned.rows) {
     const { quantity, amount } = sold.get(product.id)!;
     await client.query(
       `INSERT INTO shop_sales (order_id, product_id, owner_id, product_name, quantity, owner_price, customer_price)
        VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [orderId, product.id, product.owner_id, product.name, quantity, amount / quantity, amount * (1 + chargeShare) / quantity],
+      [orderId, product.id, product.owner_id, product.name, quantity, amount / factor / quantity, amount * (1 + chargeShare) / quantity],
     );
   }
 }

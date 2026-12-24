@@ -79,7 +79,7 @@ export type Service = {
 };
 
 /** What someone who had the service said about it. Only their first name is shown. */
-export type ServiceRating = { name: string; stars: number; text: string; ratedAt: string };
+export type ServiceRating = { name: string; stars: number; text: string; ratedAt: string; photos?: string[] };
 export type ServiceDetails = Service & { reviews: ServiceRating[] };
 
 /** Mesob checks each service before customers see it, and again after the owner changes it. */

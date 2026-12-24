@@ -1337,3 +1337,220 @@ ALTER TABLE user_notifications ADD CONSTRAINT user_notifications_event_type_chec
 -- Messages from Mesob to particular people (migration 052): a super admin can also write to chosen
 -- accounts. Their ids are kept with the message, so the history shows who got it.
 ALTER TABLE admin_broadcasts ADD COLUMN IF NOT EXISTS people uuid[];
+
+-- Migration 053
+-- Mesob's extra on owners' prices (migration 053): the admin sets one percent for shop owners' products
+-- and one for service owners' services. Customers see the price with it included; owners still get
+-- their own price. A shop product's customer price (products.price) is its owner's price plus the
+-- percent; choices and services add it when they are shown and sold.
+CREATE TABLE IF NOT EXISTS mesob_markups (
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  shop_percent numeric(5, 2) NOT NULL DEFAULT 0 CHECK (shop_percent BETWEEN 0 AND 50),
+  service_percent numeric(5, 2) NOT NULL DEFAULT 0 CHECK (service_percent BETWEEN 0 AND 50),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO mesob_markups (id) VALUES (true) ON CONFLICT (id) DO NOTHING;
+UPDATE products SET price = round(products.owner_price * (1 + markups.shop_percent / 100), 2)
+  FROM mesob_markups markups
+ WHERE products.owner_id IS NOT NULL AND products.owner_price IS NOT NULL
+   AND products.price <> round(products.owner_price * (1 + markups.shop_percent / 100), 2);
+
+-- Migration 054
+-- Rides to a booked service (migration 054): the buyer of a service can add a ride that takes the
+-- recipient from where they are to the service, and home again if they like. Mesob's own drivers
+-- (delivery people with a car of that class) give it. The admin sets each class's fare (one way) and
+-- how far from the service a pickup may be; the recipient pins the pickup spot before the booking.
+CREATE TABLE IF NOT EXISTS ride_classes (
+  class text PRIMARY KEY CHECK (class IN ('economy', 'comfort', 'luxury')),
+  fare numeric(12, 2) NOT NULL DEFAULT 0 CHECK (fare >= 0),
+  max_km numeric(6, 1) NOT NULL DEFAULT 15 CHECK (max_km > 0 AND max_km <= 200),
+  enabled boolean NOT NULL DEFAULT false,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO ride_classes (class, fare) VALUES ('economy', 250), ('comfort', 450), ('luxury', 900) ON CONFLICT (class) DO NOTHING;
+-- The class of car a delivery person can give rides in (none: parcels only).
+ALTER TABLE delivery_profiles ADD COLUMN IF NOT EXISTS vehicle_class text CHECK (vehicle_class IN ('economy', 'comfort', 'luxury'));
+ALTER TABLE delivery_profiles ADD COLUMN IF NOT EXISTS vehicle_note text CHECK (vehicle_note IS NULL OR char_length(vehicle_note) <= 80);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS ride_fee numeric(12, 2) NOT NULL DEFAULT 0 CHECK (ride_fee >= 0);
+CREATE TABLE IF NOT EXISTS service_rides (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id uuid NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
+  class text NOT NULL CHECK (class IN ('economy', 'comfort', 'luxury')),
+  round_trip boolean NOT NULL DEFAULT false,
+  fare numeric(12, 2) NOT NULL CHECK (fare >= 0),
+  max_km numeric(6, 1) NOT NULL,
+  driver_id uuid REFERENCES app_users(id) ON DELETE SET NULL,
+  pickup_latitude double precision,
+  pickup_longitude double precision,
+  pickup_address text CHECK (pickup_address IS NULL OR char_length(pickup_address) <= 200),
+  pickup_km numeric(6, 1),
+  pickup_at timestamptz,
+  pickup_confirmed_at timestamptz,
+  -- waiting: before pickup; to_service: on the way there; at_service: dropped off (waiting for the ride
+  -- home, when there is one); going_home: on the way back; done; cancelled.
+  status text NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'to_service', 'at_service', 'going_home', 'done', 'cancelled')),
+  picked_up_at timestamptz,
+  dropped_at timestamptz,
+  home_picked_up_at timestamptz,
+  done_at timestamptz,
+  reminded_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS service_rides_driver_idx ON service_rides (driver_id) WHERE status NOT IN ('done', 'cancelled');
+
+-- Migration 055
+-- The epoxy QR keepsake (migration 055): when a buyer adds a message to a gift, Mesob sets its QR code
+-- in epoxy for the recipient. Its charge depends on the order's price: the admin sets up to 4 steps,
+-- each "up to this total, this charge", the last one for anything above.
+CREATE TABLE IF NOT EXISTS keepsake_charges (
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  tiers jsonb NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO keepsake_charges (id, tiers)
+VALUES (true, '[{"upTo":1000,"fee":150},{"upTo":3000,"fee":250},{"upTo":7000,"fee":350},{"upTo":null,"fee":500}]')
+ON CONFLICT (id) DO NOTHING;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS keepsake_fee numeric(12, 2) NOT NULL DEFAULT 0 CHECK (keepsake_fee >= 0);
+
+-- Migration 056
+-- About the customer (migration 056): sex and birth year, both optional, given on the Account page.
+-- Only Admin → Sales uses them, added up by group, so Mesob sees who buys what.
+ALTER TABLE app_users ADD COLUMN IF NOT EXISTS sex text CHECK (sex IN ('female', 'male'));
+ALTER TABLE app_users ADD COLUMN IF NOT EXISTS birth_year smallint CHECK (birth_year BETWEEN 1900 AND 2100);
+
+-- Migration 057
+-- Extra shipping (migration 057): when the delivery spot moves after the order was paid, the fee is
+-- worked out again; if it is higher, the buyer pays the difference before the order can ship
+-- (an order paid on delivery: the delivery person collects it).
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS extra_shipping_due numeric(12, 2) NOT NULL DEFAULT 0 CHECK (extra_shipping_due >= 0);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS extra_shipping_paid numeric(12, 2) NOT NULL DEFAULT 0 CHECK (extra_shipping_paid >= 0);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS extra_shipping_km numeric(8, 1);
+-- What a payment is for: the order, or extra shipping on it; etb_amount: the birr it covers.
+ALTER TABLE payment_attempts ADD COLUMN IF NOT EXISTS purpose text NOT NULL DEFAULT 'order' CHECK (purpose IN ('order', 'extra_shipping'));
+ALTER TABLE payment_attempts ADD COLUMN IF NOT EXISTS etb_amount numeric(12, 2);
+
+-- Migration 058
+-- Who an order is for (migration 058): for_self, the buyer is receiving it; otherwise it's a gift
+-- for someone else. A gift without a gift message still texts the recipient a link to confirm
+-- where to deliver it: recipient_code is that link's code (a gift message has its own code).
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS for_self boolean NOT NULL DEFAULT false;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS recipient_code text UNIQUE;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS notify_recipient boolean NOT NULL DEFAULT true;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS recipient_notified_at timestamptz;
+
+-- Migration 059
+-- The site footer (migration 059): contact numbers, emails, locations, social and other links,
+-- set in Admin → Footer. One row; until it's saved the built-in footer shows.
+CREATE TABLE IF NOT EXISTS site_footer (
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  content jsonb NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Migration 060 (and the notification type date_reminder, added in db.ts NOTIFICATION_KINDS_SQL)
+-- Dates to remember (migration 060): a customer's birthdays, anniversaries and holidays of the
+-- people they love. A few days before each one, Mesob reminds them (notification, email, Telegram)
+-- with a link to find a gift. month/day: the Gregorian date it comes back on every year.
+CREATE TABLE IF NOT EXISTS customer_dates (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  person_name text NOT NULL CHECK (char_length(person_name) BETWEEN 1 AND 60),
+  occasion text NOT NULL CHECK (occasion IN ('birthday', 'anniversary', 'holiday', 'graduation', 'other')),
+  label text NOT NULL DEFAULT '' CHECK (char_length(label) <= 60),
+  month smallint NOT NULL CHECK (month BETWEEN 1 AND 12),
+  day smallint NOT NULL CHECK (day BETWEEN 1 AND 31),
+  remind_days smallint NOT NULL DEFAULT 7 CHECK (remind_days IN (1, 3, 7, 14)),
+  -- The occurrence last reminded about, so each comes once a year.
+  reminded_for date,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS customer_dates_user_idx ON customer_dates(user_id);
+
+-- Migration 061
+-- The wishlist (migration 061): products a customer saved with ♡ (Account → Saved).
+CREATE TABLE IF NOT EXISTS customer_wishlist (
+  user_id uuid NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  product_id uuid NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, product_id)
+);
+
+-- Migration 062 (and the notification type referral_reward, in db.ts NOTIFICATION_KINDS_SQL)
+-- Refer a friend (migration 062). Each customer can share their own invite code (a Mesob promo
+-- code with referrer_id): a friend's first order gets friend_percent off. Once that order is paid
+-- (or delivered, when paid on delivery), the inviter gets a one-time reward code only they can use
+-- (for_user_id), reward_percent off, for reward_days. Set in Admin → Charges & shipping.
+CREATE TABLE IF NOT EXISTS referral_settings (
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  active boolean NOT NULL DEFAULT true,
+  friend_percent integer NOT NULL DEFAULT 10 CHECK (friend_percent BETWEEN 1 AND 50),
+  reward_percent integer NOT NULL DEFAULT 10 CHECK (reward_percent BETWEEN 1 AND 50),
+  reward_days integer NOT NULL DEFAULT 90 CHECK (reward_days BETWEEN 7 AND 365),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO referral_settings (id) VALUES (true) ON CONFLICT DO NOTHING;
+ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS referrer_id uuid REFERENCES app_users(id) ON DELETE CASCADE;
+ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS for_user_id uuid REFERENCES app_users(id) ON DELETE CASCADE;
+ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS reward_for_order uuid UNIQUE REFERENCES orders(id) ON DELETE SET NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS promo_codes_one_invite_per_user ON promo_codes(referrer_id) WHERE referrer_id IS NOT NULL;
+
+-- Migration 063
+-- Product reviews with photos (migration 063): buyers rate Mesob's own products too (no owner),
+-- and add up to 3 photos to a rating. Admin → Reviews can hide any of them.
+ALTER TABLE shop_ratings ALTER COLUMN owner_id DROP NOT NULL;
+ALTER TABLE shop_ratings ADD COLUMN IF NOT EXISTS photos text[] NOT NULL DEFAULT '{}';
+
+-- Migration 064
+-- Shop and service usernames (migration 064), like on Instagram: mesob…/@abebe.crafts.
+-- One list for shops and services together. Existing owners get one from their business name;
+-- new owners get one when their profile is made; they can change it in My page.
+CREATE TABLE IF NOT EXISTS seller_usernames (
+  username text PRIMARY KEY CHECK (username ~ '^[a-z0-9][a-z0-9._]{1,28}[a-z0-9]$' AND username !~ '\.\.'),
+  kind text NOT NULL CHECK (kind IN ('shop', 'service')),
+  user_id uuid NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  changed_at timestamptz NOT NULL DEFAULT now(),
+  -- The owner picked it (not the one Mesob made from the business name): changes wait 14 days.
+  chosen boolean NOT NULL DEFAULT false,
+  UNIQUE (kind, user_id)
+);
+-- A first version of this table had no "chosen" column.
+ALTER TABLE seller_usernames ADD COLUMN IF NOT EXISTS chosen boolean NOT NULL DEFAULT false;
+
+-- A free username made from the business name (only its English letters and numbers);
+-- names in Amharic get "shop" or "service" and a few characters of the account.
+CREATE OR REPLACE FUNCTION mesob_new_username(p_kind text, p_user uuid, p_name text) RETURNS text AS $fn$
+DECLARE
+  base text := left(regexp_replace(lower(coalesce(p_name, '')), '[^a-z0-9]+', '', 'g'), 24);
+  candidate text;
+  n integer := 1;
+BEGIN
+  SELECT username INTO candidate FROM seller_usernames WHERE kind = p_kind AND user_id = p_user;
+  IF candidate IS NOT NULL THEN RETURN candidate; END IF;
+  IF length(base) < 3 OR base ~ '^[0-9]+$' OR base LIKE '%mesob%' OR base IN ('admin', 'shop', 'shops', 'service', 'services', 'support', 'help', 'official') THEN
+    base := p_kind || '.' || left(replace(p_user::text, '-', ''), 6);
+  END IF;
+  LOOP
+    candidate := CASE WHEN n = 1 THEN base ELSE base || n::text END;
+    INSERT INTO seller_usernames (username, kind, user_id) VALUES (candidate, p_kind, p_user) ON CONFLICT DO NOTHING;
+    IF FOUND THEN RETURN candidate; END IF;
+    -- Taken by someone else, or this owner got one at the same moment.
+    SELECT username INTO candidate FROM seller_usernames WHERE kind = p_kind AND user_id = p_user;
+    IF candidate IS NOT NULL THEN RETURN candidate; END IF;
+    n := n + 1;
+  END LOOP;
+END
+$fn$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION mesob_username_for_shop() RETURNS trigger AS $fn$
+BEGIN PERFORM mesob_new_username('shop', NEW.user_id, NEW.business_name); RETURN NEW; END
+$fn$ LANGUAGE plpgsql;
+CREATE OR REPLACE FUNCTION mesob_username_for_service() RETURNS trigger AS $fn$
+BEGIN PERFORM mesob_new_username('service', NEW.user_id, NEW.business_name); RETURN NEW; END
+$fn$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS shop_owner_username ON shop_owner_profiles;
+CREATE TRIGGER shop_owner_username AFTER INSERT ON shop_owner_profiles FOR EACH ROW EXECUTE FUNCTION mesob_username_for_shop();
+DROP TRIGGER IF EXISTS service_owner_username ON service_owner_profiles;
+CREATE TRIGGER service_owner_username AFTER INSERT ON service_owner_profiles FOR EACH ROW EXECUTE FUNCTION mesob_username_for_service();
+
+SELECT mesob_new_username('shop', user_id, business_name) FROM shop_owner_profiles ORDER BY created_at;
+SELECT mesob_new_username('service', user_id, business_name) FROM service_owner_profiles ORDER BY created_at;

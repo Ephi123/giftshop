@@ -5,6 +5,7 @@ import { ChartCard, RankedBars, barPath, niceTicks, useWidth, type BarRow } from
 import { readApiError } from "../components/form";
 import { analyticsRanges, isSalesAnalytics, type AnalyticsRange, type SalesAnalytics, type SalesPoint } from "../lib/analytics";
 import { HOLIDAY_WINDOW_DAYS, holidayNames } from "../lib/holidays";
+import SalesAudienceView from "./SalesAudience";
 
 // Admin → Sales: products sold per day, which holidays sell most, and which
 // categories sell most. One series per chart, so one colour and no legend.
@@ -104,8 +105,8 @@ export default function AdminSales() {
       <div className="admin-users-heading">
         <div>
           <p className="eyebrow">Sales dashboard</p>
-          <h2>What sells, and when</h2>
-          <p>Paid orders and orders placed to pay on delivery. Days are Addis Ababa days; money is in birr.</p>
+          <h2>Who buys what, where and when</h2>
+          <p>Paid orders and orders placed to pay on delivery. Days are Addis Ababa days; money is in birr. Every chart follows the period you choose.</p>
         </div>
         <div className="viz-ranges" role="group" aria-label="Time range">
           {analyticsRanges.map((option) => (
@@ -220,6 +221,7 @@ export default function AdminSales() {
               )}
             </ChartCard>
           </div>
+          {data.audience && <SalesAudienceView data={data.audience} period={rangeLabels[data.range]} />}
           <p className="viz-footnote">
             &ldquo;vs a usual week&rdquo; compares products sold per day in a holiday&apos;s week with the average day since the first sale ({count(data.sellingDays)} days); 2× means twice as many.
             Eid dates follow the expected moon dates and can differ by a day.

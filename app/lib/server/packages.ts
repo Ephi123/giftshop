@@ -4,6 +4,7 @@ import { packagePercentOff, percentOff, putOnSale, type ActiveSale } from "../ho
 import { packageLimits, type ShopPackage } from "../packages";
 import { isValidQuantity, unitField, soldByAmount, asSaleUnit, formatQuantity, quantityStep } from "../units";
 import { isPublicFileUrl } from "./storage";
+import { SHOP_MARKUP_SQL } from "./markups";
 
 // Loads packages with their products' current names, prices, steps and stock.
 
@@ -12,6 +13,8 @@ type Db = Pool | PoolClient;
 const packageSelect = `
   SELECT p.id::text AS id, p.name, p.description, p.image_url, p.tag, p.price::float8 AS price,
          p.allow_budget, p.is_active, p.sort_order, p.gift_fit,
+         -- A shop owner's package: customers pay Mesob's percent on top of the owner's price.
+         (CASE WHEN p.owner_id IS NULL THEN 1 ELSE ${SHOP_MARKUP_SQL} END)::float8 AS markup,
          (SELECT business_name FROM shop_owner_profiles WHERE user_id = p.owner_id) AS seller,
          (SELECT page_id::text FROM shop_owner_profiles WHERE user_id = p.owner_id) AS seller_id,
          (SELECT count(*) FROM order_items oi WHERE oi.package_id = p.id)::int AS order_count,
@@ -29,7 +32,8 @@ const packageSelect = `
 
 type RawLine = { productId: string; categoryId: string; name: string; quantity: number; unit: string; unitStep: number; price: number; active: boolean; stock: number; image: string | null };
 
-function mapPackage(row: Record<string, unknown>, sale: ActiveSale | null): ShopPackage {
+/** forCustomers: the price customers pay (an owner's package with Mesob's percent); otherwise the price as set. */
+function mapPackage(row: Record<string, unknown>, sale: ActiveSale | null, forCustomers = true): ShopPackage {
   const lines = (Array.isArray(row.items) ? row.items : []) as RawLine[];
   const items = lines.map((line) => putOnSale({
     productId: line.productId,
@@ -47,7 +51,7 @@ function mapPackage(row: Record<string, unknown>, sale: ActiveSale | null): Shop
     description: String(row.description || ""),
     image: String(row.image_url || "") || items[0]?.image || "",
     ...(typeof row.tag === "string" && row.tag ? { tag: row.tag } : {}),
-    price: Number(row.price),
+    price: forCustomers ? Math.round(Number(row.price) * Number(row.markup ?? 1) * 100) / 100 : Number(row.price),
     allowBudget: Boolean(row.allow_budget),
     active: Boolean(row.is_active),
     items,
@@ -57,7 +61,7 @@ function mapPackage(row: Record<string, unknown>, sale: ActiveSale | null): Shop
   }, packagePercentOff(sale, String(row.id)));
 }
 
-/** owner: only this shop owner's packages, or only Mesob's; left out: everyone's. */
+/** owner: only this shop owner's packages, or only Mesob's; left out: everyone's. admin: for editing, at the price as set. */
 export async function loadPackages(db: Db, options: { admin?: boolean; ids?: string[]; sale?: ActiveSale | null; owner?: string | "mesob" } = {}): Promise<ShopPackage[]> {
   const where: string[] = [];
   const params: unknown[] = [];
@@ -76,7 +80,7 @@ export async function loadPackages(db: Db, options: { admin?: boolean; ids?: str
      GROUP BY p.id ORDER BY p.owner_id IS NOT NULL, p.sort_order, p.created_at`,
     params,
   );
-  return result.rows.map((row) => mapPackage(row as Record<string, unknown>, options.sale ?? null));
+  return result.rows.map((row) => mapPackage(row as Record<string, unknown>, options.sale ?? null, !options.admin));
 }
 
 export type PackageInput = {

@@ -166,6 +166,9 @@ export default function ProfileMenu({ onNewReplies }: { onNewReplies?: (count: n
           {user.roles.includes("service_owner") && <a href="/service-owner">{t("My services")}</a>}
           {user.roles.includes("shop_owner") && <a href="/shop-owner">{t("My shop")}</a>}
           {user.roles.includes("customer") && <a href="/account/messages">{t("Gift messages")}</a>}
+          <a href="/account/saved">♡ {t("Saved")}</a>
+          <a href="/account/dates">🗓 {t("My dates")}</a>
+          <a href="/account/invite">🎁 {t("Invite friends")}</a>
           <a href="/dealer">{t("Earn as a dealer")}</a>
           {alerts === "default" && (
             <button type="button" className="profile-menu-alerts" onClick={() => void turnOnAlerts()}>

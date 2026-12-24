@@ -29,6 +29,7 @@ export function inGroup(order: ShopOrder, group: OrderGroup): boolean {
     case "pending": return waiting(order);
     case "open": return order.status !== "Delivered" && !cancelled(order);
     case "to_ship": return (order.status === "Placed" || order.status === "Processing") && !cancelled(order) && !waiting(order)
+      && !(order.paymentStatus === "paid" && (order.extraShippingDue ?? 0) > 0)
       && order.items.some((item) => !item.isService);
     default: return order.status === group && !cancelled(order) && !waiting(order);
   }
@@ -41,7 +42,7 @@ const paymentText = (order: ShopOrder) => order.paymentStatus === "paid" ? `Paid
 
 export function orderTotal(order: ShopOrder): number {
   return Math.round((order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), 0)
-    + (order.shippingFee ?? 0) + (order.serviceCharge ?? 0) + (order.paymentFee ?? 0) - (order.promo?.discount ?? 0)) * 100) / 100;
+    + (order.shippingFee ?? 0) + (order.serviceCharge ?? 0) + (order.rideFee ?? 0) + (order.keepsakeFee ?? 0) + (order.extraShippingPaid ?? 0) + (order.extraShippingDue ?? 0) + (order.paymentFee ?? 0) - (order.promo?.discount ?? 0)) * 100) / 100;
 }
 
 const choices = (options?: Record<string, string>) => Object.entries(options || {}).map(([name, value]) => `${name}: ${value}`).join(", ");

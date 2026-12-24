@@ -20,7 +20,7 @@ export default function ProductReviews({ productId, rating }: { productId: strin
   }, [productId, rating]);
   if (!rating || !reviews) return null;
   return (
-    <section className="product-reviews" aria-label={t("What buyers say")}>
+    <section className="product-reviews" id="reviews" aria-label={t("What buyers say")}>
       <h2>{t("What buyers say")} <RatingMark rating={rating} /></h2>
       <ReviewList reviews={reviews} />
     </section>

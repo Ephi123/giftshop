@@ -31,9 +31,9 @@ export default function SellersBrowser() {
   }, []);
 
   const all = sellers || [];
-  const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const words = search.trim().toLowerCase().split(/\s+/).map((word) => word.replace(/^@+/, "")).filter(Boolean);
   const shown = all.filter((seller) => {
-    const text = [seller.name, seller.type, amharic(seller.type), seller.about].join(" ").toLowerCase();
+    const text = [seller.name, seller.username ? `@${seller.username} ${seller.username}` : "", seller.type, amharic(seller.type), seller.about].join(" ").toLowerCase();
     return (!kind || seller.kind === kind) && words.every((word) => text.includes(word));
   });
   const chip = (value: typeof kind, label: string) => (
@@ -65,7 +65,7 @@ export default function SellersBrowser() {
             <label className="shop-search">
               <span className="visually-hidden">{t("Search shops and services")}</span>
               <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" /><path d="m13 13 4 4" /></svg>
-              <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("Search shops and services")} maxLength={60} enterKeyHint="search" />
+              <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("Search shops, services or @username")} maxLength={60} enterKeyHint="search" />
               {search && <button type="button" onClick={() => setSearch("")} aria-label={t("Clear search")}>×</button>}
             </label>
           </div>

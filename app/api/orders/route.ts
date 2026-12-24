@@ -3,6 +3,11 @@ import { promisify } from "node:util";
 import { NextResponse } from "next/server";
 import { requireRoles } from "../../lib/server/access";
 import { cityLimitOf, orderInCities } from "../../lib/server/adminCities";
+import { SHOP_MARKUP_SQL } from "../../lib/server/markups";
+import { addRide, loadOrderRides, loadRideOffers } from "../../lib/server/rides";
+import { isRideClass, rideClassNames, rideFare } from "../../lib/rides";
+import { keepsakeFee } from "../../lib/keepsake";
+import { loadKeepsakeTiers } from "../../lib/server/keepsake";
 import { canAdmin } from "../../lib/adminAccess";
 import { isGiftRecord } from "../../lib/gifts";
 import { formatGiftCode } from "../../lib/giftCode";
@@ -12,6 +17,7 @@ import { isPaymentMethod, paymentFee, paymentMethodNames } from "../../lib/payme
 import { pricingFor } from "../../lib/server/pricing";
 import {
   addOrderPlacedNotification,
+  afterOrderConfirmed,
   cancelPendingOrder,
   releaseStalePendingOrders,
   paymentOptions,
@@ -33,8 +39,7 @@ import { loadActiveSale } from "../../lib/server/holidaySale";
 import { isParcelSize, quoteShipping, type ShippingItem, type ShippingPoint, type ShippingRates } from "../../lib/shipping";
 import { checkBookingTime, ethiopiaTime, isUuid } from "../../lib/services";
 import { addBooking, loadBookableService, ratingPath, textAboutBooking } from "../../lib/server/services";
-import { loadShopFees, recordShopSales, soldProducts } from "../../lib/server/shopOwners";
-import { bagServiceCharge } from "../../lib/shopOwners";
+import { recordShopSales, soldProducts } from "../../lib/server/shopOwners";
 import { sellersForOrders } from "../../lib/server/trust";
 import { checkOrderPlace } from "../../lib/deliveryCities";
 import { loadDeliveryCities } from "../../lib/server/deliveryCities";
@@ -50,6 +55,10 @@ type OrderRequest = {
   packages?: unknown;
   delivery?: unknown;
   gift?: unknown;
+  /** Products bought for themselves, not as a gift. */
+  forSelf?: unknown;
+  /** A gift: text the recipient a link to confirm where to deliver it. */
+  notifyRecipient?: unknown;
   /** The shipping fee (birr) the customer saw; the order is refused if it changed. */
   shippingFee?: unknown;
   /** What the customer saw the gifts cost (birr); the order is refused if prices changed. */
@@ -58,6 +67,10 @@ type OrderRequest = {
   serviceCharge?: unknown;
   /** A booked service: { id, date, time, forSelf, textRecipient }. The products go to its place. */
   service?: unknown;
+  /** A ride to the booked service: { class, roundTrip, fare } (fare: the birr the customer saw). */
+  ride?: unknown;
+  /** The epoxy QR keepsake's charge the buyer saw (a gift with a message), to catch a changed price. */
+  keepsakeFee?: unknown;
   /** "payo" or "chapa"; without it, the first way this customer can pay. */
   paymentMethod?: unknown;
   /** The payment's fee (birr) the customer saw (Chapa in Ethiopia); the order is refused if it changed. */
@@ -305,7 +318,8 @@ export async function GET(request: Request) {
       `SELECT orders.id::text, orders.order_number, orders.status, orders.placed_at,
               orders.payment_status, orders.currency, orders.amount_due::float8 AS amount_due,
               orders.subtotal::float8 AS subtotal, orders.shipping_fee::float8 AS shipping_fee,
-              orders.service_charge::float8 AS service_charge,
+              orders.service_charge::float8 AS service_charge, orders.ride_fee::float8 AS ride_fee, orders.keepsake_fee::float8 AS keepsake_fee,
+              orders.extra_shipping_due::float8 AS extra_shipping_due, orders.extra_shipping_paid::float8 AS extra_shipping_paid, orders.extra_shipping_km::float8 AS extra_shipping_km,
               orders.payment_method, orders.payment_fee::float8 AS payment_fee,
               orders.sale_name, orders.sale_percent,
               orders.promo_code, orders.promo_percent, orders.promo_discount::float8 AS promo_discount,
@@ -500,7 +514,18 @@ export async function GET(request: Request) {
       ...(row.exchange_rate ? { exchangeRate: Number(row.exchange_rate) } : {}),
       ...(row.exchange_rate_date ? { exchangeRateDate: row.exchange_rate_date } : {}),
       ...(row.paid_at ? { paidAt: new Date(row.paid_at).toISOString() } : {}),
+      ...(Number(row.ride_fee) > 0 ? { rideFee: Number(row.ride_fee) } : {}),
+      ...(Number(row.keepsake_fee) > 0 ? { keepsakeFee: Number(row.keepsake_fee) } : {}),
+      ...(Number(row.extra_shipping_due) > 0 ? { extraShippingDue: Number(row.extra_shipping_due) } : {}),
+      ...(Number(row.extra_shipping_paid) > 0 ? { extraShippingPaid: Number(row.extra_shipping_paid) } : {}),
+      ...(row.extra_shipping_km != null ? { extraShippingKm: Number(row.extra_shipping_km) } : {}),
     }));
+    // Rides to booked services.
+    const rides = await loadOrderRides(orders.filter((order) => order.service).map((order) => order.id));
+    for (const order of orders) {
+      const ride = rides.get(order.id);
+      if (ride) order.ride = ride;
+    }
     return NextResponse.json(orders);
   } catch {
     return NextResponse.json({ error: "Orders could not be loaded." }, { status: 500 });
@@ -535,6 +560,11 @@ export async function POST(request: Request) {
   const packageRequests = parsePackages(body.packages);
   const serviceRequest = parseServiceRequest(body.service);
   if (serviceRequest === "invalid") return NextResponse.json({ error: "Choose the service again." }, { status: 400 });
+  // A ride comes only with a booked service.
+  const rideInput = body.ride && typeof body.ride === "object" ? body.ride as Record<string, unknown> : null;
+  if (rideInput && (!serviceRequest || !isRideClass(rideInput.class))) {
+    return NextResponse.json({ error: "A ride goes with a booked service. Choose the ride again." }, { status: 400 });
+  }
   // A service can be booked on its own: products with it are the customer's choice.
   const items = parseItems(body.items ?? [], Boolean(packageRequests?.length) || Boolean(serviceRequest));
   if (!items || !packageRequests || (!items.length && !packageRequests.length && !serviceRequest)) {
@@ -582,6 +612,13 @@ export async function POST(request: Request) {
   if (gift !== null && !isGiftRecord(gift)) {
     return NextResponse.json({ error: "The attached gift message is incomplete." }, { status: 400 });
   }
+  // Products bought for themselves: nobody else is texted, and a gift message makes no sense.
+  // (A service booked for themselves says so in body.service.)
+  const forSelf = !serviceRequest && body.forSelf === true;
+  if (forSelf && gift) {
+    return NextResponse.json({ error: "A gift message goes with a gift for someone else. Remove it, or choose “A gift for someone”." }, { status: 400 });
+  }
+  const notifyRecipient = body.notifyRecipient !== false;
   if (gift && gift.mediaData.length > Math.ceil(limits.giftMediaBytes * 1.37) + 200) {
     return NextResponse.json({ error: "The attached video or audio is larger than 2 MB." }, { status: 413 });
   }
@@ -757,7 +794,10 @@ export async function POST(request: Request) {
       }
       if (item.options.Size) {
         const size = await client.query<{ price: number | null; stock: number | null }>(
-          "SELECT price::float8 AS price, stock::float8 AS stock FROM product_size_options WHERE product_id = $1 AND name = $2 FOR UPDATE",
+          // A shop owner's choice price has Mesob's percent on it, like the product's price.
+          `SELECT round(options.price * CASE WHEN products.owner_id IS NULL THEN 1 ELSE ${SHOP_MARKUP_SQL} END, 2)::float8 AS price, options.stock::float8 AS stock
+             FROM product_size_options options JOIN products ON products.id = options.product_id
+            WHERE options.product_id = $1 AND options.name = $2 FOR UPDATE OF options`,
           [item.productId, item.options.Size],
         );
         if (!size.rowCount) {
@@ -797,8 +837,8 @@ export async function POST(request: Request) {
     // Mesob's service charge: worked out once from the bag's products and packages added up
     // (product bands), plus the booked service's own charge on its price (service bands).
     const chargeBase = Math.round((subtotalSum + packagesSum) * 100) / 100;
-    const productCharge = bagServiceCharge(chargeBase, await loadShopFees(client));
-    const serviceCharge = Math.round((productCharge + (service?.adminFee ?? 0)) * 100) / 100;
+    // Mesob earns through its percent on owners' prices now; no separate charge on the bag.
+    const serviceCharge = 0;
     if (typeof body.serviceCharge === "number" && Math.abs(body.serviceCharge - serviceCharge) > 0.004) {
       await client.query("ROLLBACK");
       return NextResponse.json({ error: `Mesob's service charge is now ${formatMoney(serviceCharge, "ETB")}. Check the new total and try again.` }, { status: 409 });
@@ -836,12 +876,30 @@ export async function POST(request: Request) {
         ? `The promo code now takes ${formatMoney(discount, "ETB")} off. Check the new total and try again.`
         : "The promo code no longer gives a discount. Check the new total and try again." }, { status: 409 });
     }
-    feeEtb = paymentFee(Math.round((subtotal - discount + serviceCharge + shipping.fee) * 100) / 100, method, payment.local, payment.chapaFeePercent);
+    // The ride's fare, at today's price for its class.
+    const rideOffer = rideInput ? (await loadRideOffers(client)).find((offer) => offer.class === rideInput.class) : undefined;
+    if (rideInput && !rideOffer) {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ error: `${isRideClass(rideInput.class) ? rideClassNames[rideInput.class] : "That"} rides aren't offered right now. Choose another, or none.` }, { status: 409 });
+    }
+    const roundTrip = rideInput?.roundTrip === true;
+    const rideFee = rideOffer ? rideFare(rideOffer.fare, roundTrip) : 0;
+    if (rideInput && typeof rideInput.fare === "number" && Math.abs(rideInput.fare - rideFee) > 0.004) {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ error: `The ride now costs ${formatMoney(rideFee, "ETB")}. Check the new total and try again.` }, { status: 409 });
+    }
+    // A gift with a message: Mesob sets its QR code in epoxy for the recipient, charged by the order's price.
+    const keepsakeCharge = gift ? keepsakeFee(subtotal, await loadKeepsakeTiers(client)) : 0;
+    if (typeof body.keepsakeFee === "number" && Math.abs(body.keepsakeFee - keepsakeCharge) > 0.004) {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ error: `The QR keepsake now costs ${formatMoney(keepsakeCharge, "ETB")}. Check the new total and try again.` }, { status: 409 });
+    }
+    feeEtb = paymentFee(Math.round((subtotal - discount + serviceCharge + shipping.fee + rideFee + keepsakeCharge) * 100) / 100, method, payment.local, payment.chapaFeePercent);
     if (typeof body.paymentFee === "number" && Math.abs(body.paymentFee - feeEtb) > 0.004) {
       await client.query("ROLLBACK");
       return NextResponse.json({ error: `Chapa's fee is now ${formatMoney(feeEtb, "ETB")}. Check the new total and try again.` }, { status: 409 });
     }
-    totalEtb = Math.round((subtotal - discount + serviceCharge + shipping.fee + feeEtb) * 100) / 100;
+    totalEtb = Math.round((subtotal - discount + serviceCharge + shipping.fee + rideFee + keepsakeCharge + feeEtb) * 100) / 100;
     if (payOnline && convertFromEtb(totalEtb, byChapa ? pricing : { currency: "ETB", etbPerUsd: null }) < chapaMinimum) {
       await client.query("ROLLBACK");
       return NextResponse.json({ error: `The smallest online payment is ${formatMoney(chapaMinimum, pricing.currency)}. Add another gift and try again.` }, { status: 400 });
@@ -849,12 +907,20 @@ export async function POST(request: Request) {
     orderId = randomUUID();
     giftId = gift ? randomUUID() : undefined;
     orderNumber = `MB-${Date.now().toString().slice(-8)}-${randomBytes(2).toString("hex").toUpperCase()}`;
+    // A gift without a gift message: its own code for the recipient's "confirm the location" link.
+    let recipientCode: string | null = null;
+    for (let attempt = 0; attempt < 5 && !forSelf && !gift && !serviceRequest && !recipientCode; attempt += 1) {
+      const candidate = newGiftCode();
+      const taken = await client.query("SELECT 1 FROM gifts WHERE message_code = $1 UNION ALL SELECT 1 FROM orders WHERE recipient_code = $1", [candidate]);
+      if (!taken.rowCount) recipientCode = candidate;
+    }
     await client.query(
       `INSERT INTO orders (id, customer_id, order_number, status, subtotal, currency, amount_due,
                            exchange_rate, exchange_rate_date, buyer_country, payment_status, shipping_fee, shipping_km,
                            sale_name, sale_percent, service_charge, payment_method, payment_fee,
-                           promo_code_id, promo_code, promo_percent, promo_discount, promo_owner_kind, promo_owner_id, dealer_id)
-       VALUES ($1, $2, $3, 'placed', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)`,
+                           promo_code_id, promo_code, promo_percent, promo_discount, promo_owner_kind, promo_owner_id, dealer_id, ride_fee, keepsake_fee,
+                           for_self, recipient_code, notify_recipient)
+       VALUES ($1, $2, $3, 'placed', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)`,
       [
         orderId, session.user.id, orderNumber, subtotal,
         byChapa ? pricing.currency : "ETB",
@@ -866,7 +932,8 @@ export async function POST(request: Request) {
         shipping.fee, shipping.km,
         orderSale?.name ?? null, orderSale?.percent ?? null, serviceCharge, method, feeEtb,
         codes.promo?.id ?? null, codes.promo?.code ?? null, codes.promo?.percent ?? null, discount,
-        codes.promo?.kind ?? null, codes.promo?.ownerUserId ?? null, codes.dealer?.userId ?? null,
+        codes.promo?.kind ?? null, codes.promo?.ownerUserId ?? null, codes.dealer?.userId ?? null, rideFee, keepsakeCharge,
+        forSelf || Boolean(serviceRequest?.forSelf), recipientCode, notifyRecipient,
       ],
     );
     await client.query(
@@ -911,6 +978,7 @@ export async function POST(request: Request) {
         startsAt: ethiopiaTime(serviceRequest.date, serviceRequest.time),
         forSelf: serviceRequest.forSelf, textRecipient: serviceRequest.textRecipient,
       });
+      if (rideOffer) await addRide(client, orderId, rideOffer, roundTrip);
     }
     // A package is one line priced per package, with its contents listed.
     for (const pkg of packages) {
@@ -933,7 +1001,7 @@ export async function POST(request: Request) {
     }
     // What each shop owner earns from it (their products, on their own or in packages).
     const sold = soldProducts(items, packages, products);
-    await recordShopSales(client, orderId, sold, chargeBase > 0 ? productCharge / chargeBase : 0);
+    await recordShopSales(client, orderId, sold, 0);
     // The dealer's share: of Mesob's charge, of Mesob's own products, and of each owner's items.
     if (codes.dealer) {
       const shopOwners = [...sold].flatMap(([productId, { amount }]) => {
@@ -968,7 +1036,7 @@ export async function POST(request: Request) {
       // A fresh code is checked first; 32^8 codes make a clash very unlikely.
       for (let attempt = 0; attempt < 5 && !giftCode; attempt += 1) {
         const candidate = newGiftCode();
-        const taken = await client.query("SELECT 1 FROM gifts WHERE message_code = $1", [candidate]);
+        const taken = await client.query("SELECT 1 FROM gifts WHERE message_code = $1 UNION ALL SELECT 1 FROM orders WHERE recipient_code = $1", [candidate]);
         if (!taken.rowCount) giftCode = candidate;
       }
       if (!giftCode) throw new Error("Could not create a gift message code.");
@@ -998,6 +1066,9 @@ export async function POST(request: Request) {
   } finally {
     client.release();
   }
+
+  // Pay on delivery: the order counts now, so the recipient and buyer are told at once.
+  if (!payOnline) await afterOrderConfirmed(orderId, origin);
 
   if (payOnline) {
     try {

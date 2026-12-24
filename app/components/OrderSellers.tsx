@@ -4,8 +4,9 @@ import { type FormEvent, useState } from "react";
 import { usePreferences } from "./Preferences";
 import { readApiError } from "./form";
 import { Stars } from "./ServiceRating";
+import { reviewPhoto } from "./reviewPhoto";
 import { sellerLink } from "../lib/sellers";
-import { reportReasons, trustLimits, type OrderSeller, type ReportReason } from "../lib/trust";
+import { reportReasons, reviewPhotoLimit, trustLimits, type OrderSeller, type ReportReason } from "../lib/trust";
 
 // On the customer's order: rate each shop owner's product once it is delivered, and report a
 // shop owner or the service's owner if something went wrong. Mesob answers every report.
@@ -14,6 +15,8 @@ function RateProduct({ orderId, product }: { orderId: string; product: OrderSell
   const { t } = usePreferences();
   const [stars, setStars] = useState(product.stars ?? 0);
   const [text, setText] = useState(product.text ?? "");
+  const [photos, setPhotos] = useState<string[]>(product.photos ?? []);
+  const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState(Boolean(product.stars));
   const [busy, setBusy] = useState(false);
@@ -26,7 +29,7 @@ function RateProduct({ orderId, product }: { orderId: string; product: OrderSell
     setBusy(true);
     try {
       const response = await fetch("/api/shop-ratings", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ orderId, productId: product.productId, stars, text }),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ orderId, productId: product.productId, stars, text, photos }),
       });
       if (!response.ok) throw new Error(await readApiError(response, "Your rating could not be saved. Please try again."));
       setSaved(true);
@@ -66,7 +69,30 @@ function RateProduct({ orderId, product }: { orderId: string; product: OrderSell
         <label className="field-label">{t("Say a few words (optional)")}
           <textarea value={text} onChange={(event) => setText(event.target.value)} maxLength={trustLimits.review} rows={2} />
         </label>
-        <small>{t("Customers see your stars, your words and your first name.")}</small>
+        <div className="review-photos-pick">
+          {photos.map((photo, index) => (
+            <span key={index} className="review-photo-thumb">
+              <img src={photo} alt={t("Your photo {number}", { number: index + 1 })} />
+              <button type="button" aria-label={t("Remove this photo")} onClick={() => setPhotos(photos.filter((_, at) => at !== index))}>×</button>
+            </span>
+          ))}
+          {photos.length < reviewPhotoLimit && (
+            <label className="review-photo-add">
+              <input type="file" accept="image/*" disabled={adding} onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (!file) return;
+                setAdding(true);
+                setError("");
+                void reviewPhoto(file).then((photo) => setPhotos((current) => [...current, photo].slice(0, reviewPhotoLimit)))
+                  .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "A photo isn't valid. Choose another one."))
+                  .finally(() => setAdding(false));
+              }} />
+              <span aria-hidden="true">📷</span> {adding ? t("Adding…") : t("Add a photo")}
+            </label>
+          )}
+        </div>
+        <small>{t("Customers see your stars, your words, your photos and your first name.")}</small>
         {error && <p className="form-error" role="alert">{t(error)}</p>}
         <div className="seller-actions">
           <button type="submit" className="button button-dark" disabled={busy}>{busy ? t("Saving…") : t("Send my rating")}</button>
@@ -146,13 +172,13 @@ export default function OrderSellers({ orderId, sellers, delivered, placed }: { 
     <section className="order-sellers" aria-label={t("Sellers in this order")}>
       {sellers.map((seller) => (
         <div className="order-seller" key={`${seller.kind}-${seller.ownerId}`}>
-          <p className="eyebrow">{seller.kind === "shop" ? t("Sold by {name}", { name: seller.businessName }) : t("Service by {name}", { name: seller.businessName })}</p>
+          <p className="eyebrow">{seller.mesob ? t("From Mesob") : seller.kind === "shop" ? t("Sold by {name}", { name: seller.businessName }) : t("Service by {name}", { name: seller.businessName })}</p>
           {seller.pageId && <a className="order-seller-link" href={sellerLink(seller.pageId)}>{t("See everything from {name}", { name: seller.businessName })} →</a>}
           {seller.kind === "shop" && delivered && seller.products.length > 0 && (
             <ul className="seller-rates">{seller.products.map((product) => <RateProduct key={product.productId} orderId={orderId} product={product} />)}</ul>
           )}
           {seller.kind === "shop" && !delivered && <small>{t("You can rate it once it is delivered.")}</small>}
-          <ReportSeller orderId={orderId} seller={seller} />
+          {!seller.mesob && <ReportSeller orderId={orderId} seller={seller} />}
         </div>
       ))}
     </section>

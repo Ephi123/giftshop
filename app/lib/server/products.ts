@@ -7,9 +7,10 @@ import { isParcelSize } from "../shipping";
 import { quantityStep, isSaleUnit, soldByAmount, asSaleUnit } from "../units";
 import { firstError, hasErrors, validateProduct } from "../validation";
 import { storePhotos } from "./storage";
+import { SHOP_MARKUP_SQL } from "./markups";
 
 export const productSelectQuery = `
-  SELECT p.id::text AS id, p.name, p.category_id::text AS category_id, categories.name AS category, p.price::float8 AS price,
+  SELECT p.id::text AS id, p.name, p.category_id::text AS category_id, categories.name AS category, p.price::float8 AS price, p.owner_price::float8 AS owner_price,
          p.description, p.background_color AS color, p.tag, p.animation, p.gift_fit, p.parcel,
          p.stock_quantity::float8 AS "stockQuantity", p.created_at AS "createdAt",
          p.sale_unit, p.unit_step::float8 AS unit_step,
@@ -41,15 +42,32 @@ export const productSelectQuery = `
              FROM product_size_options size_options
             WHERE size_options.product_id = p.id
          ), '[]'::json) AS sizes,
-         (SELECT json_object_agg(size_prices.name, size_prices.price::float8)
+         -- What customers pay for each choice: a shop owner's price has Mesob's percent on it.
+         (SELECT json_object_agg(size_prices.name, round(size_prices.price * CASE WHEN p.owner_id IS NULL THEN 1 ELSE ${SHOP_MARKUP_SQL} END, 2)::float8)
             FROM product_size_options size_prices
            WHERE size_prices.product_id = p.id AND size_prices.price IS NOT NULL) AS size_prices,
+         -- The owner's own choice prices, for their forms.
+         (SELECT json_object_agg(size_owner.name, size_owner.price::float8)
+            FROM product_size_options size_owner
+           WHERE size_owner.product_id = p.id AND size_owner.price IS NOT NULL) AS size_owner_prices,
          (SELECT json_object_agg(size_stock.name, size_stock.stock::float8)
             FROM product_size_options size_stock
            WHERE size_stock.product_id = p.id AND size_stock.stock IS NOT NULL) AS size_stock
     FROM products p
     JOIN categories ON categories.id = p.category_id
 `;
+
+/**
+ * A shop owner's product as they set it: their own price and choice prices, without Mesob's percent.
+ * ownerPrice: products.owner_price.
+ */
+export function mapOwnerProductRecord(row: Record<string, unknown>, ownerPrice: number): Product {
+  const product = { ...mapProductRecord(row), price: ownerPrice };
+  const own = row.size_owner_prices;
+  if (own && typeof own === "object") product.sizePrices = own as Record<string, number>;
+  else delete product.sizePrices;
+  return product;
+}
 
 export function mapProductRecord(row: Record<string, unknown>): Product {
   const images = Array.isArray(row.base_images)

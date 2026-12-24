@@ -7,6 +7,8 @@ import GiftQrCard from "../components/GiftQrCard";
 import OrderTracking from "../components/OrderTracking";
 import ProductMedia from "../components/ProductMedia";
 import OrderDetails from "../components/OrderDetails";
+import RideSummary from "../components/RideSummary";
+import { rideClassNames } from "../lib/rides";
 import SaleCard from "../components/SaleCard";
 import GiftMessages, { GiftRecording, GiftReplies } from "./GiftMessages";
 import { usePreferences } from "../components/Preferences";
@@ -33,6 +35,12 @@ import type { CustomerAccount, ShopOrder } from "../lib/shop";
 import { formatQuantity, lineTotal } from "../lib/units";
 import { notificationLink, notificationPlace } from "../lib/notificationLinks";
 import MesobLoader from "../components/MesobLoader";
+import AboutYou from "./AboutYou";
+import DatesToRemember from "./DatesToRemember";
+import SavedProducts from "./SavedProducts";
+import InviteFriends from "./InviteFriends";
+import ExtraShippingPay from "./ExtraShippingPay";
+import ReceivedGifts from "./ReceivedGifts";
 
 const orderStatuses = ["Placed", "Processing", "Shipped", "Delivered"] as const;
 const maxProfileSourceBytes = 10 * 1024 * 1024;
@@ -91,7 +99,7 @@ const paymentLabels: Record<string, string> = {
   unpaid: "Pay on delivery",
 };
 
-export default function AccountView({ view }: { view: "home" | "profile" | "security" | "orders" | "messages" | "notifications" }) {
+export default function AccountView({ view }: { view: "home" | "profile" | "security" | "orders" | "messages" | "notifications" | "dates" | "saved" | "invite" }) {
   const { data: session, status, update } = useSession();
   const { t, lang } = usePreferences();
   const dateLocale = lang === "am" ? "am-ET" : [];
@@ -769,14 +777,14 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
 
   return (
     <main className="portal-shell">
-      <SiteHeader active={view === "orders" || view === "messages" ? view : "account"} />
+      <SiteHeader active={view === "orders" || view === "messages" || view === "dates" || view === "saved" ? view : "account"} />
       {(() => {
         const open = detailsOrderId ? customerOrders.find((order) => order.id === detailsOrderId) : undefined;
         return open ? <OrderDetails order={open} money={(amount) => orderMoney(open, amount)} onClose={() => setDetailsOrderId("")} /> : null;
       })()}
       {customer && <SaleCard />}
       <section className="portal-hero">
-        <p className="eyebrow"><span className="eyebrow-mark">✳</span> {view === "home" ? t("Your little corner") : view === "profile" ? t("Profile settings") : view === "security" ? t("Account security") : view === "messages" ? t("Gift messages") : view === "notifications" ? t("Notifications") : t("Order tracking")}</p>
+        <p className="eyebrow"><span className="eyebrow-mark">✳</span> {view === "home" ? t("Your little corner") : view === "profile" ? t("Profile settings") : view === "security" ? t("Account security") : view === "messages" ? t("Gift messages") : view === "notifications" ? t("Notifications") : view === "dates" ? t("Dates to remember") : view === "saved" ? t("Saved for later") : view === "invite" ? t("Invite friends") : t("Order tracking")}</p>
         <h1>
           {view === "home"
             ? customer ? t("Hello, {name}.", { name: customer.name.split(" ")[0] }) : t("A little account,")
@@ -784,9 +792,12 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
               : view === "security" ? t("Your account, protected.")
                 : view === "messages" ? t("Words from")
                 : view === "notifications" ? t("What's new,")
+                : view === "dates" ? t("Days that")
+                : view === "saved" ? t("Little things")
+                : view === "invite" ? t("Share the love,")
                 : t("Your orders.")}
           <br />
-          <em>{view === "home" ? customer ? t("your orders.") : t("a lot of lovely.") : view === "messages" ? t("the ones you love.") : view === "notifications" ? t("all in one place.") : view === "orders" ? t("on their way.") : t("made personal.")}</em>
+          <em>{view === "home" ? customer ? t("your orders.") : t("a lot of lovely.") : view === "messages" ? t("the ones you love.") : view === "notifications" ? t("all in one place.") : view === "dates" ? t("matter to them.") : view === "saved" ? t("you loved.") : view === "invite" ? t("get a little back.") : view === "orders" ? t("on their way.") : t("made personal.")}</em>
         </h1>
         <p>
           {view === "home"
@@ -795,6 +806,9 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
               : view === "security" ? t("Manage your password and keep your account secure.")
                 : view === "messages" ? t("Listen to what they answered, and play your own message again.")
                 : view === "notifications" ? t("Every update from Mesob. Tap one to open what it's about.")
+                : view === "dates" ? t("Birthdays, anniversaries and holidays, with a reminder before each one.")
+                : view === "saved" ? t("The gifts you saved with ♡. Add one to your bag when the day comes.")
+                : view === "invite" ? t("Invite friends to Mesob: they save on their first gift, and you get a reward.")
                 : t("Follow each gift’s delivery progress.")}
         </p>
       </section>
@@ -837,6 +851,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
               </label>
               <SubmitButton busy={profileBusy || profileImageBusy} busyLabel={profileImageBusy ? t("Preparing picture…") : t("Saving…")}>{t("Save profile")}</SubmitButton>
             </form>
+            <AboutYou />
             {notificationEmails !== null && (
               <label className="word-card-active notification-email-toggle">
                 <input
@@ -1138,6 +1153,7 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                       {order.service.stars
                         ? <span><Stars count={order.service.stars} /> {order.service.ratingLink && <a href={order.service.ratingLink}>{t("Change it")}</a>}</span>
                         : order.service.ratingLink && <a className="button button-outline" href={order.service.ratingLink}>{t("Rate this service")} <span>★</span></a>}
+                      {order.ride && <RideSummary ride={order.ride} recipient={order.delivery?.recipientName.split(" ")[0]} />}
                     </section>
                   )}
                   {order.sellers && (
@@ -1207,6 +1223,24 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                       <b>{t("{percent}% off", { percent: order.sale.percent })}</b>
                     </div>
                   )}
+                  {order.rideFee !== undefined && order.ride && (
+                    <div className="customer-order-total customer-order-shipping">
+                      <span>{t("{class} ride", { class: t(rideClassNames[order.ride.class]) })}{order.ride.roundTrip ? ` · ${t("there and back")}` : ""}</span>
+                      <b>{formatMoney(convertFromEtb(order.rideFee, { currency: order.currency || "ETB", etbPerUsd: order.exchangeRate ?? null }), order.currency || "ETB")}</b>
+                    </div>
+                  )}
+                  {order.extraShippingPaid !== undefined && (
+                    <div className="customer-order-total customer-order-shipping">
+                      <span>{t("Extra shipping (new location)")}</span>
+                      <b>{formatMoney(order.extraShippingPaid, "ETB")}</b>
+                    </div>
+                  )}
+                  {order.keepsakeFee !== undefined && (
+                    <div className="customer-order-total customer-order-shipping">
+                      <span>{t("QR keepsake in epoxy")}</span>
+                      <b>{formatMoney(convertFromEtb(order.keepsakeFee, { currency: order.currency || "ETB", etbPerUsd: order.exchangeRate ?? null }), order.currency || "ETB")}</b>
+                    </div>
+                  )}
                   {order.serviceCharge !== undefined && (
                     <div className="customer-order-total customer-order-shipping">
                       <span>{t("Mesob service charge")}</span>
@@ -1233,8 +1267,9 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
                   )}
                   <div className="customer-order-total">
                     <span>{t("Order total")}{order.paymentStatus ? <small className={`payment-pill payment-${order.paymentStatus}`}>{t(paymentLabels[order.paymentStatus] || order.paymentStatus)}</small> : null}</span>
-                    <b>{formatMoney(order.amountDue ?? order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), (order.shippingFee ?? 0) + (order.serviceCharge ?? 0) + (order.paymentFee ?? 0) - (order.promo?.discount ?? 0)), order.currency || "ETB")}</b>
+                    <b>{formatMoney(order.amountDue ?? order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), (order.shippingFee ?? 0) + (order.serviceCharge ?? 0) + (order.rideFee ?? 0) + (order.keepsakeFee ?? 0) + (order.paymentFee ?? 0) - (order.promo?.discount ?? 0)), order.currency || "ETB")}</b>
                   </div>
+                  <ExtraShippingPay order={order} />
                   {order.currency === "USD" && order.exchangeRate && (
                     <p className="order-rate-note">{t("Charged in US dollars at the National Bank of Ethiopia rate of {rate} per USD{date}.", { rate: formatMoney(order.exchangeRate, "ETB"), date: order.exchangeRateDate ? ` (${order.exchangeRateDate})` : "" })}</p>
                   )}
@@ -1277,8 +1312,17 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
             </section>
           )}
         </section>
+      ) : view === "invite" && session?.user?.id ? (
+        <InviteFriends />
+      ) : view === "saved" ? (
+        <SavedProducts />
+      ) : view === "dates" && session?.user?.id ? (
+        <DatesToRemember />
       ) : view === "messages" && customer ? (
-        (ordersLoaded || !error) && <GiftMessages orders={ordersLoaded ? customerOrders : null} />
+        <>
+          <ReceivedGifts />
+          {(ordersLoaded || !error) && <GiftMessages orders={ordersLoaded ? customerOrders : null} />}
+        </>
       ) : view === "orders" || view === "messages" || view === "notifications" ? (
         <section className="orders-empty">
           <span>♡</span>
@@ -1287,6 +1331,18 @@ export default function AccountView({ view }: { view: "home" | "profile" | "secu
             ? t("Complete phone verification to view your order history and delivery updates.")
             : t("Sign in with the account you used to place your order.")}</p>
           <a className="button button-dark" href={view === "messages" ? "/account?return=/account/messages" : view === "notifications" ? "/account?return=/account/notifications" : "/account"}>{session?.user?.id ? t("Verify phone") : t("Sign in")} <span>↗</span></a>
+        </section>
+      ) : view === "invite" ? (
+        <section className="orders-empty">
+          <h3>{t("Sign in to invite friends.")}</h3>
+          <p>{t("Your friends save on their first gift, and you get a reward.")}</p>
+          <a className="button button-dark" href="/account?return=/account/invite">{t("Sign in")} <span>↗</span></a>
+        </section>
+      ) : view === "dates" ? (
+        <section className="orders-empty">
+          <h3>{t("Sign in to keep your dates.")}</h3>
+          <p>{t("We'll remind you of birthdays and holidays before they come.")}</p>
+          <a className="button button-dark" href="/account?return=/account/dates">{t("Sign in")} <span>↗</span></a>
         </section>
       ) : view !== "home" && !session?.user?.id ? (
         <section className="orders-empty">

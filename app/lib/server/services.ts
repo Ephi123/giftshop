@@ -4,8 +4,9 @@ import { formatGiftCode } from "../giftCode";
 import { publicSiteUrl } from "../giftLink";
 import { salePrice } from "../holidaySale";
 import { bookingTime, type OwnerService, type Service, type ServiceForReview, type ServiceInput, type ServiceRating } from "../services";
-import { bagServiceCharge, defaultShopFees, type ShopFees } from "../shopOwners";
+import { defaultShopFees, type ShopFees } from "../shopOwners";
 import { getDb } from "./db";
+import { SERVICE_MARKUP_SQL } from "./markups";
 import { placeInCities } from "./adminCities";
 import { newGiftCode } from "./giftCode";
 import { sendSms } from "./sms";
@@ -22,17 +23,27 @@ type ServiceRow = {
   includes: { id: string; name: string }[] | null; product_ids: string[]; business_name: string; page_id: string; service_type: string;
   is_active: boolean; hidden_by_admin: boolean; approved: boolean; review_note: string | null; updated_at: Date;
   sale: { name: string; nameAm: string; percent: number; endsOn: string } | null;
+  /** Mesob's percent on services. */
+  markup?: number;
   rating: { average: number; count: number } | null;
 };
 
 /** A service a customer can book now, with who to tell about it and how the price is shared. */
 export type BookableService = Service & { ownerId: string; ownerPhone: string; ownerShare: number; adminFee: number };
 
-function priceFor(row: ServiceRow): { price: number; regularPrice?: number } {
-  // Customers see the owner's price (after their sale); Mesob's charge is added at checkout.
+/** What the owner gets: their price, after their own sale. */
+function ownerPriceOf(row: ServiceRow): number {
   const usual = Number(row.price);
-  if (!row.sale) return { price: usual };
-  return { price: salePrice(usual, row.sale.percent), regularPrice: usual };
+  return row.sale ? salePrice(usual, row.sale.percent) : usual;
+}
+
+function priceFor(row: ServiceRow): { price: number; regularPrice?: number } {
+  // Customers see the owner's price (after their sale) with Mesob's percent on it; Mesob's charge is
+  // added at checkout.
+  const factor = 1 + Number(row.markup ?? 0) / 100;
+  const marked = (amount: number) => Math.round(amount * factor * 100) / 100;
+  if (!row.sale) return { price: marked(Number(row.price)) };
+  return { price: marked(ownerPriceOf(row)), regularPrice: marked(Number(row.price)) };
 }
 
 const toService = (row: ServiceRow): Service => ({
@@ -62,7 +73,8 @@ const columns = (images: string) => `services.id::text, services.name, services.
       AND (sales.service_ids = '{}' OR services.id = ANY(sales.service_ids))) AS sale,
   (SELECT json_build_object('average', round(avg(rated.stars), 1), 'count', count(*)) FROM service_bookings rated
     WHERE rated.service_id = services.id AND rated.stars IS NOT NULL AND NOT rated.review_hidden HAVING count(*) > 0) AS rating,
-  owners.business_name, owners.page_id::text, owners.service_type`;
+  owners.business_name, owners.page_id::text, owners.service_type,
+  ((${SERVICE_MARKUP_SQL} - 1) * 100)::float8 AS markup`;
 
 const bookable = `services.removed_at IS NULL AND services.is_active AND NOT services.hidden_by_admin AND services.approved_at IS NOT NULL
   AND owners.active AND owners.documents_status = 'approved' AND users.account_status = 'active'
@@ -91,8 +103,9 @@ export async function loadBookableService(id: string, db: Db = getDb()): Promise
   const row = result.rows[0];
   if (!row) return null;
   const service = toService(row);
-  // The owner gets the price customers see; Mesob's charge on it comes from the service bands.
-  return { ...service, ownerId: row.owner_id, ownerPhone: row.phone || "", ownerShare: service.price, adminFee: bagServiceCharge(service.price, await loadServiceFees(db)) };
+  // The owner gets their own price (after their sale); customers pay Mesob's percent on top, and
+  // Mesob earns its percent; there's no separate charge on the service.
+  return { ...service, ownerId: row.owner_id, ownerPhone: row.phone || "", ownerShare: ownerPriceOf(row), adminFee: 0 };
 }
 
 /** All of an owner's services, with every photo (they edit them). */

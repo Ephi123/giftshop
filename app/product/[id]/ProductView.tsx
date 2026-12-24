@@ -23,6 +23,8 @@ import { ProductStockLimitError, priceFor, stockFor } from "../../lib/shop";
 import type { Product } from "../../lib/shop";
 import { useT } from "../../components/Preferences";
 import { formatQuantity, lineTotal, quantityStep, roundQuantity, soldByAmount, presetsFor, priceUnitLabel } from "../../lib/units";
+import SiteFooter from "../../components/SiteFooter";
+import WishlistButton from "../../components/WishlistButton";
 
 // Bag badge: pieces count one each; a weighed line (e.g. 2.5 kg) counts as one.
 function bagItemCount(lines: { quantity: number }[]): number {
@@ -274,6 +276,7 @@ export default function ProductView() {
               <button type="button" aria-label={byKg ? t("More") : t("Increase quantity")} disabled={stockQuantity <= 0 || quantity >= maxQuantity - 1e-9} onClick={() => setQuantity((current) => roundQuantity(Math.min(maxQuantity, current + step)))}>+</button>
             </div>
             <button type="button" className="button button-dark detail-add-button" disabled={stockQuantity <= 0} onClick={addToBag}>{stockQuantity <= 0 ? t("Sold out") : t("Add to bag")} <span>↗</span></button>
+            <WishlistButton productId={product.id} name={t(product.name)} large />
             <ShareButton kind="product" id={product.id} name={t(product.name)} price={`${price(unitPrice)}${priceUnitLabel(product) ? ` ${t(priceUnitLabel(product))}` : ""}`} color={selectedOptions.Color} />
           </div>
           {notice && <div className="detail-notice" role="status">{notice}<a href="/?bag=1">{t("View bag")} →</a></div>}
@@ -296,7 +299,7 @@ export default function ProductView() {
         <a href="/#story">{t("Add a personal video or voice note")} <span>↗</span></a>
       </section>
 
-      {product.seller && <ProductReviews productId={product.id} rating={product.rating} />}
+      <ProductReviews productId={product.id} rating={product.rating} />
       <section className="related-section">
         <div className="related-heading">
           <div><p className="eyebrow">{t("A few more lovely things")}</p><h2>{t("More to make them")} <em>{t("smile.")}</em></h2></div>
@@ -314,13 +317,7 @@ export default function ProductView() {
         </div>
       </section>
 
-      <footer className="detail-footer">
-        <a className="wordmark" href="/">
-          <span className="brand-en">Mesob</span><span className="brand-am" lang="am">መሶብ</span>
-        </a>
-        <span>{t("Good things, thoughtfully gathered.")}</span>
-        <a href="/#shop">{t("Back to all gifts")} ↑</a>
-      </footer>
+      <SiteFooter extra={<a href="/#shop">{t("Back to all gifts")} ↑</a>} />
 
       {zoomOpen && (
         <div className="image-zoom-backdrop" onMouseDown={(event) => {

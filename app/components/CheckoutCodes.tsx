@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { type DealerCheck, normalizeCode, type PromoCheck } from "../lib/dealers";
 import { readApiError } from "./form";
 import { saveDealerCode, savedDealerCode } from "./dealerRef";
+import { forgetInvite, savedInviteCode } from "./inviteRef";
 import { usePreferences } from "./Preferences";
 
 // Checkout's codes: a promo code (a percent off: Mesob's on the whole bag, a shop's or service's
@@ -32,6 +33,19 @@ export default function CheckoutCodes({ promo, onPromo, discount, dealer, onDeal
       .then(async (response) => {
         if (response.ok) onDealer(await response.json() as DealerCheck);
         else if (response.status === 404) saveDealerCode("");
+      })
+      .catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // A friend's invite link: its code is applied by itself (a first order only; otherwise forgotten).
+  useEffect(() => {
+    const code = savedInviteCode();
+    if (!code || promo) return;
+    fetch(`/api/codes?promo=${encodeURIComponent(code)}`, { cache: "no-store" })
+      .then(async (response) => {
+        if (response.ok) onPromo(await response.json() as PromoCheck);
+        else if (response.status === 404 || response.status === 409) forgetInvite();
       })
       .catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -3,6 +3,10 @@ import { requireRoles } from "../../../../../lib/server/access";
 import { phoneCodeMatches } from "../../../../../lib/server/accounts";
 import { getDb } from "../../../../../lib/server/db";
 import { sendSms } from "../../../../../lib/server/sms";
+import { sendNotificationTelegrams, sendTelegramToPhone } from "../../../../../lib/server/notificationTelegram";
+import { arrivalMessage } from "../../../../../lib/server/giftArrival";
+import { rewardReferrer } from "../../../../../lib/server/referrals";
+import { sendNotificationEmails } from "../../../../../lib/server/notificationEmails";
 import { validateOtp } from "../../../../../lib/validation";
 
 export async function POST(
@@ -38,11 +42,15 @@ export async function POST(
       status: string; customer_id: string; order_number: string;
       sender_phone: string | null; recipient_name: string; recipient_phone: string; gift_id: string | null;
       business_name: string | null; owner_id: string | null; service_name: string | null;
+      message_code: string | null; media_type: string | null; has_song: boolean; has_note: boolean;
+      for_self: boolean; recipient_code: string | null;
     }>(
       `SELECT orders.status, orders.customer_id::text, orders.order_number,
               senders.phone_e164 AS sender_phone, deliveries.recipient_name,
               deliveries.phone AS recipient_phone, gifts.id::text AS gift_id,
-              bookings.business_name, bookings.owner_id::text, bookings.service_name
+              bookings.business_name, bookings.owner_id::text, bookings.service_name,
+              gifts.message_code, gifts.media_type::text, gifts.music_card_id IS NOT NULL AS has_song,
+              COALESCE(gifts.note, '') <> '' AS has_note, orders.for_self, orders.recipient_code
          FROM orders
          JOIN delivery_profiles profiles ON profiles.user_id = orders.delivery_person_id
          JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
@@ -121,13 +129,17 @@ export async function POST(
           : `Mesob: your gift (order ${current.order_number}) was delivered to ${current.recipient_name} and confirmed by them.`,
       ));
     }
-    // At a service the QR card is handed over later, with the flower.
-    if (current.gift_id && !current.business_name) {
-      messages.push(sendSms(
-        current.recipient_phone,
-        `Mesob: your gift has arrived! Scan the QR code on the parcel, or open ${origin}/gift/${current.gift_id}. We'll text you a code to open the message.`,
-      ));
+    // The recipient: what is waiting for them, and where to find out who sent it. Not when it was
+    // for the buyer themselves; at a service the QR card is handed over later, with the flower.
+    const arrival = current.for_self || current.business_name ? null : arrivalMessage(current, origin);
+    if (arrival) {
+      messages.push(sendSms(current.recipient_phone, arrival.sms));
+      messages.push(sendTelegramToPhone(current.recipient_phone, arrival.telegram, arrival.button, arrival.path).catch(() => false));
     }
+    // Paid on delivery with a friend's invite code: the inviter's reward now.
+    await rewardReferrer(id).catch(() => false);
+    void sendNotificationEmails().catch(() => undefined);
+    void sendNotificationTelegrams().catch(() => undefined);
     const results = await Promise.allSettled(messages);
     const smsFailed = results.some((result) => result.status === "rejected");
     return NextResponse.json({ delivered: true, smsFailed });

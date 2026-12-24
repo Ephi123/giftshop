@@ -15,7 +15,7 @@ export function SellerPhoto({ name, photo }: { name: string; photo: string | nul
   );
 }
 
-type Shown = Pick<Seller, "kind" | "name" | "type" | "about" | "photo" | "cover"> & Partial<Pick<Seller, "rating" | "items">>;
+type Shown = Pick<Seller, "kind" | "name" | "type" | "about" | "photo" | "cover"> & Partial<Pick<Seller, "rating" | "items" | "username">>;
 
 /** The top of a seller's page: background, picture, name and description. */
 export function SellerHeader({ seller, preview = false }: { seller: Shown; preview?: boolean }) {
@@ -28,6 +28,7 @@ export function SellerHeader({ seller, preview = false }: { seller: Shown; previ
         <SellerPhoto name={seller.name} photo={seller.photo} />
         <div>
           <Name>{seller.name}</Name>
+          {seller.username && <p className="seller-username">@{seller.username}</p>}
           <p>
             <span>{seller.kind === "service" ? serviceTypeIcon(seller.type) : "🛍"} {t(seller.type)}</span>
             {seller.rating && <RatingMark rating={seller.rating} />}
@@ -49,11 +50,12 @@ function itemCount(kind: Seller["kind"], count: number, t: (text: string, values
 export function SellerCard({ seller }: { seller: Seller }) {
   const { t } = usePreferences();
   return (
-    <a className="seller-card" href={sellerLink(seller.id)}>
+    <a className="seller-card" href={sellerLink(seller.id, seller.username)}>
       <div className="seller-cover">{seller.cover && <img src={seller.cover} alt="" loading="lazy" />}</div>
       <SellerPhoto name={seller.name} photo={seller.photo} />
       <div className="seller-card-body">
         <h3>{seller.name}</h3>
+        {seller.username && <span className="seller-username">@{seller.username}</span>}
         <p>{t(seller.type)} · {itemCount(seller.kind, seller.items, t)}</p>
         {seller.rating && <RatingMark rating={seller.rating} />}
         {seller.about && <small>{seller.about}</small>}

@@ -8,6 +8,9 @@ import { loadPackages } from "./packages";
 import { mapProductForShop, productSelectQuery } from "./products";
 import { listServices } from "./services";
 import { isPublicFileUrl, storePhoto } from "./storage";
+import { changeUsername, ownUsername, resetUsername } from "./usernames";
+import { isUuid } from "../services";
+import { looksLikeUsername, normalizeUsername } from "../usernames";
 
 // The public pages of shops and service businesses. A person with both kinds has two pages.
 
@@ -20,6 +23,7 @@ const open = (role: string) => `owners.active AND owners.documents_status = 'app
 const sellersQuery = `
   SELECT owners.page_id::text AS id, 'shop' AS kind, owners.business_name AS name, categories.name AS type,
          owners.page_about AS about, owners.page_photo AS photo, owners.page_cover AS cover, owners.user_id::text AS owner_id,
+         (SELECT username FROM seller_usernames names WHERE names.kind = 'shop' AND names.user_id = owners.user_id) AS username,
          (SELECT count(*) FROM products WHERE products.owner_id = owners.user_id AND products.is_active AND products.stock_quantity > 0)::int AS items,
          (SELECT json_build_object('average', round(avg(stars), 1)::float8, 'count', count(*)) FROM shop_ratings
            WHERE shop_ratings.owner_id = owners.user_id AND NOT hidden HAVING count(*) > 0) AS rating
@@ -30,6 +34,7 @@ const sellersQuery = `
   UNION ALL
   SELECT owners.page_id::text, 'service', owners.business_name, owners.service_type,
          owners.page_about, owners.page_photo, owners.page_cover, owners.user_id::text,
+         (SELECT username FROM seller_usernames names WHERE names.kind = 'service' AND names.user_id = owners.user_id),
          (SELECT count(*) FROM services WHERE services.owner_id = owners.user_id AND services.removed_at IS NULL AND services.is_active
              AND NOT services.hidden_by_admin AND services.approved_at IS NOT NULL)::int,
          (SELECT json_build_object('average', round(avg(stars), 1)::float8, 'count', count(*)) FROM service_bookings
@@ -52,8 +57,12 @@ export async function listSellers(): Promise<Seller[]> {
   return result.rows.map(toSeller);
 }
 
+/** By the page's id, or by its @username. */
 async function findSeller(id: string): Promise<SellerRow | null> {
-  const result = await getDb().query<SellerRow>(`SELECT * FROM (${sellersQuery}) sellers WHERE id = $1`, [id.toLowerCase()]);
+  const key = normalizeUsername(decodeURIComponent(id));
+  const byId = isUuid(key);
+  if (!byId && !looksLikeUsername(key)) return null;
+  const result = await getDb().query<SellerRow>(`SELECT * FROM (${sellersQuery}) sellers WHERE ${byId ? "id" : "username"} = $1`, [key]);
   return result.rows[0] ?? null;
 }
 
@@ -91,14 +100,17 @@ export async function loadSellerDetails(id: string): Promise<SellerDetails | nul
 }
 
 /** The owner's own page, with its address. */
-export async function loadOwnPage(ownerId: string, kind: SellerKind): Promise<(SellerPage & { id: string; name: string; type: string }) | null> {
+export async function loadOwnPage(ownerId: string, kind: SellerKind): Promise<(SellerPage & { id: string; name: string; type: string; username: string | null; usernameChangeAfter: string | null }) | null> {
   const type = kind === "shop" ? "(SELECT name FROM categories WHERE categories.id = category_id)" : "service_type";
   const result = await getDb().query<SellerPage & { id: string; name: string; type: string }>(
     `SELECT page_id::text AS id, business_name AS name, ${type} AS type, page_about AS about, page_photo AS photo, page_cover AS cover
        FROM ${tableOf(kind)} WHERE user_id = $1`,
     [ownerId],
   );
-  return result.rows[0] ?? null;
+  const page = result.rows[0];
+  if (!page) return null;
+  const name = await ownUsername(kind, ownerId);
+  return { ...page, username: name.username, usernameChangeAfter: name.changeAfter };
 }
 
 /** GET for an owner's own page (shops and services answer the same). */
@@ -117,11 +129,16 @@ export async function saveOwnPage(request: Request, ownerId: string, kind: Selle
   const checked = checkSellerPage(await request.json().catch(() => null));
   if ("error" in checked) return NextResponse.json({ error: checked.error }, { status: 400 });
   const { about, photo, cover } = checked.page;
+  const typedUsername = checked.username;
   // New photos, or ones of ours sent back; never a link to another website, which could change later.
   if ([photo, cover].some((picture) => picture && !picture.startsWith("data:") && !isPublicFileUrl(picture))) {
     return NextResponse.json({ error: "One of the photos can't be used. Add it again." }, { status: 400 });
   }
   try {
+    if (typedUsername !== undefined) {
+      const refused = await changeUsername(kind, ownerId, typedUsername);
+      if (refused) return NextResponse.json({ error: refused.error }, { status: refused.status });
+    }
     await getDb().query(
       `UPDATE ${tableOf(kind)} SET page_about = $2, page_photo = $3, page_cover = $4 WHERE user_id = $1`,
       [ownerId, about, photo && await storePhoto(photo, "profiles"), cover && await storePhoto(cover, "profiles")],
@@ -140,9 +157,10 @@ export async function clearSellerPage(ownerId: string, kind: SellerKind): Promis
   );
   if (!result.rowCount) return false;
   const where = kind === "shop" ? "My shop" : "My services";
+  const username = await resetUsername(kind, ownerId);
   await getDb().query(
     "INSERT INTO user_notifications (recipient_user_id, event_type, message) VALUES ($1, $2, $3)",
-    [ownerId, kind === "shop" ? "shop_page_cleared" : "service_page_cleared", `Mesob removed the pictures and description from your page. Add others in ${where} → My page.`],
+    [ownerId, kind === "shop" ? "shop_page_cleared" : "service_page_cleared", `Mesob removed the pictures and description from your page${username ? ` and set your username back to @${username}` : ""}. Add others in ${where} → My page.`],
   );
   return true;
 }

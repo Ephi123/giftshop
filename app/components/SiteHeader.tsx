@@ -6,8 +6,9 @@ import { useSession } from "next-auth/react";
 import ProfileMenu from "./ProfileMenu";
 import { PreferenceToggles, useT } from "./Preferences";
 import { ServicesDrawerLinks, ServicesNavLink } from "./ServicesMenu";
+import SavedLink from "./SavedLink";
 
-type Section = "shop" | "services" | "sellers" | "service-owner" | "shop-owner" | "story" | "orders" | "messages" | "delivery" | "admin" | "account" | "product" | "help";
+type Section = "shop" | "services" | "sellers" | "service-owner" | "shop-owner" | "story" | "orders" | "messages" | "dates" | "saved" | "delivery" | "admin" | "account" | "product" | "help";
 
 type SiteHeaderProps = {
   active?: Section;
@@ -115,6 +116,7 @@ export default function SiteHeader({ active, bagCount, onOpenBag, onAddMessage }
             </button>
             <PreferenceToggles />
             <ProfileMenu onNewReplies={setNewReplies} />
+            <SavedLink />
             <button type="button" className="nav-bag" onClick={openBag} aria-label={bagCount !== undefined ? t("Open bag, {count} items", { count: bagCount }) : t("Open bag")}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-1.2 12H6.2L5 8Z" /><path d="M9 8V6a3 3 0 0 1 6 0v2" /></svg>
               {bagCount !== undefined && bagCount > 0 && <span className="nav-bag-count">{bagCount > 99 ? "99+" : bagCount}</span>}

@@ -45,10 +45,22 @@ export default function PackagesSection({ products, onAdd }: Props) {
         </div>
       </div>
 
-      {packages.length > 0 && (
+      {packages.length > 0 ? (
         <div className="package-grid">
           {packages.map((pkg) => <PackageCard key={pkg.id} pkg={pkg} onAdd={onAdd} />)}
         </div>
+      ) : (
+        // No ready-made packages yet: an invitation to mix one, with a peek at what can go in it.
+        <button type="button" className="package-invite" onClick={() => setBuilding(true)}>
+          <span className="package-invite-pictures" aria-hidden="true">
+            {products.filter((product, index, all) => product.image && all.findIndex((other) => other.image === product.image) === index).slice(0, 4).map((product) => <img key={product.id} src={product.image} alt="" loading="lazy" />)}
+          </span>
+          <span className="package-invite-text">
+            <b>{t("Mix your own little basket")}</b>
+            <small>{t("Pick a few things they love, give it a name like “For Mom”, and we pack it together with your message.")}</small>
+            <em>🧺 {t("Start mixing")} →</em>
+          </span>
+        </button>
       )}
 
       {building && <PackageBuilder products={products} onAdd={(entry) => { onAdd(entry); setBuilding(false); }} onClose={() => setBuilding(false)} />}

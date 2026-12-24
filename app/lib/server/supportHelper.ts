@@ -61,7 +61,7 @@ type OrderRow = {
 async function recentOrders(userId: string) {
   const result = await getDb().query<OrderRow>(
     `SELECT orders.order_number, orders.status::text AS status, orders.payment_status, orders.payment_method, orders.placed_at,
-            (orders.subtotal - orders.promo_discount + orders.shipping_fee + orders.service_charge + orders.payment_fee)::text AS total,
+            (orders.subtotal - orders.promo_discount + orders.shipping_fee + orders.service_charge + orders.ride_fee + orders.keepsake_fee + orders.extra_shipping_paid + orders.extra_shipping_due + orders.payment_fee)::text AS total,
             orders.currency, orders.amount_due::text AS amount_due, deliveries.city,
             orders.delivery_accepted_at IS NOT NULL AS delivery_person, orders.driver_nearby_at IS NOT NULL AS nearby,
             orders.driver_arrived_at IS NOT NULL AS arrived,

@@ -97,7 +97,7 @@ export default function DealersAdmin({ onCount }: { onCount?: () => void }) {
         <h2>What a dealer earns from each order</h2>
         <p className="support-note">People apply on the &ldquo;Earn as a dealer&rdquo; page. Once approved, their share links carry their code; orders with it give them these percents, plus the share each shop or service owner chose for their own items (taken from what that owner earns). Their own orders never count.</p>
         <form className="dealer-settings" onSubmit={(event) => void saveSettings(event)} noValidate>
-          <label className="field-label">Share of Mesob&rsquo;s service charge
+          <label className="field-label" hidden>Share of Mesob&rsquo;s service charge
             <span className="percent-input"><input type="number" min={dealerLimits.servicePercent.min} max={dealerLimits.servicePercent.max} step="0.5" value={servicePercent} onChange={(event) => setServicePercent(event.target.value)} /> %</span>
           </label>
           <label className="field-label">Share of Mesob&rsquo;s own products&rsquo; price

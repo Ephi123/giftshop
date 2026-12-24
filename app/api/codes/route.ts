@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { normalizeCode } from "../../lib/dealers";
 import { requireAuthenticatedSession } from "../../lib/server/access";
-import { ensureSchema } from "../../lib/server/db";
+import { ensureSchema, getDb } from "../../lib/server/db";
+import { referralRefusal } from "../../lib/server/referrals";
 import { checkDealerCode, findPromo, promoForCheckout } from "../../lib/server/dealers";
 import { mayUseAi } from "../../lib/server/gemini";
 
@@ -25,7 +26,10 @@ export async function GET(request: Request) {
     await ensureSchema();
     if (promo) {
       const found = await findPromo(promo);
-      return "error" in found ? NextResponse.json({ error: found.error }, { status: 404 }) : NextResponse.json(promoForCheckout(found), noStore);
+      if ("error" in found) return NextResponse.json({ error: found.error }, { status: 404 });
+      const refused = await referralRefusal(getDb(), found, access.session.user.id);
+      if (refused) return NextResponse.json({ error: refused }, { status: 409 });
+      return NextResponse.json(promoForCheckout(found), noStore);
     }
     const found = await checkDealerCode(dealer);
     return found ? NextResponse.json(found, noStore) : NextResponse.json({ error: "That dealer code doesn't work. Check it, or leave it empty." }, { status: 404 });

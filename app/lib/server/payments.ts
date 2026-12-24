@@ -11,6 +11,10 @@ import { addBookingNotification, textAboutBooking } from "./services";
 import { addShopSaleNotifications } from "./shopOwners";
 import { bookingTime } from "../services";
 import { sendSms } from "./sms";
+import { markExtraShippingPaid } from "./extraShipping";
+import { sendNotificationEmails } from "./notificationEmails";
+import { sendNotificationTelegrams, sendTelegramToPhone } from "./notificationTelegram";
+import { rewardReferrer } from "./referrals";
 
 // Unpaid online orders hold their stock this long, then are cancelled.
 const pendingLifetimeMinutes = 120;
@@ -133,7 +137,7 @@ type OrderForPayment = {
 export async function startOrderPayment(orderId: string, pricing: Pricing, origin: string): Promise<{ method: PaymentMethod; checkoutUrl: string }> {
   const result = await getDb().query<OrderForPayment>(
     `SELECT orders.id::text, orders.order_number, orders.payment_method,
-            (orders.subtotal - orders.promo_discount + orders.service_charge + orders.shipping_fee + orders.payment_fee)::text AS total, orders.payment_status,
+            (orders.subtotal - orders.promo_discount + orders.service_charge + orders.shipping_fee + orders.ride_fee + orders.keepsake_fee + orders.payment_fee)::text AS total, orders.payment_status,
             users.display_name, profiles.email, profiles.phone_e164
        FROM orders
        JOIN app_users users ON users.id = orders.customer_id
@@ -267,6 +271,9 @@ export async function confirmChapaPayment(txRef: string, origin: string): Promis
  * refunds it or places the order again.
  */
 async function markAttemptPaid(txRef: string, reference: string | null, origin: string): Promise<"paid" | "failed"> {
+  // Extra shipping on an order already paid: counted on its own, the order stays as it is.
+  const purpose = (await getDb().query<{ purpose: string }>("SELECT purpose FROM payment_attempts WHERE tx_ref = $1", [txRef])).rows[0]?.purpose;
+  if (purpose === "extra_shipping") return markExtraShippingPaid(txRef, reference);
   const client = await getDb().connect();
   let newlyPaid = false;
   let orderId = "";
@@ -311,9 +318,12 @@ async function markAttemptPaid(txRef: string, reference: string | null, origin: 
   } finally {
     client.release();
   }
-  // A booked service: the owner and the recipient are texted now. Otherwise the recipient
-  // is texted when a delivery person accepts the order (see /api/delivery/orders/[id]/accept).
-  if (newlyPaid) await textAboutBooking(orderId, origin);
+  // A booked service: the owner and the recipient are texted now. A gift: the recipient is told
+  // now to confirm where to deliver it, and the buyer's confirmation goes by email and Telegram.
+  if (newlyPaid) {
+    await textAboutBooking(orderId, origin);
+    await afterOrderConfirmed(orderId, origin);
+  }
   return "paid";
 }
 
@@ -341,13 +351,28 @@ export async function refreshOrderPayment(orderId: string, origin: string): Prom
   return outcome === "paid" ? "paid" : "pending";
 }
 
+/**
+ * Right after an order is paid (or placed to pay on delivery): the recipient gets the link to confirm
+ * the location, and the buyer's confirmation goes out by email and Telegram at once, not on the next run.
+ */
+export async function afterOrderConfirmed(orderId: string, origin: string) {
+  await notifyGiftRecipient(orderId, origin).catch((error: unknown) =>
+    console.error("[mesbo] Telling the recipient failed:", error instanceof Error ? error.message : error));
+  // A friend's first order with an invite code, now paid: the inviter's reward.
+  await rewardReferrer(orderId).catch((error: unknown) =>
+    console.error("[mesbo] Invite reward failed:", error instanceof Error ? error.message : error));
+  void sendNotificationEmails().catch(() => undefined);
+  void sendNotificationTelegrams().catch(() => undefined);
+}
+
 /** Tells the admin and the customer about a new order (when placed without payment, or once paid). */
 export async function addOrderPlacedNotification(client: PoolClient, orderId: string, paid: boolean) {
   await client.query("SAVEPOINT order_notification");
   try {
-    const info = await client.query<{ payment_method: string | null; customer_id: string | null; order_number: string; recipient_name: string; city: string; has_gift: boolean; currency: string; amount_due: string; service_name: string | null; business_name: string | null; starts_at: Date | null }>(
+    const info = await client.query<{ payment_method: string | null; customer_id: string | null; order_number: string; recipient_name: string; city: string; has_gift: boolean; tells_recipient: boolean; for_self: boolean; currency: string; amount_due: string; service_name: string | null; business_name: string | null; starts_at: Date | null }>(
       `SELECT orders.payment_method, orders.customer_id::text, orders.order_number, deliveries.recipient_name, deliveries.city, orders.currency, orders.amount_due::text,
               EXISTS (SELECT 1 FROM gifts WHERE gifts.order_id = orders.id) AS has_gift,
+              (NOT orders.for_self AND orders.notify_recipient AND (orders.recipient_code IS NOT NULL OR EXISTS (SELECT 1 FROM gifts WHERE gifts.order_id = orders.id AND gifts.notify_recipient))) AS tells_recipient, orders.for_self,
               bookings.service_name, bookings.business_name, bookings.starts_at
          FROM orders JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
          LEFT JOIN service_bookings bookings ON bookings.order_id = orders.id
@@ -376,10 +401,10 @@ export async function addOrderPlacedNotification(client: PoolClient, orderId: st
             orderId,
             booking
               ? `Your booking ${row.order_number} is confirmed: ${row.service_name} at ${row.business_name} for ${row.recipient_name} on ${bookingTime(row.starts_at!)}${paid ? `. Paid ${amount}` : ""}.`
-              : `Your order ${row.order_number} for ${row.recipient_name} is confirmed${paid ? ` — paid ${amount}` : ""}. We'll let you know when it's on its way.`,
+              : `Your order ${row.order_number} for ${row.recipient_name} is confirmed${paid ? ` — paid ${amount}` : ""}. ${row.for_self ? "Track it" : "Track your gift"} any time with the button below or in My orders${row.tells_recipient ? `; we've sent ${row.recipient_name} a link to confirm where to deliver it` : ""}. We'll let you know when it's on its way.`,
             booking
               ? `ቀጠሮዎ ${row.order_number} ተረጋግጧል፦ ${row.service_name}፣ ${row.business_name}፣ ለ${row.recipient_name}${paid ? `። የተከፈለ ${amount}` : ""}።`
-              : `ለ${row.recipient_name} ያዘዙት ትዕዛዝ ${row.order_number} ተረጋግጧል${paid ? ` — የተከፈለ ${amount}` : ""}። ሲላክ እናሳውቅዎታለን።`,
+              : `ለ${row.recipient_name} ያዘዙት ትዕዛዝ ${row.order_number} ተረጋግጧል${paid ? ` — የተከፈለ ${amount}` : ""}። ${row.for_self ? "ትዕዛዝዎን" : "ስጦታዎን"} በማንኛውም ጊዜ ከታች ባለው ቁልፍ ወይም በትዕዛዞቼ ይከታተሉ${row.tells_recipient ? `፤ ለ${row.recipient_name} የሚደርስበትን ቦታ እንዲያረጋግጡ ሊንክ ልከናል` : ""}። ሲላክ እናሳውቅዎታለን።`,
           ],
         );
       }
@@ -395,41 +420,65 @@ export async function addOrderPlacedNotification(client: PoolClient, orderId: st
 }
 
 /**
- * Texts the gift recipient that their gift is on its way, with a link to confirm
- * or change the delivery location. Sent once, when a delivery person accepts the
- * order, and only if the buyer allowed it.
+ * Tells the gift recipient a gift is coming, with a link to confirm or change the delivery
+ * location: by SMS, and on Telegram too when their phone belongs to a Mesob account with Telegram.
+ * Sent once, as soon as the order is paid (or placed to pay on delivery), and only if the buyer
+ * allowed it and the order isn't for the buyer themselves. The link is the gift message's, or,
+ * without a message, the order's own (orders.recipient_code). A delivery person accepting the
+ * order tries again if it hadn't gone.
  */
 export async function notifyGiftRecipient(orderId: string, origin: string): Promise<boolean> {
-  const result = await getDb().query<{ id: string; message_code: string; sender: string; recipient_name: string; phone: string }>(
-    `SELECT gifts.id::text, gifts.message_code, users.display_name AS sender, deliveries.recipient_name, deliveries.phone
+  type Target = { id: string; code: string; sender: string; recipient_name: string; phone: string };
+  const db = getDb();
+  // With a service they were texted when it was booked, and the parcel goes to the service.
+  const noBooking = "NOT EXISTS (SELECT 1 FROM service_bookings WHERE service_bookings.order_id = orders.id)";
+  const withMessage = await db.query<Target>(
+    `SELECT gifts.id::text, gifts.message_code AS code, users.display_name AS sender, deliveries.recipient_name, deliveries.phone
        FROM gifts
        JOIN orders ON orders.id = gifts.order_id
        JOIN app_users users ON users.id = orders.customer_id
        JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
       WHERE gifts.order_id = $1 AND gifts.notify_recipient AND gifts.recipient_notified_at IS NULL AND gifts.message_code IS NOT NULL
-        -- With a service they were texted when it was booked, and the parcel goes to the service.
-        AND NOT EXISTS (SELECT 1 FROM service_bookings WHERE service_bookings.order_id = gifts.order_id)`,
+        AND NOT orders.for_self AND ${noBooking}`,
     [orderId],
   );
-  const gift = result.rows[0];
-  if (!gift) return false;
-  // Claim the send first so two confirmations can't text twice.
-  const claimed = await getDb().query("UPDATE gifts SET recipient_notified_at = now() WHERE id = $1 AND recipient_notified_at IS NULL RETURNING id", [gift.id]);
-  if (!claimed.rowCount) return false;
-  const sender = gift.sender.trim().split(/\s+/)[0] || "Someone";
-  const recipient = gift.recipient_name.trim().split(/\s+/)[0] || "there";
-  try {
-    // The link opens the recipient's gift page, where they confirm where to deliver it.
-    // The message itself opens later: they scan the QR on the parcel and we text a code.
-    await sendSms(
-      gift.phone,
-      `Mesob: Hi ${recipient}, a gift from ${sender} is on its way to you! ` +
-      `Please confirm or change the delivery location: ${publicSiteUrl(origin)}/m/${gift.message_code} ` +
-      `When it arrives, scan the QR code on the parcel to open ${sender}'s message.`,
+  let target = withMessage.rows[0];
+  const hasMessage = Boolean(target);
+  if (!target) {
+    const plain = await db.query<Target>(
+      `SELECT orders.id::text, orders.recipient_code AS code, users.display_name AS sender, deliveries.recipient_name, deliveries.phone
+         FROM orders
+         JOIN app_users users ON users.id = orders.customer_id
+         JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
+        WHERE orders.id = $1 AND NOT orders.for_self AND orders.notify_recipient AND orders.recipient_notified_at IS NULL
+          AND orders.recipient_code IS NOT NULL AND NOT EXISTS (SELECT 1 FROM gifts WHERE gifts.order_id = orders.id)
+          AND ${noBooking}`,
+      [orderId],
     );
+    target = plain.rows[0];
+  }
+  if (!target) return false;
+  const table = hasMessage ? "gifts" : "orders";
+  // Claim the send first so two confirmations can't text twice.
+  const claimed = await db.query(`UPDATE ${table} SET recipient_notified_at = now() WHERE id = $1 AND recipient_notified_at IS NULL RETURNING id`, [target.id]);
+  if (!claimed.rowCount) return false;
+  const sender = target.sender.trim().split(/\s+/)[0] || "Someone";
+  const recipient = target.recipient_name.trim().split(/\s+/)[0] || "there";
+  try {
+    // The link opens the recipient's page, where they confirm where to deliver it. A message itself
+    // opens later: they scan the QR on the parcel and we text a code.
+    const link = `${publicSiteUrl(origin)}/m/${target.code}`;
+    const qrLine = hasMessage ? ` When it arrives, scan the QR code on the parcel to open ${sender}'s message.` : "";
+    await sendSms(target.phone, `Mesob: Hi ${recipient}, a gift from ${sender} is coming to you! Please confirm or change where to deliver it: ${link}${qrLine}`);
+    await sendTelegramToPhone(
+      target.phone,
+      `Hi ${recipient}, a gift from ${sender} is coming to you! Please confirm or change where to deliver it.${qrLine}\n\nሰላም ${recipient}፣ ከ${sender} ስጦታ እየመጣልዎት ነው! እባክዎ የሚደርስበትን ቦታ ያረጋግጡ ወይም ይቀይሩ።`,
+      "Confirm the location · ቦታውን ያረጋግጡ",
+      `/m/${target.code}`,
+    ).catch(() => false);
     return true;
   } catch (error) {
-    await getDb().query("UPDATE gifts SET recipient_notified_at = NULL WHERE id = $1", [gift.id]).catch(() => undefined);
+    await db.query(`UPDATE ${table} SET recipient_notified_at = NULL WHERE id = $1`, [target.id]).catch(() => undefined);
     console.error("[mesbo] Gift-coming SMS failed:", error instanceof Error ? error.message : error);
     return false;
   }

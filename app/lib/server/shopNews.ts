@@ -3,6 +3,8 @@ import { translator } from "../i18n";
 import { placeInCities } from "./adminCities";
 import type { Pool, PoolClient } from "pg";
 import { ensureSchema, getDb } from "./db";
+import { remindDates } from "./datesToRemember";
+import { remindRides } from "./rides";
 
 type Db = Pool | PoolClient;
 
@@ -154,6 +156,10 @@ export async function runShopNews(): Promise<void> {
     await ensureSchema();
     await queueShopNews();
     await sendShopNews();
+    // The booking-day text to recipients who haven't pinned their ride pickup yet.
+    await remindRides();
+    // Birthdays, anniversaries and holidays the customers asked to be reminded of.
+    await remindDates();
   } catch (error) {
     console.error("[mesbo] Customer news failed:", error instanceof Error ? error.message : error);
   } finally {

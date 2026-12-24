@@ -48,7 +48,7 @@ import { formatQuantity, lineTotal, priceUnitLabel, quantityStep, roundQuantity,
 import { describeSale, isPublicSale, type PublicSale } from "./lib/holidaySale";
 import { saleLook } from "./lib/saleTemplates";
 import { isShippingRates, parcelSizes, quoteShipping, rateFor, shippingNeedsPin, type ShippingItem, type ShippingRates } from "./lib/shipping";
-import { bagServiceCharge, type ShopFees } from "./lib/shopOwners";
+import type { ShopFees } from "./lib/shopOwners";
 import GiftFinder from "./components/GiftFinder";
 import DateField from "./components/DateField";
 import PackagesSection from "./components/PackagesSection";
@@ -58,7 +58,13 @@ import { showMoment } from "./lib/ethiopianCalendar";
 import { checkLook, homeImageSlots, type HomeImageSlot, type HomeLook, lookCss, type LookPreviewMessage, lookTranslator } from "./lib/homeLook";
 import { bookingStorageKey, bookingTime, checkBookingTime, ethiopiaTime, readBookingDraft, type Service, type ServiceBookingDraft } from "./lib/services";
 import { NearMeBar, useNearMe } from "./components/NearMe";
+import { rideClassHints, rideClassNames, rideFare, type RideClass, type RideOffer } from "./lib/rides";
+import { checkKeepsakeTiers, keepsakeFee, type KeepsakeTier } from "./lib/keepsake";
 import { addToPackageCart, packageCartStorageKey, packageOrderRequest, readPackageCart, repricePackageCart, savePackageCart, type PackageCartEntry, type ShopPackage } from "./lib/packages";
+import SiteFooter from "./components/SiteFooter";
+import UpcomingDate from "./components/UpcomingDate";
+import InviteWelcome from "./components/InviteWelcome";
+
 const emptyDelivery: DeliveryAddress = {
   recipientName: "",
   phone: "",
@@ -168,6 +174,18 @@ export default function Home() {
   // A service chosen on its own page; any products in the bag (only ones its owner offers) go with it.
   const [booking, setBooking] = useState<ServiceBookingDraft | null>(null);
   const [textRecipient, setTextRecipient] = useState(true);
+  // A ride to the booked service: the classes on offer, the one chosen ("" none) and whether home too.
+  const [rideOffers, setRideOffers] = useState<RideOffer[]>([]);
+  const [rideClass, setRideClass] = useState<RideClass | "">("");
+  const [rideHome, setRideHome] = useState(false);
+  const bookingId = booking?.service.id ?? "";
+  useEffect(() => {
+    if (!bookingId) return;
+    void fetch("/api/rides/classes", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() as Promise<RideOffer[]> : []))
+      .then((offers) => setRideOffers(Array.isArray(offers) ? offers : []))
+      .catch(() => setRideOffers([]));
+  }, [bookingId]);
   const [cartOpen, setCartOpen] = useState(false);
   const [finderOpen, setFinderOpen] = useState(false);
   const closeFinder = useCallback(() => setFinderOpen(false), []);
@@ -196,12 +214,14 @@ export default function Home() {
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [mediaPreview, setMediaPreview] = useState("");
   const [notifyRecipient, setNotifyRecipient] = useState(true);
+  // Products bought for themselves rather than as a gift (a service asks this itself).
+  const [orderForSelf, setOrderForSelf] = useState(false);
   // The holiday sale running today, or announced for later.
   const [sale, setSale] = useState<PublicSale | null>(null);
   // The admin's shipping prices; null until loaded.
   const [shippingRates, setShippingRates] = useState<ShippingRates | null>(null);
-  // Mesob's service charge bands: the charge is worked out once from the bag's total.
-  const [chargeBands, setChargeBands] = useState<{ products: ShopFees; services: ShopFees } | null>(null);
+  // Charges loaded for checkout: the QR keepsake's steps (the old service charge bands are no longer charged).
+  const [chargeBands, setChargeBands] = useState<{ products: ShopFees; services: ShopFees; keepsake: KeepsakeTier[] } | null>(null);
   // With a service, any products are brought there; only the recipient's name and phone are asked.
   const orderDelivery: DeliveryAddress = useMemo(() => (booking ? {
     ...delivery, addressLine1: booking.service.addressLine1, addressLine2: "", city: booking.service.city, region: booking.service.region,
@@ -474,12 +494,8 @@ export default function Home() {
     ...packageCart.map((entry) => t(entry.name)),
   ] : [];
   const pinNeeded = (shippingRates !== null && shippingNeedsPin(shippingRates)) || elsewhere;
-  // Mesob's service charge: the bag's products and packages added up and charged once on that
-  // total, plus the booked service's charge on its price. null while the bands load.
-  const serviceCharge = chargeBands
-    ? Math.round((bagServiceCharge(Math.round((cartTotal - (booking?.service.price ?? 0)) * 100) / 100, chargeBands.products)
-      + (booking ? bagServiceCharge(booking.service.price, chargeBands.services) : 0)) * 100) / 100
-    : null;
+  // Mesob's old charge on the bag: no longer charged (Mesob earns its percent on owners' prices).
+  const serviceCharge: number | null = chargeBands ? 0 : null;
   // Whose each thing is (a shop's or service's public page), for a promo code on their items only.
   const bagLines: BagLine[] = [
     ...cartItems.map((item) => ({ ownerKind: item.product.sellerId ? "shop" as const : null, owner: item.product.sellerId ?? null, amount: lineTotal(priceFor(item.product, item.line.options), item.line.quantity) })),
@@ -487,7 +503,11 @@ export default function Home() {
     ...(booking ? [{ ownerKind: "service" as const, owner: booking.service.sellerId ?? null, amount: booking.service.price }] : []),
   ];
   const promoOff = promo ? promoDiscount({ percent: promo.percent, kind: promo.kind, owner: promo.ownerPageId ?? null }, bagLines) : 0;
-  const beforePaymentFee = Math.round((cartTotal - promoOff + (serviceCharge ?? 0) + (shipping?.fee ?? 0)) * 100) / 100;
+  const rideOffer = booking && rideClass ? rideOffers.find((offer) => offer.class === rideClass) : undefined;
+  const rideFee = rideOffer ? rideFare(rideOffer.fare, rideHome) : 0;
+  // A gift with a message: its QR code comes set in epoxy for the recipient, charged by the order's price.
+  const keepsakeCharge = checkoutGift && chargeBands ? keepsakeFee(cartTotal, chargeBands.keepsake) : 0;
+  const beforePaymentFee = Math.round((cartTotal - promoOff + (serviceCharge ?? 0) + (shipping?.fee ?? 0) + rideFee + keepsakeCharge) * 100) / 100;
   // In Ethiopia Payo is the default; choosing Chapa adds its fee. Abroad only Chapa, with no fee added.
   const payMethod: PaymentMethod | null = payWith && pricing.paymentMethods.includes(payWith) ? payWith : pricing.paymentMethods[0] ?? null;
   const payFee = paymentFee(beforePaymentFee, payMethod, isLocalBuyer(pricing), pricing.chapaFeePercent);
@@ -507,8 +527,11 @@ export default function Home() {
     void fetch("/api/service-charge", { cache: "no-store" })
       .then((response) => (response.ok ? response.json() : null))
       .then((bands: unknown) => {
-        const both = bands as { products?: ShopFees; services?: ShopFees } | null;
-        if (typeof both?.products?.lowFee === "number" && typeof both.services?.lowFee === "number") setChargeBands({ products: both.products, services: both.services });
+        const both = bands as { products?: ShopFees; services?: ShopFees; keepsake?: unknown } | null;
+        if (typeof both?.products?.lowFee === "number" && typeof both.services?.lowFee === "number") {
+          const keepsake = checkKeepsakeTiers(both.keepsake);
+          setChargeBands({ products: both.products, services: both.services, keepsake: "error" in keepsake ? [] : keepsake });
+        }
       })
       .catch(() => undefined);
   }
@@ -669,7 +692,27 @@ export default function Home() {
     setCheckoutOpen(true);
   }
 
+  function chooseOrderFor(self: boolean) {
+    setOrderForSelf(self);
+    if (!customer) return;
+    if (self) {
+      // Their own name and phone, unless they already typed someone's.
+      setCheckoutGift(null);
+      setDelivery((current) => ({
+        ...current,
+        recipientName: current.recipientName.trim() || customer.name,
+        phone: current.phone.trim() || customer.phone || "",
+      }));
+    } else {
+      // Back to a gift: clear their own details if those were filled in for them.
+      setDelivery((current) => current.recipientName.trim() === customer.name && current.phone.trim() === (customer.phone || "")
+        ? { ...current, recipientName: "", phone: "" }
+        : current);
+    }
+  }
+
   function beginGiftCheckout() {
+    setOrderForSelf(false);
     if (bagEmpty) {
       setNotice(t("Add a gift to your bag before attaching a video or voice note."));
       document.querySelector("#shop")?.scrollIntoView({ behavior: "smooth" });
@@ -787,8 +830,10 @@ export default function Home() {
           delivery: Object.fromEntries(
             Object.entries(orderDelivery).map(([key, value]) => [key, typeof value === "string" ? value.trim() : value]),
           ),
-          ...(checkoutGift ? { gift: checkoutGift } : {}),
+          ...(checkoutGift ? { gift: { ...checkoutGift, notifyRecipient }, keepsakeFee: keepsakeCharge } : {}),
+          ...(!booking ? { forSelf: orderForSelf, notifyRecipient: !orderForSelf && notifyRecipient } : {}),
           ...(booking ? { service: { id: booking.service.id, date: booking.date, time: booking.time, forSelf: booking.forSelf, textRecipient } } : {}),
+          ...(rideOffer ? { ride: { class: rideOffer.class, roundTrip: rideHome, fare: rideFee } } : {}),
           shippingFee: shipping?.fee ?? 0,
           subtotal: cartTotal,
           ...(serviceCharge !== null ? { serviceCharge } : {}),
@@ -1048,6 +1093,8 @@ export default function Home() {
       </section>
 
       <section className="shop-section" id="shop">
+        <InviteWelcome translate={t} />
+        <UpcomingDate signedIn={Boolean(session?.user?.id)} translate={t} />
         <div className="section-heading">
           <div>
             <p className="eyebrow">{t("A good place to start")}</p>
@@ -1285,13 +1332,7 @@ export default function Home() {
         </div>
       </section>
 
-      <footer className="site-footer">
-        <a className="wordmark" href="/">
-          <span className="brand-en">Mesob</span><span className="brand-am" lang="am">መሶብ</span>
-        </a>
-        <span>{t("Good things, thoughtfully gathered.")}</span>
-        <span>{t("Made for giving, with love")} © {new Date().getFullYear()}</span>
-      </footer>
+      <SiteFooter translate={t} />
 
       {notice && <div className="toast" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice("")} aria-label={t("Dismiss")}>×</button></div>}
 
@@ -1373,8 +1414,8 @@ export default function Home() {
                 </>
               ) : (
                 <>
-                  <h2 id="checkout-title">{t("Where should")}<br /><em>{t("their gift go?")}</em></h2>
-                  <p>{t("We'll need their delivery details so this little something finds the right doorstep.")}</p>
+                  <h2 id="checkout-title">{t("Where should")}<br /><em>{orderForSelf ? t("your order go?") : t("their gift go?")}</em></h2>
+                  <p>{orderForSelf ? t("Your own name and phone are filled in. Add where to bring it.") : t("We'll need their delivery details so this little something finds the right doorstep.")}</p>
                 </>
               )}
             </div>
@@ -1390,8 +1431,18 @@ export default function Home() {
                 </div>
               )}
               <div className="delivery-section-heading">
-                <span>01</span><b>{booking ? t("Who it's for") : t("Recipient & delivery")}</b>
+                <span>01</span><b>{booking ? t("Who it's for") : orderForSelf ? t("Your delivery") : t("Recipient & delivery")}</b>
               </div>
+              {!booking && (
+                <div className="order-for-choice" role="radiogroup" aria-label={t("Who is it for?")}>
+                  <button type="button" role="radio" aria-checked={!orderForSelf} className={!orderForSelf ? "chosen" : ""} onClick={() => chooseOrderFor(false)}>
+                    <span aria-hidden="true">🎁</span><b>{t("A gift for someone")}</b><small>{t("We send it to them")}</small>
+                  </button>
+                  <button type="button" role="radio" aria-checked={orderForSelf} className={orderForSelf ? "chosen" : ""} onClick={() => chooseOrderFor(true)}>
+                    <span aria-hidden="true">🛍</span><b>{t("For me")}</b><small>{t("You receive it yourself")}</small>
+                  </button>
+                </div>
+              )}
               <div className="delivery-fields">
                 <label className="field-label">{t("Recipient's full name")}
                   <input {...deliveryField("recipientName")} autoComplete="shipping name" maxLength={limits.recipientName.max} placeholder={t("e.g. Hanna Tesfaye")} />
@@ -1401,8 +1452,17 @@ export default function Home() {
                   <input {...deliveryField("phone")} type="tel" inputMode="tel" autoComplete="shipping tel" placeholder="0912 345 678" maxLength={25} />
                   {deliveryForm.errors.phone
                     ? <FieldError idPrefix="delivery" name="phone" message={deliveryForm.errors.phone} />
-                    : <FieldHint>{booking ? t("We text the service code to this number.") : checkoutGift ? t("They'll get the delivery code and gift link on this number.") : t("They'll get the delivery code on this number.")}</FieldHint>}
+                    : <FieldHint>{booking ? t("We text the service code to this number.") : orderForSelf ? t("We text the delivery code to this number.") : checkoutGift ? t("They'll get the delivery code and gift link on this number.") : t("They'll get the delivery code on this number.")}</FieldHint>}
                 </label>
+                {!booking && !orderForSelf && (
+                  <label className="notify-recipient full-width">
+                    <input type="checkbox" checked={notifyRecipient} onChange={(event) => setNotifyRecipient(event.target.checked)} />
+                    <span>
+                      <b>{t("Text {name} to confirm where to deliver it", { name: (delivery.recipientName.trim().split(" ")[0] || t("them")) })}</b>
+                      <small>{t("Right after you pay, we text {phone} a link to confirm or change the delivery location, and send it on Telegram too if they use Mesob there. Untick to keep it a complete surprise.", { phone: delivery.phone.trim() || t("their phone") })}</small>
+                    </span>
+                  </label>
+                )}
                 {booking && !booking.forSelf && (
                   <label className="notify-recipient full-width">
                     <input type="checkbox" checked={textRecipient} onChange={(event) => setTextRecipient(event.target.checked)} />
@@ -1411,6 +1471,32 @@ export default function Home() {
                       <small>{t("They get the place, the time and their service code. Untick to surprise them: you'll find the code in your orders and bring them yourself.")}</small>
                     </span>
                   </label>
+                )}
+                {booking && rideOffers.length > 0 && (
+                  <fieldset className="ride-choice full-width">
+                    <legend>{t("A ride to {place}?", { place: booking.service.businessName })}</legend>
+                    <small>{booking.forSelf
+                      ? t("A Mesob driver picks you up and takes you there. You pin where to be picked up on your booking page.")
+                      : t("A Mesob driver picks {name} up and takes them there. They pin where to be picked up on their booking page.", { name: delivery.recipientName.trim().split(" ")[0] || t("them") })}</small>
+                    <label className={`ride-class${rideClass === "" ? " chosen" : ""}`}>
+                      <input type="radio" name="ride-class" checked={rideClass === ""} onChange={() => setRideClass("")} />
+                      <span><b>{t("No ride")}</b></span>
+                    </label>
+                    {rideOffers.map((offer) => (
+                      <label key={offer.class} className={`ride-class${rideClass === offer.class ? " chosen" : ""}`}>
+                        <input type="radio" name="ride-class" checked={rideClass === offer.class} onChange={() => setRideClass(offer.class)} />
+                        <span><b>{t(rideClassNames[offer.class])}</b><small>{t(rideClassHints[offer.class])}</small></span>
+                        <em>{price(offer.fare)}</em>
+                      </label>
+                    ))}
+                    {rideClass && (
+                      <label className="notify-recipient">
+                        <input type="checkbox" checked={rideHome} onChange={(event) => setRideHome(event.target.checked)} />
+                        <span><b>{t("And home again after (+{fare})", { fare: price(rideOffer?.fare ?? 0) })}</b>
+                          <small>{t("Pickups within {km} km of the service.", { km: rideOffer?.maxKm ?? 0 })}</small></span>
+                      </label>
+                    )}
+                  </fieldset>
                 )}
                 {!booking && <>
                 <label className="field-label full-width delivery-city-first">{t("City")}
@@ -1474,7 +1560,7 @@ export default function Home() {
                 </>}
               </div>
 
-              {!serviceOnly && <>
+              {!serviceOnly && !orderForSelf && <>
               <div className="delivery-section-heading gift-attach-heading">
                 <span>02</span><b>{t("Add a private video or voice note")}</b><em>{t("OPTIONAL")}</em>
               </div>
@@ -1501,6 +1587,18 @@ export default function Home() {
                 <div className="checkout-order-total checkout-order-part">
                   <span>{t("Mesob service charge")}</span>
                   <b>{serviceCharge !== null ? price(serviceCharge) : t("Loading…")}</b>
+                </div>
+              )}
+              {keepsakeCharge > 0 && (
+                <div className="checkout-order-total checkout-order-part">
+                  <span title={t("Your message's QR code, set in epoxy and given with the gift.")}>{t("QR keepsake in epoxy")}</span>
+                  <b>{price(keepsakeCharge)}</b>
+                </div>
+              )}
+              {rideFee > 0 && rideOffer && (
+                <div className="checkout-order-total checkout-order-part">
+                  <span>{t("{class} ride", { class: t(rideClassNames[rideOffer.class]) })}{rideHome ? ` · ${t("there and back")}` : ""}</span>
+                  <b>{price(rideFee)}</b>
                 </div>
               )}
               <div className="checkout-order-total checkout-order-part" aria-live="polite">
@@ -1674,14 +1772,6 @@ export default function Home() {
                       <FieldError idPrefix="gift" name="unlockAt" message={giftForm.errors.unlockAt} />
                     </div>
                   </div>
-                  {/* With a service, the checkout asks this about the booking instead. */}
-                  {!booking && <label className="notify-recipient">
-                    <input type="checkbox" checked={notifyRecipient} onChange={(event) => setNotifyRecipient(event.target.checked)} />
-                    <span>
-                      <b>{t("Text {name} that a gift is on the way", { name: (recipient.trim() || delivery.recipientName.trim()).split(" ")[0] || t("them") })}</b>
-                      <small>{t("When a delivery person accepts the order, we text {phone} that a gift is on its way, with a link to confirm or change the delivery location. Untick to keep it a complete surprise (they won't be asked to confirm the location).", { phone: delivery.phone.trim() || t("their phone") })}</small>
-                    </span>
-                  </label>}
                   {formError && (mediaFile || selectedSong) && <p className="form-error" role="alert">{formError}</p>}
                   <button className="button button-dark form-submit" type="submit">{t("Review message")} <span>↗</span></button>
                   <p className="privacy-note">{booking ? t("It opens at the service: they get the gift, scan its QR card and type the code we text to their phone.") : t("It opens only after delivery: they scan the QR card and type the code we text to their phone.")}</p>
@@ -1696,7 +1786,7 @@ export default function Home() {
                   <b>{[gift.mediaName, gift.songTitle ? `♪ ${gift.songTitle}` : ""].filter(Boolean).join(" + ")}</b>
                   <span>{t("For {name}", { name: gift.recipient || delivery.recipientName || t("your recipient") })}</span>
                   <span>{t("Opens {date}", { date: showMoment(gift.unlockAt, lang, calendar) })}</span>
-                  <span>{booking ? t("They open it at the service, with the QR card on the gift") : gift.notifyRecipient === false ? t("No SMS: it stays a complete surprise") : t("We'll text them when it's on its way, with a link to confirm where to deliver it")}</span>
+                  <span>{booking ? t("They open it at the service, with the QR card on the gift") : !notifyRecipient ? t("No SMS: it stays a complete surprise") : t("We'll text them when it's on its way, with a link to confirm where to deliver it")}</span>
                 </div>
                 <div className="created-actions">
                   <button type="button" className="button button-outline" onClick={() => setGift(null)}>{t("Edit")}</button>

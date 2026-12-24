@@ -6,6 +6,7 @@ import { getLang } from "../../lib/i18n/server";
 import { translator } from "../../lib/i18n";
 import { bookingTime, mapsLink } from "../../lib/services";
 import { ensureSchema, getDb } from "../../lib/server/db";
+import RidePickup from "./RidePickup";
 
 // /s/<service code>: the link in the recipient's SMS. Shows what was booked for them,
 // when, where, and the code to show there. Once it's done, the link in their second SMS
@@ -86,6 +87,7 @@ export default async function ServiceCodePage({ params, searchParams }: {
             {booking.latitude !== null && booking.longitude !== null && (
               <a className="button button-outline" href={mapsLink({ latitude: booking.latitude, longitude: booking.longitude })} target="_blank" rel="noreferrer">📍 {t("Open the map")}</a>
             )}
+            {booking.status !== "done" && <RidePickup code={code} />}
             {booking.status !== "done" && (
               <div className="service-code"><small>{t("Your service code")}</small><b>{formatGiftCode(code)}</b><span>{t("Show it when you get there. Need another day? Call them.")}</span></div>
             )}

@@ -191,9 +191,23 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       );
       await client.query("COMMIT");
       const content = media.rows[0];
-      const [replies, items] = await Promise.all([
+      const [replies, items, fromSender] = await Promise.all([
         listGiftReplies(getDb(), id).catch(() => []),
         listGiftItems(getDb(), id).catch(() => []),
+        // Every message the same sender sent this same person, already opened: one tap to play each.
+        getDb().query<{ id: string; placed_at: Date; media_type: "video" | "audio" | null; has_song: boolean; note: string }>(
+          `SELECT others.id::text, orders.placed_at, others.media_type, others.music_card_id IS NOT NULL AS has_song, others.note
+             FROM gifts others
+             JOIN orders ON orders.id = others.order_id
+             JOIN order_deliveries deliveries ON deliveries.order_id = orders.id
+            WHERE orders.customer_id = $1 AND deliveries.phone = $2 AND orders.payment_status IN ('paid', 'unpaid')
+              AND (others.id = $3 OR (others.opened_at IS NOT NULL AND others.unlock_at <= now() AND ${giftOrderStatusSql} = 'delivered'))
+            ORDER BY orders.placed_at DESC LIMIT 50`,
+          [gift.customer_id, gift.recipient_phone, id],
+        ).then((result) => result.rows.map((row) => ({
+          id: row.id, sentAt: row.placed_at.toISOString(), mediaType: row.media_type, hasSong: row.has_song,
+          note: row.note.length > 60 ? `${row.note.slice(0, 57)}…` : row.note,
+        }))).catch(() => []),
       ]);
       return withCookie(NextResponse.json({
         ...summary(request, { ...gift, opened_at: gift.opened_at || new Date() }, true),
@@ -219,6 +233,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         } : null,
         items,
         replies,
+        fromSender,
         replyToken: createGiftReplyToken(id),
       }));
     } catch (error) {

@@ -4,6 +4,8 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { deliveryMapLink, type OrderItem, type ShopOrder } from "../lib/shop";
 import { formatQuantity, lineTotal } from "../lib/units";
 import ProductMedia from "./ProductMedia";
+import RideSummary from "./RideSummary";
+import { rideClassNames } from "../lib/rides";
 import { useT } from "./Preferences";
 
 // One order in full, in a window over the page: big pictures of what was ordered (tap one to see it
@@ -45,7 +47,7 @@ export default function OrderDetails({ order, onClose, money, showCustomer, acti
   }, [onClose]);
 
   const itemsTotal = order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), 0);
-  const total = Math.round((itemsTotal + (order.shippingFee ?? 0) + (order.serviceCharge ?? 0) + (order.paymentFee ?? 0) - (order.promo?.discount ?? 0)) * 100) / 100;
+  const total = Math.round((itemsTotal + (order.shippingFee ?? 0) + (order.serviceCharge ?? 0) + (order.rideFee ?? 0) + (order.keepsakeFee ?? 0) + (order.extraShippingPaid ?? 0) + (order.extraShippingDue ?? 0) + (order.paymentFee ?? 0) - (order.promo?.discount ?? 0)) * 100) / 100;
   const delivery = order.delivery;
   const map = delivery ? deliveryMapLink(delivery) : null;
   const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
@@ -113,6 +115,7 @@ export default function OrderDetails({ order, onClose, money, showCustomer, acti
               <span>📅 {when(order.service.startsAt)}</span>
             </div>
           )}
+          {order.ride && <RideSummary ride={order.ride} recipient={order.delivery?.recipientName.split(" ")[0]} />}
           {order.gift && (
             <div>
               <p className="eyebrow">🎁 {t("Gift message")}</p>
@@ -128,6 +131,10 @@ export default function OrderDetails({ order, onClose, money, showCustomer, acti
           {order.serviceCharge !== undefined && <div><span>{t("Mesob service charge")}</span><b>{money(order.serviceCharge)}</b></div>}
           {order.paymentFee !== undefined && <div><span>{t("Transaction fee")}</span><b>{money(order.paymentFee)}</b></div>}
           {order.promo && <div><span>{t("Promo code {code}", { code: order.promo.code })}</span><b>−{money(order.promo.discount)}</b></div>}
+          {order.rideFee !== undefined && order.ride && <div><span>{t("{class} ride", { class: t(rideClassNames[order.ride.class]) })}{order.ride.roundTrip ? ` · ${t("there and back")}` : ""}</span><b>{money(order.rideFee)}</b></div>}
+          {order.keepsakeFee !== undefined && <div><span>{t("QR keepsake in epoxy")}</span><b>{money(order.keepsakeFee)}</b></div>}
+          {order.extraShippingPaid !== undefined && <div><span>{t("Extra shipping (new location)")}</span><b>{money(order.extraShippingPaid)}</b></div>}
+          {order.extraShippingDue !== undefined && <div><span>{t("Extra shipping still owed")}</span><b>{money(order.extraShippingDue)}</b></div>}
           {order.shippingFee !== undefined && <div><span>{t("Delivery")}{order.shippingKm !== undefined ? ` · ${order.shippingKm} km` : ""}</span><b>{money(order.shippingFee)}</b></div>}
           <div className="order-details-total"><span>{t("Total")}</span><b>{money(total)}</b></div>
           {payment && <p className={`admin-payment payment-${order.paymentStatus}`}>{payment}{order.paidAt ? ` · ${when(order.paidAt)}` : ""}</p>}

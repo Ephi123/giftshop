@@ -5,6 +5,7 @@ import { ensureSchema, getDb } from "../../../lib/server/db";
 import { siteOrigin } from "../../../lib/server/payments";
 import { sendSms } from "../../../lib/server/sms";
 import { firstError, hasErrors, validateOrderUpdate } from "../../../lib/validation";
+import { owesExtraShipping } from "../../../lib/server/extraShipping";
 
 type UpdateBody = {
   status?: unknown;
@@ -95,6 +96,11 @@ export async function PATCH(
         await client.query("ROLLBACK");
         return NextResponse.json({ error: "This order is only a service: there is nothing to deliver." }, { status: 400 });
       }
+    }
+    // The delivery spot moved farther after payment: the buyer pays the difference first.
+    if (body.status === "Shipped" && await owesExtraShipping(id, client)) {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ error: "The buyer still has to pay the extra shipping for the new location. It can ship once it's paid." }, { status: 409 });
     }
     if (body.deliveryPersonId) {
       const driver = await client.query(

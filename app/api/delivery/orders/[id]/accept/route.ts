@@ -3,6 +3,7 @@ import { requireRoles } from "../../../../../lib/server/access";
 import { ensureSchema, getDb } from "../../../../../lib/server/db";
 import { notifyGiftRecipient, siteOrigin } from "../../../../../lib/server/payments";
 import { sendSms } from "../../../../../lib/server/sms";
+import { owesExtraShipping } from "../../../../../lib/server/extraShipping";
 
 // The assigned delivery person accepts the order: it is now on its way (shipped),
 // the sender and the shop are told, and the gift recipient gets the "your gift is
@@ -54,6 +55,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (order.accepted) {
       await client.query("ROLLBACK");
       return NextResponse.json({ accepted: true, alreadyAccepted: true });
+    }
+    if (await owesExtraShipping(id, client)) {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ error: "Don't pick it up yet: the buyer still has to pay extra shipping for the new location." }, { status: 409 });
     }
     orderNumber = order.order_number;
     senderPhone = order.sender_phone;

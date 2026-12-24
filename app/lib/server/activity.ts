@@ -16,7 +16,7 @@ const changerGroup = (column: string) => `CASE WHEN EXISTS (SELECT 1 FROM user_r
 
 const PARTS = `
   SELECT 'o' || orders.id AS id, orders.placed_at AS at, 'customer' AS grp, orders.customer_id AS person_id,
-         'placed order ' || ${short("orders.order_number")} || ' (' || ${money("orders.subtotal + orders.shipping_fee + orders.service_charge - orders.promo_discount")} || ')' AS action, 'orders' AS tab
+         'placed order ' || ${short("orders.order_number")} || ' (' || ${money("orders.subtotal + orders.shipping_fee + orders.service_charge + orders.ride_fee + orders.keepsake_fee - orders.promo_discount")} || ')' AS action, 'orders' AS tab
     FROM orders WHERE orders.payment_status IN ('paid', 'unpaid')
   UNION ALL
   SELECT 'p' || orders.id, orders.paid_at, 'customer', orders.customer_id, 'paid for order ' || ${short("orders.order_number")}, 'orders'

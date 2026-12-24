@@ -1,5 +1,79 @@
 # Changes — Music cards: songs with lyrics to send with a gift
 
+
+## @usernames for shops and services
+
+- **Migration 064** (schema version 74): every shop and service owner has a unique @username (one list for both), like on Instagram or Telegram. Existing owners got one made from their business name (e.g. @hellokidscollection); new owners get one automatically.
+- **/@username** opens their page (the old /sellers/… links still work). Shop cards and pages show the @username; the Shops page search finds @username.
+- **My page** (My shop and My services): owners choose their username with a live "free / taken" check; after choosing, the next change waits 14 days. English letters, numbers, dots and underscores; names with "mesob", "admin", "support" and the like are kept for Mesob. "Copy the link" copies the short link.
+- When Mesob clears a page (Admin → Shop owners or Services), a chosen username goes back to one made from the business name.
+- Also fixed: the automatic database upgrade had been failing since version 69, because two older steps set an outdated list of notification kinds. They now add it without checking old rows; the last step still sets and checks the full list.
+
+## Wishlist, refer a friend, reviews with photos, contact button
+
+- **Contact button**: a round button at the bottom right of the home and product pages opens Telegram, WhatsApp, the footer's phone numbers (up to 4) and "Message us here" (Help). It uses what the admin saved in Admin → Footer.
+- **Wishlist (migration 061)**: ♡ on every product card and product page; the header ♡ shows the count. Signed out, saves stay on the device and move to the account at sign-in. Account → Saved lists them with "Add to bag".
+- **Refer a friend (migration 062)**: Account → Invite friends gives each customer an invite link and code. A friend's first order gets the friend's percent off; once it's paid (or delivered, on cash), the inviter gets a one-time thank-you code (email, Telegram, notification). Own code, returning buyers and someone else's reward code are refused. Settings in Admin → Charges & shipping → Refer a friend.
+- **Reviews with photos (migration 063)**: Mesob's own products can now be rated from a delivered order too, with up to 3 photos (made smaller in the browser, stored in R2). Reviews show on every product page, and cards show ★ with the average. New Admin → Reviews (Catalog): totals, filters (1–2 stars, with photos, hidden), hide and show.
+
+## Dates to remember, and a friendlier empty Packages section
+- Account → My dates (/account/dates): customers save birthdays, anniversaries, graduations, holidays (one tap for Genna, Timket, Valentine's Day, Enkutatash, Meskel) of the people they love, with a reminder 1, 3, 7 or 14 days before. Soonest first; the ones coming up get a "Find a gift" button.
+- The reminder (customer news run, every few minutes) is a date_reminder notification in English and Amharic, so it also goes by email and Telegram, once a year per date; it opens the shop.
+- The shop shows the signed-in customer's next date when it's close ("Hanna's birthday is in 5 days — Find a gift for Hanna"), or once an invitation to add dates; both can be dismissed.
+- Packages: with no ready-made packages, an inviting "Mix your own little basket" card with product pictures instead of an empty section.
+- Migration 060: customer_dates; notification type date_reminder.
+
+## Admin → Footer: contact numbers, places and links, set by the admin
+- New Admin → Footer (People & settings): several phone numbers (with what each is for), emails, places (name, address, opening hours, map link), social media links, other links, the line under the logo, a few words about Mesob and the last line, each in English and optional Amharic, with a live preview.
+- One shared footer (app/components/SiteFooter.tsx) on the home page and product pages; until saved it shows the built-in footer, and event looks can still change its built-in words.
+- Migration 059: site_footer. Public GET /api/site-footer; admin GET/PUT /api/admin/site-footer (Settings area). Links must be https:// or a shop page (/…); phone numbers and emails are checked.
+
+## Gift or for me, and the recipient's location link for every gift
+- Checkout asks "A gift for someone" or "For me". For me fills in the buyer's own name and phone, hides the gift message and keepsake, and texts nobody.
+- A gift without a gift message now also texts the recipient (SMS, and Telegram if their phone has a Mesob account with Telegram) right after payment, with a link to confirm or change the delivery location: /m/<code> opens the new /for-you/<order> page. The "Text them" tick moved from the message composer to checkout.
+- Migration 058: orders.for_self, recipient_code, notify_recipient, recipient_notified_at.
+- On delivery (the recipient's code confirmed), the recipient gets an SMS and Telegram saying what's waiting (video, voice message, song, note), with the QR or a link to see who sent it; a gift without a message links to /for-you. Not for "For me" orders (app/lib/server/giftArrival.ts).
+- A location change that costs more shipping now sends the buyer one message (notification, email, Telegram) saying who moved it, the old and new km and the amount to pay, instead of two separate notices; the same for the admin.
+- The recipient location code is shared in app/lib/server/recipientLocation.ts (gift and order links).
+- **All messages from the same sender, on the gift page:** a gift's own QR still opens its own message;
+  above it, when the same sender has sent that person other gifts already opened, a row "All messages from
+  [sender] · N" lists them (🎬 video, 🎙 voice, ♪ song, ✉ note, with the date). Tap one to play it; the
+  current one is marked "Now playing". Gifts not opened yet with their own QR aren't listed.
+- **Gift messages → Sent to you:** someone signed in with a verified phone sees every gift sent to that
+  number, from every sender, newest first. A gift's video, voice message and song play there once that gift
+  has been opened with its own QR (and the texted code), and once its opening time has come; before that it
+  shows "on its way", "opens on …" or "scan the QR to open it". Each QR still opens only its own message.
+- **Extra shipping when the location moves (migration 057):** when the recipient or an admin moves the
+  delivery spot, the fee is worked out again. If it costs more, the buyer gets a notification, email and
+  Telegram to pay the difference in My orders (Pay button, Chapa or Payo as before), and the order can't be
+  marked Shipped or picked up until it's paid; it also leaves "To ship". Paid on delivery: the delivery
+  person collects it. Moving it back nearer clears what's owed. No refund when the new spot is nearer.
+- **Messages right after payment:** as soon as an order is paid (or placed to pay on delivery), the gift
+  recipient gets the "confirm or change where to deliver it" link by SMS, and on Telegram too when their phone
+  belongs to a Mesob account with Telegram (before, only once a driver accepted). The buyer's confirmation
+  says how to track the gift and goes out by email and Telegram at once. Admin → Orders has "✎ Change
+  location" (address and map pin); the buyer and the delivery person are told.
+- **Sales: who buys what, where and when (migration 056):** Admin → Sales adds plain suggestions from the
+  figures, customer tiles (new, came back, ordered again, from abroad, never bought), sales by delivery city
+  and buyer's country, best sellers, orders by weekday and hour, and sales by sex and age group with what each
+  group buys most. Customers can give their sex and birth year (both optional) in Account → About you.
+  Measured units (g, litre, metre) now count as one item, like kg.
+- **Mesob's charge on the bag removed:** the "On the products' total" and "On the service's price" bands are
+  gone from Charges & shipping and are no longer charged; Mesob earns through its percent on owners' prices.
+  Orders already placed keep the charge they paid. Owners' and dealers' texts no longer mention it.
+- **QR keepsake in epoxy (migration 055):** when a buyer adds a gift message, the message's QR code is set in
+  epoxy for the recipient and a charge is added at checkout by the order's price, in 1 to 4 steps the admin
+  sets in Charges & shipping (default: up to 1,000 → 150; up to 3,000 → 250; up to 7,000 → 350; above → 500 birr).
+  It counts for Mesob's and every shop's and service's products, and shows on the order for buyer and admin.
+- **Rides to a service gift (migration 054):** at checkout the buyer of a service can add a ride (Economy,
+  Comfort or Luxury, fixed fare per class, "and home again" doubles it). The recipient pins the pickup spot on
+  their booking page (`/s/…`), within the class's km of the service, and gets a reminder SMS on the day if they
+  haven't. Admin sets fares and switches classes on in Charges & shipping, gives drivers a car class in
+  Delivery people, assigns a driver (same class or better) on the order and can see where the driver is.
+  Drivers see their rides on the delivery page with the map and step buttons; buyer and admin are told each step.
+- **Mesob's percent on shops and services (migration 053):** Admin → Charges & shipping sets one percent added
+  to shop owners' product prices and one to service prices. Customers see the price with it; owners keep
+  their own price in their forms and sales, and are told when it changes.
 - **Pickup confirmed by the delivery person:** the delivery card says "I received the items" (or "📷 Scan the
   parcel to confirm", which accepts only that order's QR; scanning an unconfirmed parcel from the page's
   scanner asks to confirm too). The order becomes Shipped, Admin is told and can follow the driver live

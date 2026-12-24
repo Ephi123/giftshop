@@ -7,6 +7,7 @@ import {
 import { formatPrice } from "../shop";
 import { getDb } from "./db";
 import { notifyAdmins } from "./notify";
+import { referralRefusal } from "./referrals";
 
 // Dealers (approved by the admin) and promo codes (Mesob's, shop owners', service owners').
 // See app/lib/dealers.ts for how the money is shared.
@@ -254,7 +255,8 @@ const toPromo = (row: PromoRow, withOwner = false): PromoCode => ({
 export async function listPromoCodes(kind: PromoKind, ownerId: string | null): Promise<PromoCode[]> {
   const result = await getDb().query<PromoRow>(
     `SELECT ${promoColumns} FROM ${promoTables}
-      WHERE promos.owner_kind = $1 AND promos.owner_id IS NOT DISTINCT FROM $2::uuid ORDER BY promos.active DESC, promos.created_at DESC LIMIT 200`,
+      WHERE promos.owner_kind = $1 AND promos.owner_id IS NOT DISTINCT FROM $2::uuid
+        AND promos.referrer_id IS NULL AND promos.for_user_id IS NULL ORDER BY promos.active DESC, promos.created_at DESC LIMIT 200`,
     [kind, ownerId],
   );
   return result.rows.map((row) => toPromo(row));
@@ -303,7 +305,7 @@ export async function setPromoActive(id: string, active: boolean, owner: { kind:
   return Boolean(result.rowCount);
 }
 
-type FoundPromo = PromoCheck & { id: string; ownerUserId: string | null };
+type FoundPromo = PromoCheck & { id: string; ownerUserId: string | null; referrerId: string | null; forUserId: string | null };
 
 /** A promo code that can be used now, or why not. */
 export async function findPromo(code: string, db: Db = getDb()): Promise<FoundPromo | { error: string }> {
@@ -311,8 +313,10 @@ export async function findPromo(code: string, db: Db = getDb()): Promise<FoundPr
   const result = await db.query<{
     id: string; code: string; percent: number; owner_kind: PromoKind; owner_id: string | null; active: boolean;
     ended: boolean; used_up: boolean; owner_on: boolean; owner_name: string | null; page_id: string | null;
+    referrer_id: string | null; for_user_id: string | null;
   }>(
     `SELECT promos.id::text, promos.code, promos.percent, promos.owner_kind, promos.owner_id::text, promos.active,
+            promos.referrer_id::text, promos.for_user_id::text,
             promos.ends_on IS NOT NULL AND promos.ends_on < (now() AT TIME ZONE 'Africa/Addis_Ababa')::date AS ended,
             promos.max_uses IS NOT NULL AND (SELECT count(*) FROM orders WHERE orders.promo_code_id = promos.id
               AND orders.payment_status IN ('paid', 'unpaid', 'pending')) >= promos.max_uses AS used_up,
@@ -328,13 +332,14 @@ export async function findPromo(code: string, db: Db = getDb()): Promise<FoundPr
   if (row.used_up) return { error: "That promo code has been used up." };
   return {
     id: row.id, code: row.code, percent: row.percent, kind: row.owner_kind, ownerUserId: row.owner_id,
+    referrerId: row.referrer_id, forUserId: row.for_user_id,
     ...(row.owner_kind !== "mesob" && row.page_id ? { ownerPageId: row.page_id } : {}),
     ...(row.owner_name ? { ownerName: row.owner_name } : {}),
   };
 }
 
 /** What checkout shows: the code without who owns it inside Mesob. */
-export const promoForCheckout = ({ id: _id, ownerUserId: _owner, ...shown }: FoundPromo): PromoCheck => shown;
+export const promoForCheckout = ({ id: _id, ownerUserId: _owner, referrerId: _referrer, forUserId: _for, ...shown }: FoundPromo): PromoCheck => shown;
 
 // ---------- At checkout ----------
 
@@ -357,6 +362,9 @@ export async function resolveOrderCodes(
   if (promoCode) {
     const found = await findPromo(promoCode, db);
     if ("error" in found) return found;
+    // An invite code: a first order only, not their own; a reward code: only its owner.
+    const refused = await referralRefusal(db, found, buyerId);
+    if (refused) return { error: refused };
     discount = promoDiscount({ percent: found.percent, kind: found.kind, owner: found.ownerUserId }, lines);
     if (discount <= 0) return { error: `The promo code ${found.code} is for ${found.ownerName || "another seller"}'s items, and none are in your bag.` };
     promo = found;

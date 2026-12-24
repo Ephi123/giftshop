@@ -7,6 +7,7 @@ import { giftAccessCookie, isSecureRequest } from "../../lib/server/giftAccess";
 // "type your code" box on /scan). It remembers, in a cookie for that one gift, that
 // this browser may confirm or change the delivery location, then opens the gift page.
 // Opening the gift itself needs the code we text when the QR on the parcel is scanned.
+// A gift sent without a gift message has a code on the order instead: it opens /for-you/<order>.
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request, context: { params: Promise<{ code: string }> }) {
@@ -16,9 +17,15 @@ export async function GET(request: Request, context: { params: Promise<{ code: s
   if (!code) return NextResponse.redirect(`${origin}/scan?missing=${encodeURIComponent(raw.slice(0, 20))}`);
   await ensureSchema();
   const result = await getDb().query<{ id: string }>("SELECT id::text FROM gifts WHERE message_code = $1", [code]);
-  const id = result.rows[0]?.id;
+  let id = result.rows[0]?.id;
+  let page = "gift";
+  if (!id) {
+    const order = await getDb().query<{ id: string }>("SELECT id::text FROM orders WHERE recipient_code = $1 AND NOT for_self", [code]);
+    id = order.rows[0]?.id;
+    page = "for-you";
+  }
   if (!id) return NextResponse.redirect(`${origin}/scan?missing=${encodeURIComponent(code)}`);
-  const response = NextResponse.redirect(`${origin}/gift/${id}`);
+  const response = NextResponse.redirect(`${origin}/${page}/${id}`);
   response.headers.append("Set-Cookie", giftAccessCookie("location", id, isSecureRequest(request)));
   response.headers.set("Cache-Control", "no-store");
   return response;

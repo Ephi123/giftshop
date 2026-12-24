@@ -30,7 +30,9 @@ const sameFields = (a: Fields, b: Fields) =>
  * Shown to the gift recipient (after they confirm their phone): where the sender
  * asked us to deliver, which they confirm or correct on the map or in the boxes.
  */
-export default function DeliveryLocationCard({ giftId }: { giftId: string }) {
+/** giftId: a gift message; orderId instead: an order sent as a gift without one (see /for-you). */
+export default function DeliveryLocationCard({ giftId, orderId }: { giftId?: string; orderId?: string }) {
+  const endpoint = orderId ? `/api/recipient/${encodeURIComponent(orderId)}/location` : `/api/gifts/${encodeURIComponent(giftId || "")}/location`;
   const { t, lang } = usePreferences();
   const [saved, setSaved] = useState<Location | null>(null);
   const [fields, setFields] = useState<Fields>({ addressLine1: "", addressLine2: "", city: "", region: "" });
@@ -66,7 +68,7 @@ export default function DeliveryLocationCard({ giftId }: { giftId: string }) {
 
   useEffect(() => {
     let active = true;
-    void fetch(`/api/gifts/${encodeURIComponent(giftId)}/location`, { cache: "no-store" })
+    void fetch(endpoint, { cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) throw new Error(await readApiError(response, "The delivery location could not be loaded."));
         const result = await response.json() as Location;
@@ -79,7 +81,7 @@ export default function DeliveryLocationCard({ giftId }: { giftId: string }) {
         if (active) setLoadError(cause instanceof Error ? cause.message : "The delivery location could not be loaded.");
       });
     return () => { active = false; };
-  }, [giftId]);
+  }, [endpoint]);
 
   function fillFromWords(place: PlaceGuess) {
     setFields((current) => ({
@@ -113,7 +115,7 @@ export default function DeliveryLocationCard({ giftId }: { giftId: string }) {
     }
     setBusy(true);
     try {
-      const response = await fetch(`/api/gifts/${encodeURIComponent(giftId)}/location`, {
+      const response = await fetch(endpoint, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...fields, latitude: pin?.latitude ?? null, longitude: pin?.longitude ?? null }),

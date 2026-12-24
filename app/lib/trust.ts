@@ -43,7 +43,9 @@ export type OrderSeller = {
   pageId?: string;
   report?: { status: "open" | "closed"; action?: ReportAction; note?: string };
   /** Shop owners' products in the order, with the customer's rating of each. */
-  products: { productId: string; name: string; stars?: number; text?: string }[];
+  products: { productId: string; name: string; stars?: number; text?: string; photos?: string[] }[];
+  /** Mesob's own products in the order (nobody to report). */
+  mesob?: boolean;
 };
 
 /** One owner's paper, without its contents. */
@@ -94,13 +96,20 @@ export function checkReport(value: unknown): { orderId: string; ownerId: string;
   return { orderId: raw.orderId, ownerId: raw.ownerId, reason: raw.reason as ReportReason, details };
 }
 
-export function checkRating(value: unknown): { orderId: string; productId: string; stars: number; text: string } | { error: string } {
+export const reviewPhotoLimit = 3;
+
+export function checkRating(value: unknown): { orderId: string; productId: string; stars: number; text: string; photos: string[] } | { error: string } {
   const raw = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
   const text = words(raw.text);
   if (!isUuid(raw.orderId) || !isUuid(raw.productId)) return { error: "Open the order again and try again." };
   if (typeof raw.stars !== "number" || !Number.isInteger(raw.stars) || raw.stars < 1 || raw.stars > 5) return { error: "Choose from 1 to 5 stars." };
   if (text.length > trustLimits.review) return { error: "Keep your words under 500 characters." };
-  return { orderId: raw.orderId, productId: raw.productId, stars: raw.stars, text };
+  // New photos come as JPEG data URLs (made smaller in the browser); kept ones as they were saved.
+  const photos = Array.isArray(raw.photos) ? raw.photos.filter((photo): photo is string => typeof photo === "string" && photo.length > 0) : [];
+  if (photos.length > reviewPhotoLimit) return { error: "Add at most 3 photos." };
+  if (photos.some((photo) => photo.length > trustLimits.photo)) return { error: "A photo is too large. Choose a smaller one." };
+  if (photos.some((photo) => photo.startsWith("data:") && !/^data:image\/jpeg;base64,\/9j\/[a-z0-9+/]+=*$/i.test(photo))) return { error: "A photo isn't valid. Choose another one." };
+  return { orderId: raw.orderId, productId: raw.productId, stars: raw.stars, text, photos };
 }
 
 /** A paper: a JPEG photo (made smaller in the browser) or a PDF, checked by its first bytes too. */

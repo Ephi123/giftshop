@@ -30,6 +30,13 @@ export function ReviewList({ reviews }: { reviews: ServiceRating[] }) {
         <li key={index}>
           <div><Stars count={review.stars} /><b>{review.name}</b><small>{new Date(review.ratedAt).toLocaleDateString(lang === "am" ? "am-ET" : "en-GB", { day: "numeric", month: "short", year: "numeric" })}</small></div>
           {review.text && <p>{review.text}</p>}
+          {review.photos && review.photos.length > 0 && (
+            <div className="review-photos">
+              {review.photos.map((photo, at) => (
+                <a key={at} href={photo} target="_blank" rel="noopener noreferrer"><img src={photo} alt={t("Photo from {name}", { name: review.name })} loading="lazy" /></a>
+              ))}
+            </div>
+          )}
         </li>
       ))}
       {reviews.length === 0 && <li>{t("No ratings yet.")}</li>}

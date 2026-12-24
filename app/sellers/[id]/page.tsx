@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import SellerView from "./SellerView";
 import { ensureSchema } from "../../lib/server/db";
 import { loadSeller } from "../../lib/server/sellers";
-import { isUuid } from "../../lib/services";
 
 type Props = { params: Promise<{ id: string }> };
 
@@ -11,7 +10,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { id } = await params;
   try {
     await ensureSchema();
-    const seller = isUuid(id) ? await loadSeller(id) : null;
+    const seller = await loadSeller(id);
     if (!seller) return {};
     const picture = [seller.cover, seller.photo].find((address) => address?.startsWith("https://"));
     const title = `${seller.name} · Mesob`;

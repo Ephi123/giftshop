@@ -25,12 +25,17 @@ import ActivityAdmin from "./ActivityAdmin";
 import BroadcastAdmin from "./BroadcastAdmin";
 import DealersAdmin from "./DealersAdmin";
 import HomeLooksAdmin from "./HomeLooksAdmin";
+import FooterAdmin from "./FooterAdmin";
+import ReviewsAdmin from "./ReviewsAdmin";
 import CategoriesAdmin from "./CategoriesAdmin";
 import DeliveryCitiesAdmin from "./DeliveryCitiesAdmin";
 import QrSheet, { type QrSheetEntry } from "./QrSheet";
 import OrderScanner from "./OrderScanner";
 import { downloadCsv, inGroup, orderGroups, printOrders, type OrderGroup } from "./orderExport";
 import OrderDetails from "../components/OrderDetails";
+import AdminRide, { type RideDriver } from "./AdminRide";
+import { RideCarsAdmin } from "./RideSettingsAdmin";
+import { rideClassNames } from "../lib/rides";
 import { qrLogo } from "../components/qrLogo";
 import { giftShortUrl } from "../lib/giftLink";
 import { bookingTime } from "../lib/services";
@@ -57,6 +62,7 @@ import type { OrderStatus, Product, ProductColor, ShopOrder } from "../lib/shop"
 import { adminAreas, canAdmin, isFullAdmin, type AdminArea } from "../lib/adminAccess";
 import { formatQuantity, lineTotal, quantityStep, roundQuantity, soldByAmount, priceUnitLabel } from "../lib/units";
 import { notificationLink, notificationPlace } from "../lib/notificationLinks";
+import AdminLocationEditor from "./AdminLocationEditor";
 
 type OrderDraft = {
   status: Exclude<OrderStatus, "Delivered">;
@@ -101,10 +107,10 @@ const emptyDeliveryAccount: DeliveryAccountDraft = { name: "", email: "", phone:
 
 const productsPerPage = 8;
 const usersPerPage = 10;
-type AdminTab = "activity" | "messages" | "support" | "dealers" | "orders" | "products" | "packages" | "services" | "shop-owners" | "withdrawals" | "reports" | "delivery" | "users" | "sales" | "shipping" | "holiday-sale" | "home" | "cards" | "music" | "categories" | "cities";
+type AdminTab = "activity" | "messages" | "support" | "dealers" | "orders" | "products" | "packages" | "services" | "shop-owners" | "withdrawals" | "reports" | "delivery" | "users" | "sales" | "shipping" | "holiday-sale" | "home" | "footer" | "cards" | "music" | "categories" | "cities" | "reviews";
 /** Which part of admin access each tab needs, in the order the tabs are shown. */
 // Activity is the super admin's only (a full admin); every other tab belongs to a part of Admin.
-const tabArea: Record<Exclude<AdminTab, "activity" | "messages">, AdminArea> = {support:"support", dealers:"dealers", orders:"orders", products:"catalog", packages:"catalog", services:"services", "shop-owners":"shops", withdrawals:"shops", reports:"reports", delivery:"orders", users:"users", sales:"sales", shipping:"settings", "holiday-sale":"settings", home:"settings", cards:"catalog", music:"catalog", categories:"catalog", cities:"settings"};
+const tabArea: Record<Exclude<AdminTab, "activity" | "messages">, AdminArea> = {support:"support", dealers:"dealers", orders:"orders", products:"catalog", packages:"catalog", services:"services", "shop-owners":"shops", withdrawals:"shops", reports:"reports", delivery:"orders", users:"users", sales:"sales", shipping:"settings", "holiday-sale":"settings", home:"settings", footer:"settings", cards:"catalog", music:"catalog", categories:"catalog", cities:"settings", reviews:"catalog"};
 
 const statuses: Exclude<OrderStatus, "Delivered">[] = ["Placed", "Processing", "Shipped"];
 
@@ -186,6 +192,16 @@ export default function AdminPage() {
   /** The order open in full over the page, and whether the parcel scanner is open. */
   const [detailsOrderId, setDetailsOrderId] = useState("");
   const [scannerOpen, setScannerOpen] = useState(false);
+  /** Delivery people and their cars, for giving rides to services. */
+  const [rideDrivers, setRideDrivers] = useState<RideDriver[]>([]);
+  const hasRides = orders.some((order) => order.ride);
+  useEffect(() => {
+    if (!hasRides) return;
+    void fetch("/api/admin/rides", { cache: "no-store" })
+      .then(async (response) => (response.ok ? (await response.json() as { drivers: RideDriver[] }).drivers : []))
+      .then(setRideDrivers).catch(() => setRideDrivers([]));
+  }, [hasRides]);
+  const reloadOrders = () => void fetch("/api/orders", { cache: "no-store" }).then(async (response) => { if (response.ok) setOrders(await response.json() as ShopOrder[]); });
   const [editingId, setEditingId] = useState("");
   // A new key empties the form after a product is saved.
   const [formRound, setFormRound] = useState(0);
@@ -805,6 +821,7 @@ export default function AdminPage() {
       { tab: "packages", label: "Packages", icon: "▣" },
       { tab: "cards", label: "Word cards", icon: "❝" },
       { tab: "music", label: "Music cards", icon: "♪" },
+      { tab: "reviews", label: "Reviews", icon: "★" },
     ] },
     { label: "People & settings", items: [
       { tab: "users", label: "Users", icon: "☺", count: usersTotal },
@@ -812,6 +829,7 @@ export default function AdminPage() {
       { tab: "shipping", label: "Charges & shipping", icon: "⛟" },
       { tab: "holiday-sale", label: "Holiday sale", icon: "❀" },
       { tab: "home", label: "Home page", icon: "◫" },
+      { tab: "footer", label: "Footer", icon: "▁" },
     ] },
   ];
 
@@ -877,6 +895,10 @@ export default function AdminPage() {
 
         {activeTab === "home" ? (
           <HomeLooksAdmin />
+        ) : activeTab === "footer" ? (
+          <FooterAdmin />
+        ) : activeTab === "reviews" ? (
+          <ReviewsAdmin />
         ) : activeTab === "categories" ? (
           <CategoriesAdmin />
         ) : activeTab === "cities" ? (
@@ -1213,6 +1235,7 @@ export default function AdminPage() {
           <DealersAdmin onCount={loadAttention} />
         ) : activeTab === "delivery" ? (
           <div className="admin-delivery-people">
+            <RideCarsAdmin />
             <form className="delivery-account-form" onSubmit={(event) => void createDeliveryPerson(event)} noValidate>
               <p className="eyebrow">Add your delivery team</p>
               <h2>Create a delivery account</h2>
@@ -1370,7 +1393,7 @@ export default function AdminPage() {
               <div className="orders-empty"><span>♡</span><h3>No orders yet.</h3><p>Customer orders will appear here with delivery controls and a tracking QR.</p><a className="button button-dark" href="/">Go to the shop <span>↗</span></a></div>
             ) : shownOrders.map((order) => {
               const changes = getOrderDraft(order);
-              const total = Math.round((order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), 0) + (order.shippingFee ?? 0) + (order.serviceCharge ?? 0) + (order.paymentFee ?? 0) - (order.promo?.discount ?? 0)) * 100) / 100;
+              const total = Math.round((order.items.reduce((sum, item) => sum + lineTotal(item.price, item.quantity), 0) + (order.shippingFee ?? 0) + (order.serviceCharge ?? 0) + (order.rideFee ?? 0) + (order.keepsakeFee ?? 0) + (order.extraShippingPaid ?? 0) + (order.extraShippingDue ?? 0) + (order.paymentFee ?? 0) - (order.promo?.discount ?? 0)) * 100) / 100;
               return (
                 <article className="admin-order-card" key={order.id} id={`admin-order-${order.id}`}>
                   <div className="admin-order-main">
@@ -1397,6 +1420,7 @@ export default function AdminPage() {
                         {order.service.includes.length > 0 && <span>{order.service.includes.join(" + ")}</span>}
                         <span>For {order.delivery?.recipientName} · {order.delivery?.phone}{order.service.forSelf ? " (the customer)" : ""}</span>
                         <span>Service code <b>{order.service.code}</b> · {order.service.recipientTextedAt ? "recipient texted" : "recipient not texted"}</span>
+                        {order.ride && <AdminRide ride={order.ride} recipient={order.delivery?.recipientName.split(" ")[0]} drivers={rideDrivers} onChanged={reloadOrders} />}
                       </div>
                     )}
                     {order.delivery && (
@@ -1413,6 +1437,7 @@ export default function AdminPage() {
                           <a className="map-link" href={deliveryMapLink(order.delivery)!} target="_blank" rel="noreferrer">📍 Pinned location on map</a>
                         )}
                         {order.delivery.locationConfirmedAt && <span className="route-confirmed-badge">✓ Location confirmed by recipient</span>}
+                        {!order.service && order.status !== "Delivered" && <AdminLocationEditor key={`${order.id}-${order.delivery.addressLine1}-${order.delivery.latitude}`} orderId={order.id} delivery={order.delivery} onSaved={reloadOrders} />}
                       </div>
                     )}
                     {order.paymentStatus !== "cancelled" && (
@@ -1435,6 +1460,10 @@ export default function AdminPage() {
                       {order.paymentFee !== undefined && <div><span>Chapa transaction fee (paid by the customer)</span><b>{formatPrice(order.paymentFee)}</b></div>}
                       {order.promo && <div><span>Promo code {order.promo.code} ({order.promo.percent}% off)</span><b>−{formatPrice(order.promo.discount)}</b></div>}
                       {order.dealer && <div><span>Dealer</span><b>{order.dealer}</b></div>}
+                      {order.rideFee !== undefined && order.ride && <div><span>{rideClassNames[order.ride.class]} ride{order.ride.roundTrip ? " · there and back" : ""}</span><b>{formatPrice(order.rideFee)}</b></div>}
+                      {order.keepsakeFee !== undefined && <div><span>QR keepsake in epoxy</span><b>{formatPrice(order.keepsakeFee)}</b></div>}
+                      {order.extraShippingPaid !== undefined && <div><span>Extra shipping (new location), paid</span><b>{formatPrice(order.extraShippingPaid)}</b></div>}
+                      {order.extraShippingDue !== undefined && <div className="extra-shipping-due"><span>⚠ Extra shipping owed{order.paymentStatus === "paid" ? ": can't ship until the buyer pays" : ", collected on delivery"}</span><b>{formatPrice(order.extraShippingDue)}</b></div>}
                       {order.shippingFee !== undefined && <div><span>Shipping{order.shippingKm !== undefined ? ` · ${order.shippingKm} km` : ""}</span><b>{formatPrice(order.shippingFee)}</b></div>}
                       <div className="admin-order-total"><span>Total</span><b>{formatPrice(total)}</b></div>
                     </div>

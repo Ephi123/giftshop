@@ -42,6 +42,10 @@ export function notificationLink(item: NotificationTarget, place: NotificationPl
   if (event === "mesob_message") return "/account/notifications";
   // New products and sales: the shop.
   if (event === "shop_news") return "/";
+  // A date to remember: find a gift.
+  if (event === "date_reminder") return "/#shop";
+  // A reward for inviting a friend: where the reward codes are.
+  if (event === "referral_reward") return "/account/invite";
   switch (place) {
     case "customer":
       if (event === "gift_replied") return "/account/messages";

@@ -12,6 +12,8 @@ import { formatQuantity } from "../lib/units";
 import { bookingTime } from "../lib/services";
 import MesobLoader from "../components/MesobLoader";
 import OrderScanner from "../admin/OrderScanner";
+import DriverRides from "./DriverRides";
+import type { DriverRide } from "../lib/server/rides";
 
 type ApplicationState = { applied: boolean; active: boolean };
 type DeliveryPersonOrder = ShopOrder;
@@ -39,6 +41,19 @@ export default function DeliveryPage() {
   const [openMaps, setOpenMaps] = useState<Record<string, false | "card" | "full">>({});
   const [now, setNow] = useState(Date.now());
   const [scannerOpen, setScannerOpen] = useState(false);
+  /** Rides to services this driver gives. */
+  const [rides, setRides] = useState<DriverRide[]>([]);
+  const loadRides = () => fetch("/api/delivery/rides", { cache: "no-store" })
+    .then(async (response) => { if (response.ok) setRides(await response.json() as DriverRide[]); })
+    .catch(() => undefined);
+  useEffect(() => {
+    if (status !== "authenticated" || !session?.user?.roles.includes("delivery")) return;
+    void loadRides();
+    const timer = window.setInterval(() => { if (document.visibilityState === "visible") void loadRides(); }, 30_000);
+    return () => window.clearInterval(timer);
+    // loadRides only sets state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status, session?.user?.roles]);
   /** The order whose parcel is being scanned to confirm pickup. */
   const [pickupScan, setPickupScan] = useState<ShopOrder | null>(null);
   /** An order to bring up once the list is in: from a scanned parcel QR (?order=…). */
@@ -300,7 +315,8 @@ export default function DeliveryPage() {
                     intro="Scan the QR on the parcel to see where it goes: the map, the address and the route."
                     missingText="That parcel isn't one of your deliveries. Ask an admin to assign it to you." />
                 )}
-                <DriverLocationSharer active={onTheWay} onEvent={(message) => { setNotice(message); void loadOrders().catch(() => undefined); }} />
+                <DriverRides rides={rides} onChanged={(message) => { setNotice(message); void loadRides(); }} />
+                <DriverLocationSharer active={onTheWay + rides.filter((ride) => ride.status !== "at_service").length} onEvent={(message) => { setNotice(message); void loadOrders().catch(() => undefined); }} />
                 {active.length === 0 ? (
                   <div className="orders-empty"><span>✓</span><h3>All caught up.</h3><p>New assignments will appear here when an admin assigns them to you.</p></div>
                 ) : (

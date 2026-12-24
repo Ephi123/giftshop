@@ -9,6 +9,7 @@ import { usePreferences } from "./Preferences";
 import ProductMedia from "./ProductMedia";
 import { RegularPrice, SaleBadge } from "./SalePrice";
 import ShareButton from "./ShareButton";
+import WishlistButton from "./WishlistButton";
 
 /** A product on the shop and on its seller's page: its colours, its price, and + to add it to the bag. */
 export default function ProductCard({ product, index, showSeller = true, near = false, onAdd }: {
@@ -38,10 +39,16 @@ export default function ProductCard({ product, index, showSeller = true, near = 
         <SaleBadge item={product} />
         <button type="button" className="quick-add" onClick={() => onAdd(product, options)} aria-label={t("Add {name} to bag", { name: t(product.name) })}>+</button>
         <ShareButton compact kind="product" id={product.id} name={t(product.name)} price={`${price(product.price)}${priceUnitLabel(product) ? ` ${t(priceUnitLabel(product))}` : ""}`} color={color || undefined} />
+        <WishlistButton productId={product.id} name={t(product.name)} />
         <span className="image-index">{String(index + 1).padStart(2, "0")}</span>
       </div>
       <div className="product-details">
         <div><a className="product-title-link" href={link}><h3>{t(product.name)}</h3></a><span className="product-price">{product.sizePrices && lowestPrice(product) < product.price ? t("From {price}", { price: price(lowestPrice(product)) }) : price(product.price)}{priceUnitLabel(product) && <small className="price-unit"> {t(priceUnitLabel(product))}</small>} <RegularPrice item={product} price={price} /></span></div>
+        {product.rating && product.rating.count > 0 && (
+          <a className="card-rating" href={`${link}#reviews`} aria-label={t("{average} out of 5 stars from {count} reviews", { average: product.rating.average, count: product.rating.count })}>
+            <span aria-hidden="true">★</span> {product.rating.average.toFixed(1)} <small>({product.rating.count})</small>
+          </a>
+        )}
         {showSeller && product.seller && product.sellerId && <a className="card-seller" href={sellerLink(product.sellerId)}>{product.seller}{near && <span className="near-tag"> · 📍 {t("Near you")}</span>}</a>}
         {product.colors?.some((option) => option.images?.length) && (
           <div className="card-colors" role="group" aria-label={t("Color")}>

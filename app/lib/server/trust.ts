@@ -4,7 +4,7 @@ import {
 } from "../trust";
 import { getDb } from "./db";
 import { syncShown } from "./shopOwners";
-import { deleteFile, newKey, putFile, readFile, storageEnabled } from "./storage";
+import { deleteFile, newKey, putFile, readFile, storageEnabled, storePhotos } from "./storage";
 
 // Shop owners' papers, buyers' ratings of shop owners' products, and customers' reports on
 // owners, with what the admin does about them.
@@ -154,10 +154,11 @@ export async function sellersForOrders(orderIds: string[], customerId: string): 
   const sellers = new Map<string, OrderSeller[]>();
   if (!orderIds.length) return sellers;
   const db = getDb();
-  const [shops, services, reports] = await Promise.all([
-    db.query<{ order_id: string; owner_id: string; business_name: string; page_id: string; products: { productId: string; name: string; stars: number | null; text: string | null }[] }>(
+  type Rated = { productId: string; name: string; stars: number | null; text: string | null; photos: string[] | null };
+  const [shops, services, reports, mesob] = await Promise.all([
+    db.query<{ order_id: string; owner_id: string; business_name: string; page_id: string; products: Rated[] }>(
       `SELECT sales.order_id::text, sales.owner_id::text, owners.business_name, owners.page_id::text,
-              json_agg(json_build_object('productId', sales.product_id, 'name', sales.product_name, 'stars', ratings.stars, 'text', ratings.review)
+              json_agg(json_build_object('productId', sales.product_id, 'name', sales.product_name, 'stars', ratings.stars, 'text', ratings.review, 'photos', ratings.photos)
                        ORDER BY sales.product_name) AS products
          FROM shop_sales sales
          JOIN shop_owner_profiles owners ON owners.user_id = sales.owner_id
@@ -176,22 +177,38 @@ export async function sellersForOrders(orderIds: string[], customerId: string): 
       "SELECT order_id::text, owner_id::text, status, action, admin_note FROM owner_reports WHERE reporter_id = $2 AND order_id = ANY($1::uuid[])",
       [orderIds, customerId],
     ),
+    // Mesob's own products in the order, to rate them too.
+    db.query<{ order_id: string; products: Rated[] }>(
+      `SELECT items.order_id::text,
+              json_agg(DISTINCT jsonb_build_object('productId', items.product_id, 'name', items.product_name, 'stars', ratings.stars, 'text', ratings.review, 'photos', ratings.photos)) AS products
+         FROM order_items items
+         JOIN products ON products.id = items.product_id AND products.owner_id IS NULL
+         LEFT JOIN shop_ratings ratings ON ratings.order_id = items.order_id AND ratings.product_id = items.product_id
+        WHERE items.order_id = ANY($1::uuid[])
+        GROUP BY items.order_id`,
+      [orderIds],
+    ),
   ]);
+  const ratedProduct = (product: Rated) => ({
+    productId: product.productId, name: product.name,
+    ...(product.stars ? { stars: product.stars } : {}), ...(product.text ? { text: product.text } : {}),
+    ...(product.photos?.length ? { photos: product.photos } : {}),
+  });
   const reportOf = (orderId: string, ownerId: string) => {
     const row = reports.rows.find((report) => report.order_id === orderId && report.owner_id === ownerId);
     return row ? { report: { status: row.status, ...(row.action ? { action: row.action } : {}), ...(row.admin_note ? { note: row.admin_note } : {}) } } : {};
   };
   const add = (orderId: string, seller: OrderSeller) => sellers.set(orderId, [...(sellers.get(orderId) || []), seller]);
+  for (const row of mesob.rows) {
+    add(row.order_id, { ownerId: "mesob", kind: "shop", businessName: "Mesob", mesob: true, products: row.products.map(ratedProduct) });
+  }
   for (const row of services.rows) {
     add(row.order_id, { ownerId: row.owner_id, kind: "service", businessName: row.business_name, ...(row.page_id ? { pageId: row.page_id } : {}), products: [], ...reportOf(row.order_id, row.owner_id) });
   }
   for (const row of shops.rows) {
     add(row.order_id, {
       ownerId: row.owner_id, kind: "shop", businessName: row.business_name, pageId: row.page_id, ...reportOf(row.order_id, row.owner_id),
-      products: row.products.map((product) => ({
-        productId: product.productId, name: product.name,
-        ...(product.stars ? { stars: product.stars } : {}), ...(product.text ? { text: product.text } : {}),
-      })),
+      products: row.products.map(ratedProduct),
     });
   }
   return sellers;
@@ -200,12 +217,19 @@ export async function sellersForOrders(orderIds: string[], customerId: string): 
 // ---------- Ratings ----------
 
 /** The buyer rates a shop owner's product from a delivered order, and can change it later. */
-export async function rateShopProduct(customerId: string, input: { orderId: string; productId: string; stars: number; text: string }): Promise<{ error: string; status: number } | null> {
+export async function rateShopProduct(customerId: string, input: { orderId: string; productId: string; stars: number; text: string; photos: string[] }): Promise<{ error: string; status: number } | null> {
+  // Photos go to storage first (outside the transaction): kept ones must be this rating's own.
+  const before = await getDb().query<{ photos: string[] }>("SELECT photos FROM shop_ratings WHERE order_id = $1 AND product_id = $2 AND customer_id = $3", [input.orderId, input.productId, customerId]);
+  const kept = new Set(before.rows[0]?.photos ?? []);
+  if (input.photos.some((photo) => !photo.startsWith("data:") && !kept.has(photo))) return { error: "A photo isn't valid. Choose another one.", status: 400 };
+  const photos = await storePhotos(input.photos, "reviews");
   return inTransaction(async (client) => {
-    const found = await client.query<{ status: string; owner_id: string; product_name: string; display_name: string | null }>(
-      `SELECT orders.status, sales.owner_id::text, sales.product_name, users.display_name
+    // Any product in the order: a shop owner's (owner_id) or Mesob's own (no owner).
+    const found = await client.query<{ status: string; owner_id: string | null; product_name: string; display_name: string | null }>(
+      `SELECT orders.status, products.owner_id::text, items.product_name, users.display_name
          FROM orders
-         JOIN shop_sales sales ON sales.order_id = orders.id AND sales.product_id = $3
+         JOIN order_items items ON items.order_id = orders.id AND items.product_id = $3
+         JOIN products ON products.id = items.product_id
          JOIN app_users users ON users.id = orders.customer_id
         WHERE orders.id = $1 AND orders.customer_id = $2
         LIMIT 1`,
@@ -215,13 +239,13 @@ export async function rateShopProduct(customerId: string, input: { orderId: stri
     if (!sale) return { error: "This isn't in your order.", status: 404 };
     if (sale.status !== "delivered") return { error: "You can rate it once it is delivered.", status: 409 };
     const saved = await client.query<{ inserted: boolean }>(
-      `INSERT INTO shop_ratings (order_id, product_id, owner_id, customer_id, stars, review)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       ON CONFLICT (order_id, product_id) DO UPDATE SET stars = EXCLUDED.stars, review = EXCLUDED.review, updated_at = now()
+      `INSERT INTO shop_ratings (order_id, product_id, owner_id, customer_id, stars, review, photos)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (order_id, product_id) DO UPDATE SET stars = EXCLUDED.stars, review = EXCLUDED.review, photos = EXCLUDED.photos, updated_at = now()
        RETURNING (xmax = 0) AS inserted`,
-      [input.orderId, input.productId, sale.owner_id, customerId, input.stars, input.text || null],
+      [input.orderId, input.productId, sale.owner_id, customerId, input.stars, input.text || null, photos],
     );
-    if (saved.rows[0].inserted) {
+    if (saved.rows[0].inserted && sale.owner_id) {
       await client.query(
         "INSERT INTO user_notifications (recipient_user_id, order_id, event_type, message) VALUES ($1, $2, 'shop_rated', $3)",
         [sale.owner_id, input.orderId, `${firstName(sale.display_name)} rated ${sale.product_name}: ${input.stars} out of 5 stars.`],
@@ -231,25 +255,25 @@ export async function rateShopProduct(customerId: string, input: { orderId: stri
     if (input.stars <= 2) {
       await client.query(
         "INSERT INTO user_notifications (recipient_role, order_id, event_type, message) SELECT 'admin', NULL, 'shop_rating_low', $1",
-        [`${sale.product_name} got ${input.stars} out of 5 stars${input.text ? `: "${input.text.slice(0, 120)}"` : "."} See it in Admin → Shop owners.`],
+        [`${sale.product_name} got ${input.stars} out of 5 stars${input.text ? `: "${input.text.slice(0, 120)}"` : "."} See it in Admin → ${sale.owner_id ? "Shop owners" : "Reviews"}.`],
       );
     }
     return null;
   });
 }
 
-export type RatingRow = { stars: number; name: string; text: string; ratedAt: string };
+export type RatingRow = { stars: number; name: string; text: string; ratedAt: string; photos: string[] };
 
 /** What buyers said about one product, newest first. */
 export async function productRatings(productId: string): Promise<RatingRow[]> {
-  const result = await getDb().query<{ stars: number; display_name: string | null; review: string | null; updated_at: Date }>(
-    `SELECT ratings.stars, users.display_name, ratings.review, ratings.updated_at
+  const result = await getDb().query<{ stars: number; display_name: string | null; review: string | null; updated_at: Date; photos: string[] }>(
+    `SELECT ratings.stars, users.display_name, ratings.review, ratings.updated_at, ratings.photos
        FROM shop_ratings ratings JOIN app_users users ON users.id = ratings.customer_id
       WHERE ratings.product_id = $1 AND NOT ratings.hidden
       ORDER BY ratings.updated_at DESC LIMIT 50`,
     [productId],
   );
-  return result.rows.map((row) => ({ stars: row.stars, name: firstName(row.display_name), text: row.review || "", ratedAt: row.updated_at.toISOString() }));
+  return result.rows.map((row) => ({ stars: row.stars, name: firstName(row.display_name), text: row.review || "", ratedAt: row.updated_at.toISOString(), photos: row.photos ?? [] }));
 }
 
 export type OwnerRating = { id: string; stars: number; name: string; text: string; ratedAt: string; product: string; hidden: boolean };
@@ -282,12 +306,13 @@ export async function ownerRatings(ownerId: string, { withHidden = false, limit 
 }
 
 export async function setRatingHidden(id: string, hidden: boolean): Promise<boolean> {
-  const result = await getDb().query<{ owner_id: string; product: string }>(
+  const result = await getDb().query<{ owner_id: string | null; product: string }>(
     `UPDATE shop_ratings SET hidden = $2 WHERE id = $1
      RETURNING owner_id::text, (SELECT name FROM products WHERE products.id = shop_ratings.product_id) AS product`, [id, hidden],
   );
   const row = result.rows[0];
-  if (row) {
+  // A shop owner hears about it; Mesob's own products have no owner to tell.
+  if (row?.owner_id) {
     await getDb().query(
       "INSERT INTO user_notifications (recipient_user_id, event_type, message) VALUES ($1, 'rating_hidden', $2)",
       [row.owner_id, hidden ? `Mesob hid a rating of ${row.product}; customers no longer see it.` : `Mesob showed a rating of ${row.product} again.`],

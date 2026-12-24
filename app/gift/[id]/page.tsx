@@ -42,6 +42,8 @@ type OpenedGift = GiftSummary & {
   song?: { id: string; title: string; artist: string; lyrics: string; category: string; categoryAm: string; artistPhoto: string; audioVersion: number } | null;
   items?: RevealItem[];
   replies?: GiftReply[];
+  /** Every opened message from the same sender to the same person, newest first (this one included). */
+  fromSender?: { id: string; sentAt: string; mediaType: "video" | "audio" | null; hasSong: boolean; note: string }[];
   replyToken: string;
 };
 
@@ -238,8 +240,24 @@ export default function GiftPage() {
 
   let body: ReactNode;
   if (gift) {
+    const others = gift.fromSender ?? [];
     body = (
       <>
+        {others.length > 1 && (
+          <nav className="gift-from-all" aria-label={`All messages from ${sender}`}>
+            <Bi as="span" className="gift-from-all-title" am={`ከ${sender} የተላኩ መልእክቶች በሙሉ · ${others.length}`} en={`All messages from ${sender} · ${others.length}`} />
+            <div className="gift-from-all-list">
+              {others.map((other) => (
+                <a key={other.id} href={`/gift/${other.id}`} className={other.id === gift.id ? "current" : ""} aria-current={other.id === gift.id ? "page" : undefined}>
+                  <span aria-hidden="true">{other.mediaType === "video" ? "🎬" : other.mediaType === "audio" ? "🎙" : other.hasSong ? "♪" : "✉"}</span>
+                  <b>{new Date(other.sentAt).toLocaleDateString([], { dateStyle: "medium" })}</b>
+                  {other.note && <small>{other.note}</small>}
+                  {other.id === gift.id && <i>Now playing · አሁን</i>}
+                </a>
+              ))}
+            </div>
+          </nav>
+        )}
         <div className="gift-from">
           {gift.senderImage
             ? <img className="gift-from-avatar" src={gift.senderImage} alt="" />

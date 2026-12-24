@@ -73,7 +73,10 @@ const targetSql: Record<CityTarget, string> = {
   service: `EXISTS (SELECT 1 FROM services scope_s WHERE scope_s.id = $1::uuid AND ${placeInCities("scope_s.city", "scope_s.latitude", "scope_s.longitude", "$2")})`,
   product: `EXISTS (SELECT 1 FROM products scope_p WHERE scope_p.id = $1::uuid AND ${shopOwnerInCities("scope_p.owner_id", "$2")})`,
   package: `EXISTS (SELECT 1 FROM packages scope_k WHERE scope_k.id = $1::uuid AND ${shopOwnerInCities("scope_k.owner_id", "$2")})`,
-  shopRating: `EXISTS (SELECT 1 FROM shop_ratings scope_r WHERE scope_r.id = $1::uuid AND ${shopOwnerInCities("scope_r.owner_id", "$2")})`,
+  // A shop owner's product in the cities, or Mesob's own product sent to an order there.
+  shopRating: `EXISTS (SELECT 1 FROM shop_ratings scope_r WHERE scope_r.id = $1::uuid
+    AND (scope_r.owner_id IS NOT NULL AND ${shopOwnerInCities("scope_r.owner_id", "$2")}
+      OR scope_r.owner_id IS NULL AND ${orderInCities("$2", "scope_r.order_id")}))`,
   serviceReview: `EXISTS (SELECT 1 FROM service_bookings scope_b WHERE scope_b.id = $1::uuid AND ${serviceOwnerInCities("scope_b.owner_id", "$2")})`,
   withdrawal: `EXISTS (SELECT 1 FROM shop_withdrawals scope_w WHERE scope_w.id = $1::uuid
     AND (scope_w.kind = 'shop' AND ${shopOwnerInCities("scope_w.owner_id", "$2")}

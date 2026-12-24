@@ -1,3 +1,4 @@
+import type { OrderRide } from "./rides";
 import { checkGiftFit, type GiftFit } from "./giftFinder";
 import { formatMoney } from "./money";
 import { isParcelSize, type ParcelSize } from "./shipping";
@@ -167,6 +168,16 @@ export type ShopOrder = {
   sale?: { name: string; percent: number };
   /** A promo code used on it, and what it took off (birr). */
   promo?: { code: string; percent: number; discount: number };
+  /** A ride to the booked service, and its fare in birr (included in amountDue). */
+  ride?: OrderRide;
+  rideFee?: number;
+  /** The epoxy QR keepsake for a gift with a message, in birr. */
+  keepsakeFee?: number;
+  /** The delivery spot moved farther: shipping still owed, and already paid on top (birr). */
+  extraShippingDue?: number;
+  extraShippingPaid?: number;
+  /** The new spot's distance from where it's sent. */
+  extraShippingKm?: number;
   /** Admin: the dealer whose code came with it. */
   dealer?: string;
   shippingKm?: number;

@@ -27,6 +27,7 @@ export type SalesAnalytics = {
     lift: number | null;
     occurrences: { date: string; items: number }[];
   }[];
+  audience: SalesAudience;
   /** Days since the first sale (the base for "lift"). */
   sellingDays: number;
 };
@@ -36,3 +37,43 @@ export function isSalesAnalytics(value: unknown): value is SalesAnalytics {
   const data = value as Record<string, unknown>;
   return Array.isArray(data.series) && Array.isArray(data.categories) && Array.isArray(data.holidays);
 }
+
+/** One row of a breakdown: orders, products sold and sales (birr). buyers: distinct customers. */
+export type AudienceRow = { key: string; orders: number; items: number; revenue: number; buyers: number };
+
+/** Who buys, where, what and when, for the range chosen (Admin → Sales). */
+export type SalesAudience = {
+  /** Where gifts are sent: the delivery city (services: the service's city). */
+  cities: AudienceRow[];
+  /** Where buyers are: the country they ordered from (ISO code, "" not known). */
+  countries: AudienceRow[];
+  /** Best-selling products, services and packages by sales. */
+  products: (AudienceRow & { category: string })[];
+  /** 0 = Sunday … 6 = Saturday, Addis Ababa time. */
+  weekdays: AudienceRow[];
+  /** 0–23, Addis Ababa time. */
+  hours: AudienceRow[];
+  /** female, male, unknown (not given). */
+  sexes: AudienceRow[];
+  /** The age groups of customerAbout, then "unknown". */
+  ages: AudienceRow[];
+  /** What each group buys most: by sex and by age group, the top category. */
+  favourites: { group: string; category: string; share: number }[];
+  customers: {
+    buyers: number;
+    /** First order ever in this range. */
+    newBuyers: number;
+    /** Bought in this range and before it. */
+    returning: number;
+    /** Of everyone who has ever bought, the share with 2 or more orders. */
+    repeatShare: number;
+    /** Buyers ordering from outside Ethiopia in this range. */
+    abroad: number;
+    /** Share of buyers in this range who told their sex or age. */
+    told: number;
+    /** Signed-up customers who never bought (all time). */
+    neverBought: number;
+  };
+  /** Plain sentences on what the figures suggest. */
+  insights: string[];
+};

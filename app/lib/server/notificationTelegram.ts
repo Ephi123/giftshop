@@ -129,3 +129,30 @@ export async function setTelegramNotifications(telegramId: string, on: boolean):
   );
   return (result.rowCount ?? 0) > 0;
 }
+
+/**
+ * A message straight to whoever has a Mesob account with this phone number and Telegram linked
+ * (and hasn't turned Telegram messages off): used for gift recipients, who may not be customers.
+ * path: where its button opens, on this site. False when there's no such person or it failed.
+ */
+export async function sendTelegramToPhone(phone: string, message: string, buttonText: string, path: string): Promise<boolean> {
+  const origin = siteOrigin();
+  if (!origin || !process.env.TELEGRAM_BOT_TOKEN || !phone) return false;
+  const found = await getDb().query<{ chat: string }>(
+    `SELECT identities.provider_subject AS chat
+       FROM customer_profiles profiles
+       JOIN app_users users ON users.id = profiles.user_id AND users.account_status = 'active'
+       JOIN auth_identities identities ON identities.user_id = profiles.user_id AND identities.provider = 'telegram'
+      WHERE profiles.phone_e164 = $1 AND COALESCE(profiles.telegram_notifications, true)
+      ORDER BY identities.created_at LIMIT 1`,
+    [phone],
+  );
+  const chat = found.rows[0]?.chat;
+  if (!chat) return false;
+  try {
+    return (await sendMessage(chat, [`🎁 <b>Mesob · መሶብ</b>`, "", escapeHtml(message)].join("\n"), buttonText, `${origin}${path}`)) === "sent";
+  } catch (error) {
+    console.error("[mesbo] Telegram to the recipient failed:", error instanceof Error ? error.message : error);
+    return false;
+  }
+}

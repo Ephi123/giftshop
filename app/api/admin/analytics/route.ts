@@ -3,6 +3,10 @@ import { requireAdmin } from "../../../lib/server/access";
 import { ensureSchema, getDb } from "../../../lib/server/db";
 import { analyticsRanges, type AnalyticsRange, type SalesAnalytics, type SalesPoint } from "../../../lib/analytics";
 import { HOLIDAY_WINDOW_DAYS, holidaysInYear, type HolidayKey } from "../../../lib/holidays";
+import { salesAudience } from "../../../lib/server/salesAudience";
+import { measuredUnits } from "../../../lib/units";
+
+const ITEMS = `CASE WHEN items.sale_unit IN (${measuredUnits.map((unit) => `'${unit}'`).join(", ")}) THEN 1 ELSE items.quantity END`;
 
 // Admin → Sales. A sale is an order that was paid, or placed to pay on delivery;
 // orders still waiting for payment or abandoned are left out. Days are Addis Ababa
@@ -31,7 +35,7 @@ export async function GET(request: Request) {
       db.query<{ today: string }>(`SELECT (now() AT TIME ZONE '${ZONE}')::date::text AS today`),
       db.query<{ day: string; items: string; orders: string; revenue: string }>(
         `SELECT (orders.placed_at AT TIME ZONE '${ZONE}')::date::text AS day,
-                sum(CASE WHEN items.sale_unit = 'kg' THEN 1 ELSE items.quantity END)::text AS items, count(DISTINCT orders.id)::text AS orders,
+                sum(${ITEMS})::text AS items, count(DISTINCT orders.id)::text AS orders,
                 sum(items.quantity * items.unit_price)::text AS revenue
            FROM orders JOIN order_items items ON items.order_id = orders.id
           WHERE orders.payment_status IN ('paid', 'unpaid')
@@ -70,14 +74,14 @@ export async function GET(request: Request) {
 
     const categories = await db.query<{ name: string; items: string; revenue: string }>(
       `SELECT CASE WHEN items.is_service THEN 'Services' WHEN items.package_contents IS NOT NULL THEN 'Packages' ELSE COALESCE(categories.name, 'Removed products') END AS name,
-              sum(CASE WHEN items.sale_unit = 'kg' THEN 1 ELSE items.quantity END)::text AS items, sum(items.quantity * items.unit_price)::text AS revenue
+              sum(${ITEMS})::text AS items, sum(items.quantity * items.unit_price)::text AS revenue
          FROM orders
          JOIN order_items items ON items.order_id = orders.id
          LEFT JOIN products ON products.id = items.product_id
          LEFT JOIN categories ON categories.id = products.category_id
         WHERE orders.payment_status IN ('paid', 'unpaid')
           AND (orders.placed_at AT TIME ZONE '${ZONE}')::date BETWEEN $1::date AND $2::date
-        GROUP BY 1 ORDER BY sum(CASE WHEN items.sale_unit = 'kg' THEN 1 ELSE items.quantity END) DESC, 1`,
+        GROUP BY 1 ORDER BY sum(${ITEMS}) DESC, 1`,
       [from, to],
     );
 
@@ -118,6 +122,7 @@ export async function GET(request: Request) {
       soldOut: { count: soldOut.rowCount ?? 0, names: soldOut.rows.slice(0, 12).map((row) => row.name) },
       categories: categories.rows.map((row) => ({ name: row.name, items: Number(row.items), revenue: Number(row.revenue) })),
       holidays,
+      audience: await salesAudience(db, from, to, Number(to.slice(0, 4))),
       sellingDays,
     };
     return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });

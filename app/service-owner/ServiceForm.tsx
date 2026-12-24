@@ -135,7 +135,7 @@ export default function ServiceForm({ editing, isPackage, services, onSaved, onC
         </label>
         <label className="field-label">{t("Your price (birr)")}
           <input type="number" inputMode="decimal" min="1" step="any" value={price} onChange={(event) => setPrice(event.target.value)} />
-          <small>{t("What you get, and what customers see. Mesob adds its charge at checkout.")}</small>
+          <small>{t("What you get. Customers see it with Mesob's percent on top.")}</small>
           {isPackage && separately > 0 && <small>{t("Bought one by one: {amount}", { amount: formatPrice(separately) })}</small>}
         </label>
       </div>
